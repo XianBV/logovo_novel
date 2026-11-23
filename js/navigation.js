@@ -5,6 +5,30 @@
 
 console.log('📦 navigation.js загружен');
 
+const PAGE_TITLES = new Map([
+    ['home', 'Каталог'], ['catalog', 'Каталог'], ['novel-details', 'Новелла'],
+    ['novel-glossary', 'Глоссарий'], ['chapter-read', 'Чтение главы'], ['author', 'Автор'],
+    ['creator', 'Создатель'], ['profile', 'Профиль'], ['profile-settings', 'Настройки профиля'],
+    ['add-novel', 'Добавление новеллы'], ['edit-novel', 'Редактирование новеллы'],
+    ['add-chapter', 'Добавление главы'], ['edit-chapter', 'Редактирование главы'],
+    ['manage-chapters', 'Управление главами'], ['admin', 'Панель администратора'],
+    ['translation-calendar', 'Календарь перевода']
+]);
+
+function setPageTitle(title) {
+    document.title = title ? `${title} — Логово новелл` : 'Логово новелл';
+}
+
+function readPageRoute(searchParams) {
+    const { page, ...params } = Object.fromEntries(searchParams);
+    return { page: page || (params.author ? 'author' : 'home'), params };
+}
+
+function getAuthorHref(author) {
+    if (!/^\d+$/.test(String(author.id))) return `?page=author&amp;name=${encodeURIComponent(author.name)}`;
+    return `?author=${author.id}`;
+}
+
 function goBackInHistory() {
     if (window.history.length > 1) {
         window.history.back();
@@ -13,13 +37,25 @@ function goBackInHistory() {
     }
 }
 
-function navigateTo(page, params = {}) {
+function isCatalogRoute(page) {
+    return page === 'home' || page === 'catalog';
+}
+
+function navigateTo(page, params = {}, options = {}) {
+    const source = readPageRoute(new URLSearchParams(window.location.search));
+    const fromCatalog = isCatalogRoute(source.page);
+    if (options.returnToCatalog && isCatalogRoute(page) && !Object.keys(params).length &&
+        source.page === 'novel-details' && window.history.state?.fromCatalog) {
+        window.history.back();
+        return;
+    }
+    if (fromCatalog) saveCatalogHistoryPosition(options.novelId);
 
     // ✨ ГЛАВНОЕ ИСПРАВЛЕНИЕ: Создаём URL с чистого листа
     const url = new URL(window.location.origin + window.location.pathname);
     
     // 1. Добавляем обязательный параметр 'page'
-    url.searchParams.set('page', page);
+    if (page !== 'author' || !params.author) url.searchParams.set('page', page);
     
     // 2. Добавляем только те параметры, которые нужны для ЭТОЙ страницы
     Object.keys(params).forEach(key => {
@@ -28,14 +64,21 @@ function navigateTo(page, params = {}) {
         }
     });
 
-    // 3. Если мы переходим на каталог, сохраняем номер страницы пагинации
-    if ((page === 'home' || page === 'catalog') && STATE.currentPage > 1) {
-        url.searchParams.set('p', STATE.currentPage);
-    }
-    
     // Обновляем адресную строку и рендерим страницу
-    window.history.pushState({ page, params }, '', url);
+    const from = page === 'author' ? getAuthorNavigationSource() : null;
+    window.history.pushState({ page, params, ...(from ? { from } : {}),
+        ...(fromCatalog && page === 'novel-details' ? { fromCatalog: true } : {}) }, '', url);
     renderPage(page, params, { scrollToTop: true });
+}
+
+function getAuthorNavigationSource() {
+    const url = new URL(window.location.href);
+    const { page, params } = readPageRoute(url.searchParams);
+    if (page === 'novel-details' && params.id) {
+        return { page, id: params.id, label: document.title.replace(/ — Логово новелл$/, '') };
+    }
+    if (page === 'admin') return { page, label: 'Авторы' };
+    return null;
 }
 
 let pendingPageRender = null;
@@ -67,6 +110,8 @@ async function renderPage(page, params = {}, options = {}) {
 
 async function renderPageContent(page, params = {}, options = {}) {
     const { scrollToTop = false } = options;
+    setPageTitle(PAGE_TITLES.get(page));
+    if (typeof setAdminHeader === 'function') setAdminHeader(page === 'admin');
 
     if (typeof clearProfileScrollSpace === 'function') clearProfileScrollSpace();
     window.scrollTo(0, 0);
@@ -146,16 +191,31 @@ async function renderPageContent(page, params = {}, options = {}) {
     // При первом переходе на главную список новелл может ещё не быть загружен.
     // Сразу заменяем предыдущую страницу скелетом каталога, чтобы переход
     // ощущался мгновенным, а данные спокойно догружались уже на главной.
-    const isCatalogPage = page === 'home' || page === 'catalog';
+    const isCatalogPage = isCatalogRoute(page);
+    const catalogViewElements = ['search-section', 'novels-container'];
+    const pageViewContainer = document.getElementById('page-content-container');
+
+    if (!isCatalogPage) {
+        stopCatalogAutoLoad();
+        catalogViewElements.forEach(id => hideSection(id));
+        if (pageViewContainer) {
+            pageViewContainer.style.display = 'block';
+            if (page === 'admin') showAdminStartup(pageViewContainer);
+            else pageViewContainer.innerHTML = renderBookLoadingMarkup();
+        }
+    }
+    if (document.documentElement.dataset?.adminBoot !== undefined) {
+        document.documentElement.removeAttribute('data-admin-boot');
+    }
+
     const needsCatalogData = (
         isCatalogPage &&
         !hasLoadedInitialDataScope('full')
     );
 
     if (needsCatalogData) {
-        ['search-section', 'novels-container'].forEach(id => showSection(id));
+        catalogViewElements.forEach(id => showSection(id));
 
-        const pageViewContainer = document.getElementById('page-content-container');
         if (pageViewContainer) {
             pageViewContainer.style.display = 'none';
             pageViewContainer.innerHTML = '';
@@ -172,6 +232,8 @@ async function renderPageContent(page, params = {}, options = {}) {
         updateUserDisplay();
     } catch (error) {
         console.error('Ошибка начальной загрузки страницы:', error);
+        if (pendingPageRender) return;
+        if (!isCatalogPage) renderInitialDataError();
         showToast('Не удалось загрузить данные страницы', 'error');
         return;
     }
@@ -183,27 +245,21 @@ async function renderPageContent(page, params = {}, options = {}) {
     // Список страниц, для которых нужны права 'creator' или выше
     const creatorPages = ['add-novel', 'edit-novel', 'add-chapter', 'edit-chapter', 'manage-chapters'];
     // Проверяем, нужна ли для страницы авторизация
-    if ((creatorPages.includes(page) || page === 'profile') && !STATE.currentUser) {
+    if ((creatorPages.includes(page) || ['profile', 'translation-calendar'].includes(page)) && !STATE.currentUser) {
         // Сначала базовая проверка: если пользователь вообще не вошел
         showToast('Для доступа к этой странице необходимо войти', 'warning');
         navigateTo('home'); // Просто перенаправляем на главную
         return;
     }
 
-    // Теперь более строгая проверка: проверяем права на создание/редактирование
-    if (creatorPages.includes(page) && !checkUserPermission('create')) {
-        // checkUserPermission('create') вернет true для creator, admin и owner
+    if (page === 'add-novel' && !checkUserPermission('create')) {
         showToast('У вас недостаточно прав для доступа к этой странице', 'error');
         navigateTo('home'); // Перенаправляем на главную
         return;
     }
 
     if (page === 'admin') {
-        const role = STATE.currentUser?.role;
-        if (
-            !STATE.currentUser ||
-            !['admin', 'owner'].includes(role)
-        ) {
+        if (!hasUserPermission('access_admin')) {
             showToast(
                 'У вас нет доступа к админ-панели',
                 'error'
@@ -213,29 +269,23 @@ async function renderPageContent(page, params = {}, options = {}) {
         }
     }
     
-    const catalogViewElements = ['search-section', 'novels-container'];
-    const pageViewContainer = document.getElementById('page-content-container');
-
-    if (page === 'home' || page === 'catalog') {
+    if (isCatalogPage) {
         catalogViewElements.forEach(id => showSection(id));
         if (pageViewContainer) {
             pageViewContainer.style.display = 'none';
             pageViewContainer.innerHTML = '';
         }
-    } else {
-        catalogViewElements.forEach(id => hideSection(id));
-        if (pageViewContainer) pageViewContainer.style.display = 'block';
     }
     
     try {
         switch(page) {
             case 'home':
             case 'catalog':
-                await renderCatalogPage();
+                await renderCatalogPage(false, params, options.catalogState);
                 break;
 
             case 'admin':
-                await renderAdminPage();
+                await renderAdminPage(params.section);
                 break;
                 
             case 'novel-details':
@@ -307,13 +357,17 @@ async function renderPageContent(page, params = {}, options = {}) {
             case 'manage-chapters':
                 if (params.id) await renderChapterManagerPage(params.id);
                 break;
+
+            case 'translation-calendar':
+                renderTranslationCalendarPage();
+                break;
                 
             case 'author':
-                if (params.name) await renderAuthorPage(params.name);
+                await renderAuthorPage(params);
                 break;
             
             case 'profile':
-                await renderProfilePage();
+                await renderProfilePage(params.tab);
                 break;
 
             case 'profile-settings': // ✨ NEW CASE ✨
@@ -366,18 +420,10 @@ function handleLinkClick(event) {
         const url = new URL(link.href);
         
         // 5. Парсим параметры
-        const urlParams = url.searchParams;
-        const page = urlParams.get('page') || 'home';
-        const params = {};
-        
-        urlParams.forEach((value, key) => {
-            if (key !== 'page') {
-                params[key] = value;
-            }
-        });
+        const { page, params } = readPageRoute(url.searchParams);
         
         // 6. Вызываем нашу SPA-навигацию
-        navigateTo(page, params);
+        navigateTo(page, params, { returnToCatalog: true, novelId: link.dataset.novelId });
         
     } catch (error) {
         console.error('Ошибка SPA-навигации:', error);
@@ -399,7 +445,7 @@ function getBreadcrumbs(page, params = {}) {
     switch(page) {
         case 'novel-details': {
             const title = escapeHtml(params.title || 'Новелла');
-            breadcrumbs += ` <span aria-hidden="true">›</span> <span aria-current="page" title="${title.replaceAll('"', '&quot;')}">${title}</span>`;
+            breadcrumbs += ` <span aria-hidden="true">›</span> <span class="novel-crumb" aria-current="page">${title}</span>`;
             break;
         }
         case 'novel-glossary':
@@ -439,9 +485,16 @@ function getBreadcrumbs(page, params = {}) {
             breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${params.id}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
             breadcrumbs += ` <span>›</span> <span>Редактирование</span>`;
             break;
-        case 'author':
-            breadcrumbs += ' <span>›</span> <span>Автор</span>';
+        case 'author': {
+            const source = params.from;
+            if (source?.page === 'novel-details' && source.id) {
+                breadcrumbs += ` <span aria-hidden="true">›</span> <a href="?page=novel-details&amp;id=${encodeURIComponent(source.id)}" onclick="handleLinkClick(event)">${escapeHtml(source.label || 'Новелла')}</a>`;
+            } else if (source?.page === 'admin') {
+                breadcrumbs += ' <span aria-hidden="true">›</span> <a href="?page=admin&amp;section=authors" onclick="handleLinkClick(event)">Авторы</a>';
+            }
+            breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Автор</span>';
             break;
+        }
     }
     
     // Возвращаем готовый HTML в контейнере
@@ -450,19 +503,11 @@ function getBreadcrumbs(page, params = {}) {
 
 window.addEventListener('popstate', event => {
     if (event.state && event.state.page) {
-        renderPage(event.state.page, event.state.params || {});
+        renderPage(event.state.page, event.state.params || {}, { catalogState: event.state.catalogState });
         return;
     }
 
-    const urlParams = new URLSearchParams(window.location.search);
-    const page = urlParams.get('page') || 'home';
-    const params = {};
-
-    urlParams.forEach((value, key) => {
-        if (key !== 'page') {
-            params[key] = value;
-        }
-    });
+    const { page, params } = readPageRoute(new URLSearchParams(window.location.search));
 
     renderPage(page, params, { scrollToTop: false });
 });

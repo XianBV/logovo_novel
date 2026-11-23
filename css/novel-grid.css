@@ -178,6 +178,7 @@
 }
 .novels-grid:not(.list-view) .novel-card:hover .novel-cover { transform: translateY(-2px); }
 .novels-grid:not(.list-view) .novel-info {
+    container-type: inline-size;
     padding: .7rem .125rem .25rem;
     align-items: stretch;
     justify-content: center;
@@ -194,8 +195,9 @@
     overflow-wrap: anywhere;
     white-space: normal;
     text-overflow: ellipsis;
-    text-align: start;
+    text-align: center;
     font-size: .9375rem;
+    font-size: clamp(.8125rem, 8.7cqi, .9375rem);
     font-weight: 500;
     line-height: 1.4;
     min-height: 2.8em;

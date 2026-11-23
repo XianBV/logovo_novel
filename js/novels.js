@@ -6,7 +6,7 @@
 console.log('📦 novels.js загружен');
 
 function renderUiIcon(name) {
-    return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261108scheduled#icon-${name}"></use></svg>`;
+    return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261123chapter-wrap#icon-${name}"></use></svg>`;
 }
 
 function renderNovelProgress(novel, chapters, canEdit) {
@@ -92,6 +92,7 @@ async function renderNovelDetailsPage(novelId) {
         const response = await apiRequest('getNovel', { id: novelId });
         
         if (response.success && response.novel) {
+            setPageTitle(response.novel.title);
             // Условие: подменяем URL только для скрытых и приватных
             const useSlug = (response.novel.access_type === 'link_only' || response.novel.access_type === 'private') && response.novel.slug;
             
@@ -99,7 +100,7 @@ async function renderNovelDetailsPage(novelId) {
                 const currentUrl = new URL(window.location.href);
                 if (currentUrl.searchParams.get('id') !== response.novel.slug) {
                     currentUrl.searchParams.set('id', response.novel.slug);
-                    window.history.replaceState({ page: 'novel-details', params: { id: response.novel.slug } }, '', currentUrl);
+                    window.history.replaceState({ ...window.history.state, page: 'novel-details', params: { id: response.novel.slug } }, '', currentUrl);
                 }
             }
 
@@ -142,6 +143,7 @@ async function renderNovelGlossaryPage(novelId) {
         }
 
         const novel = response.novel;
+        setPageTitle(`Глоссарий · ${novel.title}`);
         const useNovelSlug = (novel.access_type === 'link_only' || novel.access_type === 'private') && novel.slug;
         const novelReference = useNovelSlug ? novel.slug : novel.novel_id;
         const breadcrumbs = getBreadcrumbs('novel-glossary', {
@@ -178,6 +180,71 @@ async function renderNovelGlossaryPage(novelId) {
     }
 }
 
+function canOpenNovelEditor(novel) {
+    return (novel.can_edit ?? checkUserPermission('edit', novel)) || novel.can_delete_novel ||
+        novel.can_view_novel_permissions || novel.can_grant_novel_permissions || novel.can_revoke_novel_permissions;
+}
+
+function renderNovelPageActions(novelId, novelReference, canEdit) {
+    const glossaryHref = `?page=novel-glossary&amp;id=${encodeURIComponent(novelReference)}`;
+    const editorHref = `?page=edit-novel&amp;id=${encodeURIComponent(novelId)}`;
+    return `
+        <div class="novel-page-actions${canEdit ? ' has-editor' : ''}">
+            <button type="button" class="action-btn" onclick="handleShareNovel(${Number(novelId)})" title="Поделиться" aria-label="Поделиться">
+                ${renderUiIcon('share')}
+            </button>
+            <a class="action-btn novel-action-direct" href="${glossaryHref}" onclick="handleLinkClick(event)" title="Глоссарий" aria-label="Глоссарий">
+                ${renderUiIcon('dictionary')}
+            </a>
+            ${canEdit ? `
+                <a class="action-btn novel-action-direct" href="${editorHref}" onclick="handleLinkClick(event)" title="Редактор новеллы" aria-label="Редактор новеллы">
+                    ${renderUiIcon('edit')}
+                </a>
+                <details class="novel-actions-menu">
+                    <summary class="action-btn" aria-label="Действия с новеллой">${renderUiIcon('more')}</summary>
+                    <div class="novel-actions-menu-list">
+                        <a href="${glossaryHref}" onclick="handleLinkClick(event)">${renderUiIcon('dictionary')} Глоссарий</a>
+                        <a href="${editorHref}" onclick="handleLinkClick(event)">${renderUiIcon('edit')} Редактор</a>
+                    </div>
+                </details>
+            ` : ''}
+        </div>
+    `;
+}
+
+function setupNovelPageActions(container) {
+    const menu = container.querySelector('.novel-actions-menu');
+    if (!menu) return;
+    const summary = menu.querySelector('summary');
+    const closeOnOutsidePress = event => {
+        if (!menu.contains(event.target)) menu.open = false;
+    };
+    menu.addEventListener('toggle', () => {
+        if (menu.open) document.addEventListener('pointerdown', closeOnOutsidePress);
+        else document.removeEventListener('pointerdown', closeOnOutsidePress);
+    });
+    menu.addEventListener('focusout', event => {
+        if (!menu.contains(event.relatedTarget)) menu.open = false;
+    });
+    menu.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && menu.open) {
+            menu.open = false;
+            summary.focus();
+            event.stopPropagation();
+        }
+    });
+    menu.addEventListener('click', event => {
+        if (event.target.closest('a')) menu.open = false;
+    });
+}
+
+function renderNovelFacetRow(label, key, value) {
+    const text = String(value ?? '').trim();
+    if (!text) return '';
+    const href = `?page=catalog&amp;facet=${key}&amp;value=${encodeURIComponent(text)}`;
+    return `<div><span>${label}:</span><span><a class="novel-facet-link" href="${href}" onclick="handleLinkClick(event)">${escapeHtml(text)}</a></span></div>`;
+}
+
 function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     const container = document.querySelector('.novel-details-page');
     if (!container) return;
@@ -191,7 +258,11 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             .filter(url => typeof url === 'string' && url.trim())
     )];
     
-    const canEdit = checkUserPermission('edit', novel);
+    const canEdit = novel.can_edit ?? checkUserPermission('edit', novel);
+    const canEditChapters = novel.can_edit_chapters ?? canEdit;
+    const canAddChapters = novel.can_add_chapters ?? canEdit;
+    const canManageChapters = canEditChapters || novel.can_delete_chapters || novel.can_bulk_delete_chapters;
+    const canReadChapters = novel.can_read_chapters !== false;
     const useNovelSlug = (novel.access_type === 'link_only' || novel.access_type === 'private') && novel.slug;
     const novelReference = useNovelSlug ? novel.slug : novel.novel_id;
     const progressHtml = renderNovelProgress(novel, chapters, canEdit);
@@ -201,8 +272,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
         novel_id: novel.novel_id,
         title: novel.title,
         access_type: novel.access_type,
-        slug: novel.slug,
-        can_manage_access: canEdit
+        slug: novel.slug
     };
 
     const tagsHtml = novel.tags?.map(t => `
@@ -212,31 +282,6 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             ${escapeHtml(t.name)}
         </span>
     `).join('') || '';
-
-    // ✨ СОЗДАЁМ HTML ДЛЯ КНОПОК УПРАВЛЕНИЯ ОТДЕЛЬНО ✨
-    const actionsHtml = `
-        <div class="novel-actions-bar">
-            ${canEdit ? `
-            <button class="action-btn edit" onclick="navigateTo('edit-novel', {id: '${novel.novel_id}'})" title="Редактировать новеллу" aria-label="Редактировать новеллу">
-                ${renderUiIcon('edit')}
-            </button>
-            ` : ''}
-            <button class="action-btn share" onclick="handleShareNovel('${novel.novel_id}')" title="Поделиться" aria-label="Поделиться">
-                ${renderUiIcon('share')}
-            </button>
-            ${canEdit ? `
-            <button class="action-btn delete" onclick="handleDeleteNovel('${novel.novel_id}')" title="Удалить новеллу" aria-label="Удалить новеллу">
-                ${renderUiIcon('trash')}
-            </button>
-            ` : ''}
-        </div>
-    `;
-
-    const glossaryActionHtml = `
-        <button class="action-btn glossary" onclick="navigateTo('novel-glossary', {id: '${novelReference}'})" title="Глоссарий новеллы" aria-label="Глоссарий новеллы">
-            ${renderUiIcon('dictionary')}
-        </button>
-    `;
 
     let additionalLinksHtml = ''; // Объявляем переменную
     if (novel.additional_links) {
@@ -257,13 +302,13 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     const infoTableHtml = `
         <div class="info-table">
             ${novel.creator ? `<div><span>Создатель:</span> <span class="author-name"><a href="/?page=creator&id=${novel.creator.user_id}" onclick="handleLinkClick(event)">${escapeHtml(novel.creator.username)}</a></span></div>` : ''}
-            ${novel.language ? `<div><span>Язык оригинала:</span> <span>${escapeHtml(novel.language)}</span></div>` : ''}
-            ${novel.year ? `<div><span>Год:</span> <span>${escapeHtml(novel.year)}</span></div>` : ''}
-            ${novel.original_status ? `<div><span>Статус оригинала:</span> <span>${escapeHtml(novel.original_status)}</span></div>` : ''}
-            ${novel.translation_status ? `<div><span>Статус перевода:</span> <span>${escapeHtml(novel.translation_status)}</span></div>` : ''}
-            ${novel.era ? `<div><span>Эра:</span> <span>${escapeHtml(novel.era)}</span></div>` : ''}
-            ${novel.orientation ? `<div><span>Тип отношений:</span> <span>${escapeHtml(novel.orientation)}</span></div>` : ''}
-            ${novel.perspective ? `<div><span>Перспектива:</span> <span>${escapeHtml(novel.perspective)}</span></div>` : ''}
+            ${renderNovelFacetRow('Язык оригинала', 'language', novel.language)}
+            ${renderNovelFacetRow('Год', 'year', novel.year)}
+            ${renderNovelFacetRow('Статус оригинала', 'originalStatus', novel.original_status)}
+            ${renderNovelFacetRow('Статус перевода', 'translationStatus', novel.translation_status)}
+            ${renderNovelFacetRow('Эра', 'era', novel.era)}
+            ${renderNovelFacetRow('Тип отношений', 'orientation', novel.orientation)}
+            ${renderNovelFacetRow('Перспектива', 'perspective', novel.perspective)}
             <div><span>Слов (ориг./пер.):</span> <span>${formatNumber(novel.original_word_count || 0)} / ${formatNumber(actualTranslationWordCount)}</span></div>
             <div><span>Глав (ориг./пер.):</span> <span>${novel.original_chapter_count || 0} / ${novel.chapter_count || 0}</span></div>
             ${novel.access_type ? `<div class="info-access-row"><span>Доступ:</span><span class="info-value">${getAccessIcon(novel.access_type)}<span>${getAccessLabel(novel.access_type)}</span></span></div>` : ''}
@@ -281,7 +326,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             ${renderUiIcon('bell')}<span>${isSubscribed ? 'Уведомления включены' : 'Уведомить о выходе глав'}</span>
         </button>
     `;
-    const startReadingButton = hasPublicChapters ? `
+    const startReadingButton = !canReadChapters ? '' : hasPublicChapters ? `
         <div class="start-reading-container">
             <button class="btn btn-primary start-reading-btn" onclick="startReading()"${hasSignedInReader ? ' disabled aria-busy="true"' : ''}>
                 ${hasSignedInReader ? 'Загрузка чтения…' : 'Начать чтение'}
@@ -290,11 +335,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     ` : `<div class="start-reading-container">${chapterNotificationButton}</div>`;
 
     const authorName = novel.author || 'Автор не указан';
-    const authorAliases = String(novel.author_aliases || '').split(/\s*\|\s*/);
-    const readableAuthorName = /\p{Script=Han}/u.test(authorName)
-        ? authorAliases.find(alias => /\p{Script=Cyrillic}/u.test(alias) && !/\p{Script=Han}/u.test(alias))
-            || authorAliases.find(alias => /\p{Script=Latin}/u.test(alias) && !/\p{Script=Han}/u.test(alias))
-        : '';
+    const readableAuthorName = novel.authors?.[0]?.pinyin;
 
     const coverHtml = coverUrls.length ? `
         <button type="button" class="novel-cover-open" aria-label="Открыть обложки новеллы «${escapeHtml(novel.title)}»">
@@ -310,7 +351,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             ` : escapeHtml(novel.title)}</h1>
             <div class="author-container">
                 <span class="author-label">Автор:</span>
-                <span class="author-name"><a href="?page=author&amp;name=${encodeURIComponent(authorName)}" onclick="handleLinkClick(event)">${escapeHtml(authorName)}${readableAuthorName ? ` <span class="novel-author-alias">(${escapeHtml(readableAuthorName)})</span>` : ''}</a></span>
+                <span class="author-name"><a href="${getAuthorHref(novel.authors?.[0] || { name: authorName })}" onclick="handleLinkClick(event)">${escapeHtml(authorName)}${readableAuthorName ? ` <span class="novel-author-alias" lang="zh-Latn">(${escapeHtml(readableAuthorName)})</span>` : ''}</a></span>
             </div>
             ${alternateTitles.length ? `
                 <dialog id="novel-alt-titles" class="novel-alt-titles-dialog" aria-labelledby="novel-alt-titles-heading" onclick="closeDialogOnBackdrop(event)">
@@ -351,15 +392,12 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
         </section>
     `;
 
-    const chaptersHtml = renderChaptersListV2(chapters, novel.has_volumes, canEdit, window.readChapterIds || [], novelReference); // Передаем ID прочитанных глав
+    const chaptersHtml = renderChaptersListV2(chapters, novel.has_volumes, canEditChapters, window.readChapterIds || [], novelReference);
 
     container.innerHTML = `
         <div class="page-header">
             ${breadcrumbs || '<div></div>'}
-            <div class="novel-page-actions">
-                ${glossaryActionHtml}
-                ${actionsHtml}
-            </div>
+            ${renderNovelPageActions(novel.novel_id, novelReference, canOpenNovelEditor(novel))}
         </div>
         ${fixedMobilePanelsHtml}
         
@@ -388,8 +426,8 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             <!-- ОПИСАНИЕ, КОТОРОЕ ОБТЕКАЕТ -->
             <div class="novel-description-float">
                 <div class="description-tabs">
-                    <button class="tab-btn active" onclick="switchDescriptionTab('description')">${renderUiIcon('book')}<span>Описание</span></button>
-                    <button class="tab-btn" onclick="switchDescriptionTab('info')" id="info-tab-button">${renderUiIcon('info')}<span>Информация</span></button>
+                    <button type="button" class="tab-btn active" onclick="switchDescriptionTab('description')">Описание</button>
+                    <button type="button" class="tab-btn" onclick="switchDescriptionTab('info')" id="info-tab-button">Информация</button>
                 </div>
                 
                 <div id="float-description" class="tab-content active">
@@ -425,17 +463,17 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
                     <div class="novel-shelf-control-anchor" id="novel-shelf-control-anchor"></div>
                 </div>
                 <div class="chapters-secondary-row">
-                    ${hasPublicChapters && isSubscribed ? chapterNotificationButton : ''}
-                    ${canEdit ? `
+                    ${canReadChapters && hasPublicChapters && isSubscribed ? chapterNotificationButton : ''}
+                    ${canAddChapters || canManageChapters ? `
                     <div class="novel-chapter-edit-controls">
                         <span class="novel-chapter-stats-placeholder">Статистика <small>в разработке</small></span>
                         <div class="chapters-secondary-controls">
-                            <button class="btn btn-primary btn-sm" onclick="navigateTo('add-chapter', {novelId: '${novel.novel_id}'})">
+                            ${canAddChapters ? `<button class="btn btn-primary btn-sm" onclick="navigateTo('add-chapter', {novelId: '${novel.novel_id}'})">
                                 + Добавить
-                            </button>
-                            <button class="btn btn-secondary btn-sm" onclick="navigateTo('manage-chapters', {id: '${novelReference}'})" title="Управлять главами" aria-label="Управлять главами">
+                            </button>` : ''}
+                            ${canManageChapters ? `<button class="btn btn-secondary btn-sm" onclick="navigateTo('manage-chapters', {id: '${novelReference}'})" title="Управлять главами" aria-label="Управлять главами">
                                 ${renderUiIcon('edit')}
-                            </button>
+                            </button>` : ''}
                         </div>
                     </div>
                     ` : ''}
@@ -453,37 +491,34 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
                     ${STATE.currentUser?.role === 'owner' ? '<div class="ch-actions">Действия</div>' : ''}
                 </div>
                 <div id="chapters-list-v2">
-                    ${chapters.length > 0 ? chaptersHtml : '<p class="text-muted no-chapters">Пока нет глав</p>'}
+                    ${chapters.length > 0 ? chaptersHtml : `<p class="text-muted no-chapters">${canReadChapters ? 'Пока нет глав' : 'Главы недоступны для этого аккаунта'}</p>`}
                 </div>
             </div>
         </section>
         `;
+
+    setupNovelPageActions(container);
 
     const shelfButtonContainer = document.createElement('div');
     shelfButtonContainer.className = 'novel-shelf-control';
     const shelfControlAnchor = document.getElementById('novel-shelf-control-anchor');
     shelfControlAnchor?.appendChild(shelfButtonContainer);
 
-    const shelfTypes = {
-        want_to_read: 'Хочу прочитать',
-        reading: 'Читаю сейчас',
-        completed: 'Прочитано',
-        favorite: 'В любимое',
-        dropped: 'Брошено'
-    };
-    let selectedShelf = (novel.userShelves || []).find(type => shelfTypes[type]) || null;
+    const shelfTypes = ['want_to_read', 'reading', 'completed', 'favorite', 'dropped'];
+    let selectedShelf = (novel.userShelves || []).find(type => shelfTypes.includes(type)) || null;
+    const shelfIcon = type => renderUiIcon(READING_SHELF_TYPES[type]?.icon || 'shelf');
 
     shelfButtonContainer.innerHTML = `
         <button type="button" class="shelf-trigger" aria-expanded="false" aria-haspopup="menu">
-            ${renderUiIcon('shelf')}
-            <span class="shelf-trigger-label">${selectedShelf ? shelfTypes[selectedShelf] : 'В полку'}</span>
+            <span class="shelf-trigger-icon">${shelfIcon(selectedShelf)}</span>
+            <span class="shelf-trigger-label">${selectedShelf ? READING_SHELF_TYPES[selectedShelf].title : 'В полку'}</span>
         </button>
         <div class="shelf-menu" role="menu" aria-label="Выбор полки">
             <p class="shelf-menu-title">Моя полка</p>
             <div class="shelf-options">
-                ${Object.entries(shelfTypes).map(([type, title]) => `
+                ${shelfTypes.map(type => `
                     <button type="button" class="shelf-option${type === selectedShelf ? ' is-selected' : ''}" data-shelf-type="${type}" role="menuitemradio" aria-checked="${type === selectedShelf}">
-                        <span>${title}</span>${type === selectedShelf ? renderUiIcon('check') : ''}
+                        <span>${READING_SHELF_TYPES[type].title}</span>${type === selectedShelf ? renderUiIcon('check') : ''}
                     </button>
                 `).join('')}
             </div>
@@ -501,7 +536,8 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     const updateShelfControl = (nextShelf) => {
         selectedShelf = nextShelf;
         novel.userShelves = nextShelf ? [nextShelf] : [];
-        shelfButtonContainer.querySelector('.shelf-trigger-label').textContent = nextShelf ? shelfTypes[nextShelf] : 'В полку';
+        shelfButtonContainer.querySelector('.shelf-trigger-icon').innerHTML = shelfIcon(nextShelf);
+        shelfButtonContainer.querySelector('.shelf-trigger-label').textContent = nextShelf ? READING_SHELF_TYPES[nextShelf].title : 'В полку';
         shelfButtonContainer.querySelectorAll('.shelf-option').forEach(option => {
             const isSelected = option.dataset.shelfType === nextShelf;
             option.classList.toggle('is-selected', isSelected);
@@ -585,7 +621,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
                 if (!response.success) throw new Error(response.error);
                 updateShelfControl(nextShelf);
                 clearCache();
-                showToast(`Новелла: «${shelfTypes[nextShelf]}»`, 'success');
+                showToast(`Новелла: «${READING_SHELF_TYPES[nextShelf].title}»`, 'success');
             }
             closeShelfMenu();
         } catch (error) {
@@ -617,7 +653,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     // Сохраняем данные для сортировки
     window.currentNovelChaptersV2 = chapters;
     window.currentNovelHasVolumesV2 = novel.has_volumes;
-    window.currentNovelCanEditV2 = canEdit;
+    window.currentNovelCanEditV2 = canEditChapters;
     window.currentNovelReferenceV2 = novelReference;
     
     // АВТОМАТИЧЕСКОЕ ПЕРЕКЛЮЧЕНИЕ НА ОПИСАНИЕ ПРИ ПОЯВЛЕНИИ САЙДБАРА
@@ -744,12 +780,13 @@ function showCoverGallery(coverUrls, title) {
 
     closeCoverGallery();
 
-    const gallery = document.createElement('div');
+    const gallery = document.createElement('dialog');
     gallery.id = 'cover-gallery-popup';
     gallery.className = 'cover-gallery-popup';
+    gallery.setAttribute('aria-label', 'Обложки новеллы');
     gallery.innerHTML = `
-        <div class="cover-gallery-dialog" role="dialog" aria-modal="true" aria-label="Обложки новеллы">
-            <button type="button" class="popup-close" aria-label="Закрыть просмотр обложек">${renderUiIcon('close')}</button>
+        <div class="cover-gallery-dialog">
+            <button type="button" class="popup-close" aria-label="Закрыть просмотр обложек" autofocus>${renderUiIcon('close')}</button>
             <div class="cover-gallery-main"><img src="${escapeHtml(images[0])}" alt="Обложка новеллы «${escapeHtml(title || '')}»"></div>
             ${images.length > 1 ? `
                 <div class="cover-gallery-thumbnails" aria-label="Выбор обложки">
@@ -762,11 +799,19 @@ function showCoverGallery(coverUrls, title) {
         </div>
     `;
 
-    const close = () => closeCoverGallery();
     const mainImage = gallery.querySelector('.cover-gallery-main img');
-    gallery.querySelector('.popup-close').addEventListener('click', close);
+    gallery.querySelector('.popup-close').addEventListener('click', () => gallery.close());
     gallery.addEventListener('click', event => {
-        if (!event.target.closest('.cover-gallery-main img, .cover-gallery-thumbnail, .popup-close')) close();
+        if (event.target.closest('.cover-gallery-thumbnails, .popup-close')) return;
+        if (event.target === mainImage && mainImage.naturalWidth) {
+            const box = mainImage.getBoundingClientRect();
+            const scale = Math.min(box.width / mainImage.naturalWidth, box.height / mainImage.naturalHeight);
+            const imageWidth = mainImage.naturalWidth * scale;
+            const imageHeight = mainImage.naturalHeight * scale;
+            if (Math.abs(event.clientX - (box.left + box.width / 2)) <= imageWidth / 2 &&
+                Math.abs(event.clientY - (box.top + box.height / 2)) <= imageHeight / 2) return;
+        }
+        gallery.close();
     });
     gallery.querySelectorAll('.cover-gallery-thumbnail').forEach(button => {
         button.addEventListener('click', () => {
@@ -775,20 +820,16 @@ function showCoverGallery(coverUrls, title) {
             gallery.querySelectorAll('.cover-gallery-thumbnail').forEach(item => item.classList.toggle('is-active', item === button));
         });
     });
-    gallery._escapeHandler = event => {
-        if (event.key === 'Escape') close();
-    };
-    document.addEventListener('keydown', gallery._escapeHandler);
+    gallery.addEventListener('close', () => gallery.remove(), { once: true });
     document.body.appendChild(gallery);
-    document.body.style.overflow = 'hidden';
+    gallery.showModal();
 }
 
 function closeCoverGallery() {
     const gallery = document.getElementById('cover-gallery-popup');
     if (!gallery) return;
-    if (gallery._escapeHandler) document.removeEventListener('keydown', gallery._escapeHandler);
+    gallery.close();
     gallery.remove();
-    document.body.style.overflow = '';
 }
 
 function isInReadingList(novelId) {
@@ -966,6 +1007,11 @@ async function renderNovelFormPage(novelId = null) {
             const response = await apiRequest('getNovel', { id: novelId }, true);
             if (response.success && response.novel) {
                 novelData = response.novel;
+                if (!canOpenNovelEditor(novelData)) {
+                    showToast('У вас нет доступа к редактору этой новеллы', 'warning');
+                    navigateTo('novel-details', { id: novelId });
+                    return;
+                }
             } else {
                 throw new Error(response.error || 'Не удалось загрузить данные новеллы.');
             }
@@ -974,9 +1020,21 @@ async function renderNovelFormPage(novelId = null) {
             showLoading(false);
             goBackInHistory(); // Возвращаемся назад при ошибке
             return;
+        } finally {
+            showLoading(false);
         }
-        showLoading(false);
     }
+    const canManage = isEdit && (novelData.can_manage_access ?? checkUserPermission('edit', novelData));
+    const canEditCard = !isEdit || (novelData.can_edit ?? checkUserPermission('edit', novelData));
+    const canChangeVisibility = !isEdit || (novelData.can_change_visibility ?? canManage);
+    const teamPermissions = isEdit && {
+        canView: novelData.can_view_novel_permissions ?? canManage,
+        canGrant: novelData.can_grant_novel_permissions ?? canManage,
+        canRevoke: novelData.can_revoke_novel_permissions ?? canManage
+    };
+    const hasTeamSettings = teamPermissions && (teamPermissions.canView || teamPermissions.canGrant || teamPermissions.canRevoke);
+    const permissionsHtml = hasTeamSettings ? renderNovelPermissions(novelData.novel_id, teamPermissions) : '';
+    const canDeleteNovel = isEdit && (novelData.can_delete_novel ?? canManage);
     
     const pageType = isEdit ? 'edit-novel' : 'add-novel';
     // ✨ ИСПРАВЛЕНИЕ: Передаем ID и название в хлебные крошки
@@ -989,9 +1047,9 @@ async function renderNovelFormPage(novelId = null) {
         <div class="page-content">
             ${breadcrumbs}
             <div class="novel-form-page">
-                <h1>${isEdit ? '✏️ Редактирование новеллы' : '➕ Добавить новеллу'}</h1>
+                <h1>${isEdit ? (canEditCard ? '✏️ Редактирование новеллы' : 'Настройки новеллы') : '➕ Добавить новеллу'}</h1>
                 
-                <form
+                ${canEditCard ? `<form
                     id="novel-form"
                     class="novel-form"
                     autocomplete="off"
@@ -1212,9 +1270,9 @@ async function renderNovelFormPage(novelId = null) {
                         </div>
                     </fieldset>
 
-                    <fieldset class="form-section">
+                    ${canChangeVisibility || hasTeamSettings ? `<fieldset class="form-section">
                         <legend>Настройки доступа</legend>
-                        <div class="form-group">
+                        ${canChangeVisibility ? `<div class="form-group">
                             <label for="access-type">Тип доступа</label>
                             <select id="access-type" name="access_type" class="form-select">
                                 <option value="public" ${!novelData || novelData.access_type === 'public' ? 'selected' : ''}>
@@ -1238,8 +1296,9 @@ async function renderNovelFormPage(novelId = null) {
                             <small class="form-help">
                                 Новелла будет создана в вашей личной папке Google Drive и будет видна только вам.
                             </small>
-                        </div>
-                    </fieldset>
+                        </div>` : ''}
+                        ${permissionsHtml}
+                    </fieldset>` : ''}
                     
                     <div class="form-actions">
                         <button type="submit" class="btn btn-primary btn-lg">
@@ -1249,15 +1308,23 @@ async function renderNovelFormPage(novelId = null) {
                             ❌ Отмена
                         </button>
                     </div>
-                </form>
+                </form>` : permissionsHtml}
+                ${canDeleteNovel ? `<div class="novel-editor-delete">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="handleDeleteNovel(${Number(novelData.novel_id)})">
+                        ${renderUiIcon('trash')} Переместить в корзину
+                    </button>
+                </div>` : ''}
             </div>
         </div>
     `;
     
-    setupNovelForm();
-    setupCoverPreview();
-    setupAuthorAutocomplete();
-    setupAltTitlesInput();
+    if (canEditCard) {
+        setupNovelForm();
+        setupCoverPreview();
+        setupAuthorAutocomplete();
+        setupAltTitlesInput();
+    }
+    if (hasTeamSettings) setupNovelPermissions(novelData.novel_id);
 }
 
 function setupNovelForm() {
@@ -1270,7 +1337,7 @@ function setupNovelForm() {
         // Если нажат Enter и активный элемент - не textarea
         if (e.key === 'Enter') {
             // И активный элемент НЕ textarea И НЕ поле ввода альт. названий
-            if (e.target.tagName !== 'TEXTAREA' && e.target.id !== 'alt-title-input') {
+            if (e.target.tagName === 'INPUT' && e.target.id !== 'alt-title-input') {
                 e.preventDefault(); // Отменяем отправку формы
             }
         }
@@ -1716,8 +1783,8 @@ function updateHiddenAltTitlesInput(container, hiddenInput) {
 
 function handleDeleteNovel(novelId) {
     showConfirmModal(
-        '🗑️ Удаление новеллы',
-        'Вы уверены? Новелла будет перемещена в корзину.\nВы сможете восстановить её из раздела "Созданные" в вашем профиле.',
+        'Переместить новеллу в корзину?',
+        'После этого страница новеллы станет недоступна читателям.',
         () => deleteNovel(novelId)
     );
 }
@@ -1758,4 +1825,197 @@ function handleErrorNovelClick(novelId) {
             deleteNovel(novelId, true); // true означает перманентное удаление
         }
     );
+}
+
+function renderNovelPermissions(novelId, { canView, canGrant, canRevoke }) {
+    const revokeBySearch = canRevoke && !canView;
+    return `
+        <details class="novel-permissions" data-novel-id="${Number(novelId)}" data-can-revoke="${canRevoke}">
+            <summary>Доступ пользователей</summary>
+            <div class="novel-permissions-body">
+                ${canGrant || revokeBySearch ? `<div class="add-permission-form">
+                    <div class="novel-permission-search">
+                        <input type="search" id="novel-permission-user" class="form-input" aria-label="Поиск пользователя" placeholder="Имя или почта" autocomplete="off">
+                    </div>
+                    ${canGrant ? `<select id="permission-level-select" class="form-select" aria-label="Уровень доступа">
+                        <option value="read">Читатель</option>
+                        <option value="edit">Редактор</option>
+                        <option value="translate">Переводчик</option>
+                    </select>
+                    <button type="button" class="btn btn-primary" onclick="grantUserPermission(${Number(novelId)})">Выдать доступ</button>` : ''}
+                    ${revokeBySearch ? `<button type="button" class="btn btn-secondary" data-revoke-selected>Отозвать доступ</button>` : ''}
+                </div>` : ''}
+                ${canView ? '<div id="permissions-list" aria-live="polite"></div>' : ''}
+            </div>
+        </details>`;
+}
+
+function setupNovelPermissions(novelId) {
+    const panel = document.querySelector('.novel-permissions');
+    if (!panel) return;
+    const search = panel.querySelector('#novel-permission-user');
+    if (search) setupUserSearchAutocomplete(search, novelId);
+    panel.querySelector('[data-revoke-selected]')?.addEventListener('click', () => {
+        if (!search.dataset.userId) {
+            showToast('Выберите пользователя из результатов поиска', 'warning');
+            return;
+        }
+        revokeUserPermission(novelId, search.dataset.userId);
+    });
+    const list = panel.querySelector('#permissions-list');
+    if (!list) return;
+    let requested = false;
+    panel.addEventListener('toggle', async () => {
+        if (!panel.open || requested) return;
+        requested = true;
+        list.textContent = 'Загружаем доступы…';
+        requested = await loadNovelPermissions(novelId);
+    });
+}
+
+function setupUserSearchAutocomplete(searchInput, novelId) {
+    const searchField = searchInput.parentElement;
+
+    let autocompleteList = null;
+    let debounceTimer = null;
+
+    searchInput.addEventListener('input', function() {
+        const query = this.value.trim();
+        delete this.dataset.userId;
+
+        if (autocompleteList) {
+            autocompleteList.remove();
+            autocompleteList = null;
+        }
+        if (debounceTimer) clearTimeout(debounceTimer);
+        if (query.length < 2) return;
+
+        debounceTimer = setTimeout(async () => {
+            try {
+                // Используем API для поиска пользователей
+                const response = await apiRequest('searchUserForPermission', { query, novelId });
+                if (searchInput.value.trim() !== query || !searchField.contains(document.activeElement)) return;
+                if (!response.success || response.users.length === 0) return;
+
+                autocompleteList = document.createElement('div');
+                autocompleteList.className = 'autocomplete-list'; // Используем тот же класс
+
+                response.users.forEach(user => {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'autocomplete-item';
+                    item.innerHTML = `
+                        <div class="autocomplete-title">${highlightMatch(user.username, query)}</div>
+                        ${user.email ? `<div class="autocomplete-author">${highlightMatch(user.email, query)}</div>` : ''}
+                    `;
+                    item.addEventListener('click', () => {
+                        searchInput.value = user.email || user.username; // Подставляем email или имя
+                        searchInput.dataset.userId = user.user_id;
+                        if (autocompleteList) autocompleteList.remove();
+                        autocompleteList = null;
+                    });
+                    autocompleteList.appendChild(item);
+                });
+
+                searchInput.parentElement.appendChild(autocompleteList); // Добавляем список
+
+            } catch (error) {
+                console.error('Ошибка автодополнения пользователей:', error);
+            }
+        }, 300);
+    });
+
+    searchField.addEventListener('focusout', event => {
+        if (!searchField.contains(event.relatedTarget) && autocompleteList) {
+            autocompleteList.remove();
+            autocompleteList = null;
+        }
+    });
+}
+
+async function grantUserPermission(novelId) {
+    const input = document.getElementById('novel-permission-user');
+    const permissionSelect = document.getElementById('permission-level-select');
+    const query = input.value.trim();
+    const permission = permissionSelect.value;
+
+    if (!query) {
+        showToast('Введите имя или email пользователя', 'warning');
+        return;
+    }
+
+    showLoading(true, { title: 'Поиск пользователя...' });
+    try {
+        let targetUserId = input.dataset.userId;
+        if (!targetUserId) {
+            const searchResponse = await apiRequest('searchUserForPermission', { query, novelId });
+            if (!searchResponse.success) throw new Error(searchResponse.error);
+            const normalized = query.toLowerCase();
+            const matches = searchResponse.users.filter(user =>
+                user.username.toLowerCase() === normalized || user.exact_email || user.email?.toLowerCase() === normalized);
+            if (matches.length !== 1) throw new Error('Выберите пользователя из подсказок или введите точное имя или адрес почты');
+            targetUserId = matches[0].user_id;
+        }
+
+        const grantResponse = await apiPostRequest('grantPermission', {
+            novelId,
+            targetUserId,
+            permission
+        });
+
+        if (!grantResponse.success) throw new Error(grantResponse.error);
+
+        showToast('Доступ выдан', 'success');
+        loadNovelPermissions(novelId);
+        input.value = '';
+        delete input.dataset.userId;
+
+    } catch (error) {
+        showToast('Ошибка: ' + error.message, 'error');
+    } finally {
+        showLoading(false);
+    }
+}
+
+async function loadNovelPermissions(novelId) {
+    const listContainer = document.getElementById('permissions-list');
+    if (!listContainer || listContainer.closest('.novel-permissions').dataset.novelId !== String(novelId)) return false;
+    try {
+        const response = await apiRequest('getNovelPermissions', { novelId }, true);
+        if (!response.success) throw new Error(response.error);
+        if (!listContainer.isConnected) return false;
+
+        if (response.permissions.length === 0) {
+            listContainer.innerHTML = '<p class="text-muted">Вы еще никому не выдали доступ.</p>';
+            return true;
+        }
+
+        listContainer.innerHTML = response.permissions.map(p => `
+            <div class="permission-item">
+                <span>${escapeHtml(p.username)} (${escapeHtml(p.email || 'нет email')}) · ${escapeHtml({ read: 'Читатель', edit: 'Редактор', translate: 'Переводчик' }[p.permission] || p.permission)}</span>
+                ${listContainer.closest('.novel-permissions').dataset.canRevoke === 'true' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="revokeUserPermission(${Number(novelId)}, ${Number(p.user_id)})">Отозвать</button>` : ''}
+            </div>
+        `).join('');
+        return true;
+
+    } catch (error) {
+        listContainer.textContent = `Не удалось загрузить доступы. ${error.message}`;
+        return false;
+    }
+}
+
+async function revokeUserPermission(novelId, userId) {
+    showConfirmModal('Отозвать доступ?', 'Вы уверены?', async () => {
+        showLoading(true, { title: 'Отзыв доступа...' });
+        try {
+            const response = await apiPostRequest('revokePermission', { novelId, targetUserId: userId });
+            if (!response.success) throw new Error(response.error);
+            showToast('Доступ отозван', 'success');
+            loadNovelPermissions(novelId);
+        } catch (error) {
+            showToast('Ошибка: ' + error.message, 'error');
+        } finally {
+            showLoading(false);
+        }
+    });
 }

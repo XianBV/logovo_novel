@@ -109,7 +109,7 @@ function createReadingSettingsPanel(chapter) { // Принимаем весь о
         <div class="setting-group">
             <label>Шрифт</label>
             <select id="font-family-select" onchange="changeFontFamily(this.value)">
-                <option value="default" ${settings.fontFamily === 'default' ? 'selected' : ''}>По умолчанию</option>
+                <option value="default" ${settings.fontFamily === 'default' ? 'selected' : ''}>По умолчанию (Lora)</option>
                 <option value="serif" ${settings.fontFamily === 'serif' ? 'selected' : ''}>Serif</option>
                 <option value="sans-serif" ${settings.fontFamily === 'sans-serif' ? 'selected' : ''}>Sans-serif</option>
                 <option value="monospace" ${settings.fontFamily === 'monospace' ? 'selected' : ''}>Monospace</option>
@@ -174,7 +174,7 @@ function getReadingSettings() {
         lineHeight: '1.6',
         autoScroll: false
     };
-    
+
     const saved = localStorage.getItem('reading-settings');
     return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
 }
@@ -186,18 +186,18 @@ function saveReadingSettings(settings) {
 function applyReadingSettings(settings) {
     const text = document.getElementById('chapter-text');
     if (!text) return;
-    
+
     text.style.fontSize = settings.fontSize + 'px';
     text.style.lineHeight = settings.lineHeight;
-    
+
     const fontFamilies = {
-        default: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        default: 'var(--font-reading)',
         serif: 'Georgia, "Times New Roman", serif',
         'sans-serif': 'Arial, Helvetica, sans-serif',
         monospace: '"Courier New", monospace'
     };
     text.style.fontFamily = fontFamilies[settings.fontFamily] || fontFamilies.default;
-    
+
     const widths = {
         narrow: '600px',
         medium: '800px',
@@ -210,10 +210,10 @@ function applyReadingSettings(settings) {
 function adjustFontSize(delta) {
     const settings = getReadingSettings();
     settings.fontSize = Math.max(12, Math.min(32, settings.fontSize + delta));
-    
+
     const display = document.getElementById('font-size-display');
     if (display) display.textContent = settings.fontSize + 'px';
-    
+
     saveReadingSettings(settings);
     applyReadingSettings(settings);
 }
@@ -243,7 +243,7 @@ function toggleAutoScroll(enabled) {
     const settings = getReadingSettings();
     settings.autoScroll = enabled;
     saveReadingSettings(settings);
-    
+
     if (enabled) {
         startAutoScroll();
     } else {
@@ -271,13 +271,13 @@ function resetReadingSettings() {
     localStorage.removeItem('reading-settings');
     const settings = getReadingSettings();
     applyReadingSettings(settings);
-    
+
     document.getElementById('font-family-select').value = settings.fontFamily;
     document.getElementById('text-width-select').value = settings.textWidth;
     document.getElementById('line-height-select').value = settings.lineHeight;
     document.getElementById('auto-scroll').checked = settings.autoScroll;
     document.getElementById('font-size-display').textContent = settings.fontSize + 'px';
-    
+
     showToast('Настройки сброшены', 'info');
 }
 
@@ -569,7 +569,7 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
     // 4. Сортируем КЛЮЧИ томов с учетом "Основного тома" и chapterSortOrder
     const sortedVolumeKeys = Object.keys(volumes).sort((keyA, keyB) => {
         const orderMultiplier = chapterSortOrder === 'asc' ? 1 : -1;
-        
+
         // ✨ ФИНАЛЬНОЕ ИСПРАВЛЕНИЕ:
         // Проверяем ключ по имени, а не по номеру "09999"
         const isA_Main = keyA.endsWith('-Основной том');
@@ -580,13 +580,13 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
             // A = "Основной", B = "Номерной"
             // Цель (asc): Основной ПЕРВЫЙ. A должен быть ДО B. -> return -1
             // Цель (desc): Основной ПОСЛЕДНИЙ. A должен быть ПОСЛЕ B. -> return 1
-            return chapterSortOrder === 'asc' ? -1 : 1; 
+            return chapterSortOrder === 'asc' ? -1 : 1;
         }
         if (!isA_Main && isB_Main) {
             // A = "Номерной", B = "Основной"
             // Цель (asc): Основной (B) ПЕРВЫЙ. A должен быть ПОСЛЕ B. -> return 1
             // Цель (desc): Основной (B) ПОСЛЕДНИЙ. A должен быть ДО B. -> return -1
-            return chapterSortOrder === 'asc' ? 1 : -1; 
+            return chapterSortOrder === 'asc' ? 1 : -1;
         }
 
         // Логика для обычных томов (или если оба основные / оба не основные)
@@ -614,8 +614,8 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
         return `
             <div class="volume-section-v2">
                 <div class="volume-header-v2" onclick="toggleVolumeV2(this)">
-                    ${escapeHtml(volume.name)}
-                    <span class="volume-chapter-count">(${chaptersForVolume.length} глав)</span>
+                    <span class="volume-title">${escapeHtml(volume.name)}</span>
+                    <span class="volume-chapter-count">(${chaptersForVolume.length} ${getNounEnding(chaptersForVolume.length, 'глава', 'главы', 'глав')})</span>
                     <span class="volume-toggle-icon">▼</span>
                 </div>
                 <div class="volume-chapters-v2">
@@ -646,6 +646,8 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     const scheduleLabel = chapter.is_future
         ? `Отложенная глава. Выход ${formatDateTooltip(chapter.publish_at)}`
         : '';
+    const wordCount = formatNumber(chapter.word_count || 0);
+    const chapterName = escapeHtml(chapter.chapter_title || '');
 
     // --- ✨ НОВАЯ ЛОГИКА ДЛЯ КНОПОК ---
     let actionsHtml = '';
@@ -662,12 +664,12 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     } else if (isOwner) {
         // ОБЫЧНЫЙ РЕЖИМ: Показываем "Docs" для владельца
         actionsHtml = `
-            <a href="https://docs.google.com/document/d/${chapter.file_id}/edit" 
-               target="_blank" 
-               class="btn btn-sm btn-ghost" 
+            <a href="https://docs.google.com/document/d/${chapter.file_id}/edit"
+               target="_blank"
+               class="btn btn-sm btn-ghost chapter-docs-link"
                title="Открыть в Google Docs"
                onclick="event.stopPropagation()">
-                📄 Docs
+                ${renderUiIcon('file-text')} Docs
             </a>
         `;
     }
@@ -689,18 +691,18 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
             <div class="ch-num">${chapter.chapter_number}</div>
             <div class="ch-title">
                 <a href="/?page=chapter-read&novel=${encodeURIComponent(chapterNovelReference)}&chapter=${encodeURIComponent(chapter.chapter_number)}" onclick="handleLinkClick(event)">
-                    ${escapeHtml(chapter.chapter_title)}
+                    ${chapterName || 'Без названия'}
                 </a>
                 ${scheduleLabel ? `
                     <span class="chapter-scheduled-icon" role="img" aria-label="${scheduleLabel}" title="${scheduleLabel}">
                         ${renderUiIcon('clock')}
                     </span>
                 ` : ''}
+                <span class="chapter-compact-meta"><span data-tooltip="${tooltipText}">${updatedDateStr}</span><span>${wordCount} сл.</span></span>
             </div>
-            <div class="ch-words">${formatNumber(chapter.word_count || 0)}</div>
+            <div class="ch-words">${wordCount}</div>
             <div class="ch-updated" data-tooltip="${tooltipText}">${updatedDateStr}</div>
-            
-            ${actionsHtml ? `<div class="ch-actions">${actionsHtml}</div>` : ''}
+            ${actionsHtml ? `<div class="ch-actions"><span class="chapter-row-actions">${actionsHtml}</span></div>` : ''}
         </div>
     `;
 }
@@ -730,7 +732,7 @@ function toggleChapterOrderV2() {
             window.currentNovelReferenceV2
         );
         // Повторно инициализируем тултипы, так как элементы перерисованы
-        initializeTooltips(); 
+        initializeTooltips();
     }
 }
 
@@ -768,7 +770,12 @@ async function renderChapterManagerPage(novelReference) {
         }
 
         const novel = response.novel;
-        if (!checkUserPermission('edit', novel)) {
+        const hadAccess = checkUserPermission('edit', novel);
+        const canAdd = novel.can_add_chapters ?? hadAccess;
+        const canEdit = novel.can_edit_chapters ?? hadAccess;
+        const canDelete = novel.can_delete_chapters ?? hadAccess;
+        const canDeleteBulk = novel.can_bulk_delete_chapters ?? hadAccess;
+        if (!canAdd && !canEdit && !canDelete && !canDeleteBulk) {
             throw new Error('У вас нет прав на управление главами этой новеллы');
         }
 
@@ -798,31 +805,31 @@ async function renderChapterManagerPage(novelReference) {
                         <button class="btn btn-secondary" onclick="navigateTo('novel-details', {id: '${escapeHtml(canonicalReference)}'})">
                             К новелле
                         </button>
-                        <button class="btn btn-primary" onclick="navigateTo('add-chapter', {novelId: '${novel.novel_id}', returnTo: 'manage-chapters'})">
+                        ${canAdd ? `<button class="btn btn-primary" onclick="navigateTo('add-chapter', {novelId: '${novel.novel_id}', returnTo: 'manage-chapters'})">
                             + Добавить главу
-                        </button>
+                        </button>` : ''}
                     </div>
                 </header>
 
-                <div class="chapter-manager-toolbar">
+                ${canEdit || canDeleteBulk ? `<div class="chapter-manager-toolbar">
                     <label class="chapter-manager-select-all">
                         <input type="checkbox" id="chapter-manager-select-all">
                         <span>Выбрать все</span>
                     </label>
                     <span class="chapter-manager-selected-count" id="chapter-manager-selected-count">Ничего не выбрано</span>
                     <div class="chapter-manager-batch-actions">
-                        <button class="btn btn-secondary btn-sm" id="chapter-manager-edit-selected" disabled>
+                        ${canEdit ? `<button class="btn btn-secondary btn-sm" id="chapter-manager-edit-selected" disabled>
                             ${renderUiIcon('edit')}<span>Редактировать</span>
-                        </button>
-                        <button class="btn btn-danger btn-sm" id="chapter-manager-delete-selected" disabled>
+                        </button>` : ''}
+                        ${canDeleteBulk ? `<button class="btn btn-danger btn-sm" id="chapter-manager-delete-selected" disabled>
                             ${renderUiIcon('trash')}<span>Удалить выбранные</span>
-                        </button>
+                        </button>` : ''}
                     </div>
-                </div>
+                </div>` : ''}
 
                 <p class="chapter-manager-list-count">${chapters.length} ${getNounEnding(chapters.length, 'глава', 'главы', 'глав')}</p>
                 <div class="chapter-manager-list" id="chapter-manager-list">
-                    ${chapters.length ? renderChapterManagerRows(chapters, canonicalReference) : `
+                    ${chapters.length ? renderChapterManagerRows(chapters, canonicalReference, { canEdit, canDelete, canDeleteBulk }) : `
                         <div class="chapter-manager-empty">
                             ${renderUiIcon('book')}
                             <h2>Глав пока нет</h2>
@@ -845,32 +852,33 @@ async function renderChapterManagerPage(novelReference) {
     }
 }
 
-function renderChapterManagerRows(chapters, novelReference) {
+function renderChapterManagerRows(chapters, novelReference, { canEdit, canDelete, canDeleteBulk }) {
     return chapters.map(chapter => {
         const volumeLabel = chapter.volume_name || 'Без тома';
         const updatedAt = formatDateOnly(chapter.updated_at || chapter.created_at);
+        const title = escapeHtml(chapter.chapter_title || `Глава ${chapter.chapter_number}`);
         return `
             <article class="chapter-manager-row" data-chapter-id="${chapter.chapter_id}">
-                <label class="chapter-manager-checkbox" aria-label="Выбрать главу ${escapeHtml(chapter.chapter_number)}">
+                ${canEdit || canDeleteBulk ? `<label class="chapter-manager-checkbox" aria-label="Выбрать главу ${escapeHtml(chapter.chapter_number)}">
                     <input type="checkbox" class="chapter-manager-item-checkbox" value="${chapter.chapter_id}">
                     <span></span>
-                </label>
+                </label>` : '<span></span>'}
                 <div class="chapter-manager-number">${escapeHtml(chapter.chapter_number)}</div>
                 <div class="chapter-manager-main">
                     <h2>
-                        <button type="button" class="chapter-manager-title-link" onclick="navigateTo('edit-chapter', {novel: '${escapeHtml(novelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}', returnTo: 'manage-chapters'})">
-                            ${escapeHtml(chapter.chapter_title || `Глава ${chapter.chapter_number}`)}
-                        </button>
+                        ${canEdit ? `<button type="button" class="chapter-manager-title-link" onclick="navigateTo('edit-chapter', {novel: '${escapeHtml(novelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}', returnTo: 'manage-chapters'})">
+                            ${title}
+                        </button>` : title}
                     </h2>
                     <p>${escapeHtml(volumeLabel)} · ${formatNumber(chapter.word_count || 0)} слов · ${updatedAt}</p>
                 </div>
                 <div class="chapter-manager-row-actions">
-                    <button class="btn btn-secondary btn-icon" title="Редактировать главу" aria-label="Редактировать главу" onclick="navigateTo('edit-chapter', {novel: '${escapeHtml(novelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}', returnTo: 'manage-chapters'})">
+                    ${canEdit ? `<button class="btn btn-secondary btn-icon" title="Редактировать главу" aria-label="Редактировать главу" onclick="navigateTo('edit-chapter', {novel: '${escapeHtml(novelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}', returnTo: 'manage-chapters'})">
                         ${renderUiIcon('edit')}
-                    </button>
-                    <button class="btn btn-danger btn-icon" title="Удалить главу" aria-label="Удалить главу" onclick="confirmManagedChapterDeletion(['${chapter.chapter_id}'])">
+                    </button>` : ''}
+                    ${canDelete ? `<button class="btn btn-danger btn-icon" title="Удалить главу" aria-label="Удалить главу" onclick="confirmManagedChapterDeletion(['${chapter.chapter_id}'], true)">
                         ${renderUiIcon('trash')}
-                    </button>
+                    </button>` : ''}
                 </div>
             </article>
         `;
@@ -946,7 +954,7 @@ function updateChapterManagerSelection() {
     if (deleteButton) deleteButton.disabled = count === 0;
 }
 
-function confirmManagedChapterDeletion(chapterIds) {
+function confirmManagedChapterDeletion(chapterIds, singleAction = false) {
     const normalizedIds = [...new Set(chapterIds.map(String))];
     const selectedChapters = (window.currentChapterManagerChapters || []).filter(chapter => (
         normalizedIds.includes(String(chapter.chapter_id))
@@ -960,11 +968,11 @@ function confirmManagedChapterDeletion(chapterIds) {
     showConfirmModal(
         count === 1 ? 'Удаление главы' : 'Групповое удаление',
         message,
-        () => deleteManagedChapters(normalizedIds)
+        () => deleteManagedChapters(normalizedIds, singleAction)
     );
 }
 
-async function deleteManagedChapters(chapterIds) {
+async function deleteManagedChapters(chapterIds, singleAction) {
     const novel = window.currentChapterManagerNovel;
     if (!novel || !chapterIds.length) return;
 
@@ -972,7 +980,7 @@ async function deleteManagedChapters(chapterIds) {
         title: chapterIds.length === 1 ? 'Удаление главы' : `Удаление глав (${chapterIds.length})`
     });
     try {
-        const response = await apiPostRequest('deleteChaptersBulk', {
+        const response = singleAction ? await apiPostRequest('deleteChapter', { chapter_id: chapterIds[0] }) : await apiPostRequest('deleteChaptersBulk', {
             novel_id: novel.novel_id,
             chapter_ids: chapterIds
         });
@@ -980,7 +988,7 @@ async function deleteManagedChapters(chapterIds) {
 
         clearCache();
         showToast(
-            response.deleted_count === 1
+            singleAction || response.deleted_count === 1
                 ? 'Глава перемещена в корзину'
                 : `Главы перемещены в корзину: ${response.deleted_count}`,
             'success'
@@ -1557,9 +1565,9 @@ async function renderChapterReadPage(
     if (!container) return;
 
     showLoading(true, { animationType: 'bubbles' });
-    
+
     container.innerHTML = `<div class="page-content chapter-read-page"></div>`;
-    
+
     try {
         // ВАЖНО: Я предполагаю, что твой ответ от 'getChapter'
         // теперь также включает:
@@ -1580,12 +1588,13 @@ async function renderChapterReadPage(
             'getChapter',
             requestParams
         );
-        
+
         if (response.success && response.chapter) {
             const chapter = response.chapter;
             const chapterId = chapter.chapter_id;
 
             window.currentChapterData = chapter;
+            setPageTitle(`${chapter.chapter_title || `Глава ${chapter.chapter_number}`} · ${chapter.novel_title || 'Новелла'}`);
 
             // Приводим адрес к новому понятному формату.
             // Старые ссылки с id после загрузки тоже будут заменены.
@@ -1615,20 +1624,20 @@ async function renderChapterReadPage(
             // Сохраняем данные для оверлея быстрой навигации
             window.currentChapterList = chapter.allChapters || [];
             window.currentNovelIdForNav = novelReference;
-            
+
             // Генерируем хлебные крошки
             // Здесь мы тоже должны опираться на access_type, если сервер его отдает вместе с главой,
             // но главное - текст (novelTitle) должен быть названием.
             const useSlug = (chapter.novel_access_type === 'link_only' || chapter.novel_access_type === 'private') && chapter.novel_slug;
 
             const breadcrumbs = getBreadcrumbs('chapter-read', {
-                novelId: useSlug ? chapter.novel_slug : chapter.novel_id, 
+                novelId: useSlug ? chapter.novel_slug : chapter.novel_id,
                 novelTitle: chapter.novel_title, // <-- Отображается красивое название
                 chapterTitle: `Глава ${chapter.chapter_number}`
             });
 
             // Рендерим всё
-            renderChapterContentV2(chapter, breadcrumbs); 
+            renderChapterContentV2(chapter, breadcrumbs);
 
             // Сначала возвращаем читателя к сохранённому абзацу, затем начинаем
             // запоминать новое место при прокрутке.
@@ -1636,17 +1645,17 @@ async function renderChapterReadPage(
 
             const overlay = document.getElementById('chapter-load-overlay');
             if (overlay) overlay.style.display = 'none';
-            
+
             // Запускаем JS для скролла хедера
             setupReaderHeaderScroll();
         } else {
-            throw new Error('Глава не найдена');
+            throw new Error(response.error || 'Глава не найдена');
         }
     } catch (error) {
         container.innerHTML = `
             <div class="error-page">
                 <h3>❌ Ошибка загрузки главы</h3>
-                <p>${error.message}</p>
+                <p>${escapeHtml(error.message)}</p>
                 <button class="btn btn-primary" onclick="goBackInHistory()">← Вернуться</button>
             </div>
         `;
@@ -1658,11 +1667,11 @@ async function renderChapterReadPage(
 }
 
 // Заменяем существующую renderChapterContentV2
-function renderChapterContentV2(chapter, breadcrumbsHtml) { 
+function renderChapterContentV2(chapter, breadcrumbsHtml) {
     const container = document.querySelector('.chapter-read-page');
     if (!container) return;
     const novelReference = getChapterNovelReference(chapter);
-    
+
     // --- 1. HTML для нового хедера ---
     const readerHeaderHtml = `
         <header class="reader-header" id="reader-header">
@@ -1703,11 +1712,11 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
                     `
                     : '<span></span>'
             }
-            
+
             <a href="/?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn btn-nav-toc">
                 Оглавление
             </a>
-            
+
             ${
                 chapter.nextChapterNumber !== null &&
                 chapter.nextChapterNumber !== undefined
@@ -1728,9 +1737,9 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
     // --- 3. HTML для контента (с крошками) ---
     const contentHtml = `
         <article class="chapter-content-wrapper">
-            
-            ${breadcrumbsHtml} 
-            
+
+            ${breadcrumbsHtml}
+
             <div class="chapter-text" id="chapter-text">
                 ${(chapter.content || chapter.content_rich) ? renderChapterRichContent(chapter.content_rich, chapter.content) : `
                     <div class="no-content">
@@ -1738,15 +1747,15 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
                     </div>
                 `}
             </div>
-            
+
             ${bottomNavHtml}
-            
+
         </article>
     `;
-    
+
     // Сначала вставляем хедер, потом контент
     container.innerHTML = readerHeaderHtml + contentHtml;
-    
+
     // Применяем настройки (если они есть)
     const settings = getReadingSettings();
     setTimeout(() => applyReadingSettings(settings), 100);
@@ -1757,16 +1766,16 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
  */
 function toggleChapterQuickNav() {
     let overlay = document.getElementById('quick-nav-overlay');
-    
+
     // Если оверлей еще не создан, создаем его
     if (!overlay) {
         overlay = renderChapterQuickNav();
     }
-    
+
     // Показываем или скрываем
     const isVisible = overlay.classList.toggle('show');
     document.body.style.overflow = isVisible ? 'hidden' : '';
-    
+
     // Если показали, фокусируемся на поиске
     if (isVisible) {
         const searchInput = document.getElementById('quick-nav-search');
@@ -1794,7 +1803,7 @@ function renderChapterQuickNav() {
 
     const overlay = document.createElement('div');
     overlay.id = 'quick-nav-overlay';
-    
+
     const listHtml = sortedChaptersForNav.length > 0
         ? sortedChaptersForNav.map(ch => `
             <a href="/?page=chapter-read&novel=${encodeURIComponent(novelId)}&chapter=${encodeURIComponent(ch.chapter_number)}"
@@ -1808,7 +1817,7 @@ function renderChapterQuickNav() {
 
     overlay.innerHTML = `
         <div class="quick-nav-header">
-            <input type="text" id="quick-nav-search" class="form-input" 
+            <input type="text" id="quick-nav-search" class="form-input"
                    placeholder="Поиск по номеру или названию..."
                    oninput="filterQuickNav(this.value)">
             <button class="quick-nav-close" onclick="toggleChapterQuickNav()">×</button>
@@ -1818,7 +1827,7 @@ function renderChapterQuickNav() {
         </div>
         ${novelId ? `
             <div class="quick-nav-footer">
-                <a href="/?page=novel-details&id=${novelId}" 
+                <a href="/?page=novel-details&id=${novelId}"
                    class="btn btn-secondary"
                    onclick="handleLinkClick(event); toggleChapterQuickNav()">
                     Перейти к оглавлению
@@ -1826,7 +1835,7 @@ function renderChapterQuickNav() {
             </div>
         ` : ''}
     `;
-    
+
     document.body.appendChild(overlay);
     return overlay;
 }
@@ -1837,10 +1846,10 @@ function renderChapterQuickNav() {
 function filterQuickNav(query) {
     const list = document.querySelector('.quick-nav-list');
     if (!list) return;
-    
+
     const items = list.getElementsByTagName('a');
     const normalizedQuery = query.toLowerCase().trim();
-    
+
     for (let item of items) {
         const text = item.textContent.toLowerCase();
         if (text.includes(normalizedQuery)) {
@@ -1971,7 +1980,7 @@ async function renderChapterFormPage(
     if (!container) return;
 
     const isEdit = !!chapterId || (chapterNumber !== null && chapterNumber !== undefined && chapterNumber !== '');
-    
+
     // ✅ КРИТИЧНО: Объявляем переменные ВНЕ блока try
     let chapterData = null;
     let novelData = null;
@@ -2017,10 +2026,11 @@ async function renderChapterFormPage(
 
         // ✨ Автозаполнение номера главы
         if (!isEdit) {
+            if (novelData.can_add_chapters === false) throw new Error('У вас нет прав на добавление глав');
             console.log('🔍 Запрашиваем следующий номер для новеллы:', novelId);
             const nextNumResponse = await apiRequest('getNextChapterNumber', { novel_id: novelId });
             console.log('📥 Ответ от сервера:', nextNumResponse);
-            
+
             if (nextNumResponse.success) {
                 nextChapterNumber = nextNumResponse.next_number;
                 console.log('✅ Следующий номер главы:', nextChapterNumber);
@@ -2028,17 +2038,17 @@ async function renderChapterFormPage(
                 console.warn('⚠️ Не удалось получить следующий номер:', nextNumResponse.error);
             }
         }
-        
+
         // ✨ Автозаполнение тома
         if (!isEdit && novelData.chapters && novelData.chapters.length > 0) {
             console.log('📚 Ищем последний том. Всего глав:', novelData.chapters.length);
-            
+
             // Сортируем главы по номеру и берём последнюю
             const sortedChapters = [...novelData.chapters].sort((a, b) => b.chapter_number - a.chapter_number);
             const lastChapter = sortedChapters[0];
-            
+
             console.log('📖 Последняя глава:', lastChapter);
-            
+
             if (lastChapter.volume_name) {
                 lastVolumeName = lastChapter.volume_name;
                 console.log('✅ Последний том:', lastVolumeName);
@@ -2048,7 +2058,7 @@ async function renderChapterFormPage(
         } else {
             console.log('ℹ️ Нет глав для автозаполнения тома (isEdit:', isEdit, ', глав:', novelData?.chapters?.length || 0, ')');
         }
-        
+
         // Собираем уникальные названия томов для datalist
         existingVolumes = novelData.chapters.map(ch => ch.volume_name).filter(Boolean);
         uniqueVolumes = [...new Set(existingVolumes)];
@@ -2057,14 +2067,14 @@ async function renderChapterFormPage(
                 ${escapeHtml(vol)}
             </button>
         `).join('');
-       
+
     } catch (error) {
         showToast('Ошибка загрузки: ' + error.message, 'error');
         showLoading(false);
         goBackInHistory();
         return;
     }
-    
+
     showLoading(false);
 
     const useNovelSlug = (novelData.access_type === 'link_only' || novelData.access_type === 'private') && novelData.slug;
@@ -2275,7 +2285,7 @@ async function renderChapterFormPage(
             </form>
         </div>
     `;
-    
+
     setupChapterForm(novelId, chapterId);
 }
 
@@ -2284,7 +2294,7 @@ function setupChapterForm(novelId, chapterId) {
     if (form) {
         form.addEventListener('submit', handleChapterSubmit);
     }
-    
+
     // Проверка номера главы на дубликаты
     const numberInput = document.getElementById('chapter-number');
     const hint = document.getElementById('chapter-number-hint'); // Получаем элемент подсказки один раз
@@ -2307,7 +2317,7 @@ function setupChapterForm(novelId, chapterId) {
             }
 
             const currentAttempt = ++checkAttempt; // Увеличиваем счетчик для этой попытки
-            
+
             // Уменьшаем задержку до 500мс
             chapterNumberCheckTimeout = setTimeout(async () => {
                 if (currentAttempt !== checkAttempt) {
@@ -2339,7 +2349,7 @@ function setupChapterForm(novelId, chapterId) {
                      console.log('Результат проверки номера отменен (устарел)');
                      return;
                   }
-                  
+
                   // Проверяем, не изменилось ли значение, пока ждали ответа
                   if (numberInput.value.trim() !== currentNumber) return;
 
@@ -3025,11 +3035,11 @@ async function handleChapterSubmit(e) {
     syncChapterEditorFields();
     const formData = new FormData(form);
     const chapterData = {};
-    
+
     formData.forEach((value, key) => {
         if (value || key === 'publish_at' || key === 'volume_name') chapterData[key] = value;
     });
-    
+
     // Нормализуем номер главы
     chapterData.chapter_number = normalizeChapterNumber(chapterData.chapter_number);
     if (chapterData.publish_at) {
@@ -3038,16 +3048,16 @@ async function handleChapterSubmit(e) {
             chapterData.publish_at = localPublishDate.toISOString();
         }
     }
-    
+
     try {
         const action = chapterData.chapter_id ? 'updateChapter' : 'addChapter';
         const response = await apiPostRequest(action, chapterData);
-        
+
         if (response.success) {
             clearChapterEditorDraft(chapterData.novel_id, chapterData.chapter_id);
             showToast('Глава сохранена!', 'success');
             clearCache();
-            
+
             setTimeout(() => {
                 returnFromChapterEditor();
             }, 1000);
@@ -3110,13 +3120,13 @@ function handleDeleteChapter(chapterId, chapterTitle) {
 
 async function deleteChapter(chapterId) {
     showLoading(true, { title: 'Удаление главы' });
-    
+
     try {
-        const response = await apiPostRequest('deleteChapter', { 
-            chapterId: chapterId, 
-            permanent: false 
+        const response = await apiPostRequest('deleteChapter', {
+            chapterId: chapterId,
+            permanent: false
         });
-        
+
         if (response.success) {
             showToast('Глава перемещена в корзину', 'success');
             clearCache();

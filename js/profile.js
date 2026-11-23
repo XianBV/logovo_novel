@@ -5,14 +5,9 @@
 
 console.log('📦 profile.js загружен');
 
-const PROFILE_SHELF_TYPES = Object.freeze({
-    all: { title: 'Все', icon: 'grid' },
-    reading: { title: 'Читаю сейчас', icon: 'book-open' },
-    want_to_read: { title: 'Хочу прочитать', icon: 'bookmark' },
-    completed: { title: 'Прочитано', icon: 'check-circle' },
-    favorite: { title: 'Любимое', icon: 'heart' },
-    dropped: { title: 'Брошено', icon: 'archive' }
-});
+function renderProfileCalendarButton() {
+    return `<button class="profile-icon-action" type="button" onclick="navigateTo('translation-calendar')" title="Календарь перевода" aria-label="Календарь перевода">${renderUiIcon('calendar')}</button>`;
+}
 const PROFILE_SHELF_SORTS = new Set(['added_desc', 'title_asc', 'title_desc']);
 const PROFILE_SHELF_VIEWS = new Set(['grid', 'list']);
 const PROFILE_SHELF_WIDTH_DEFAULT = 180;
@@ -487,7 +482,7 @@ function updateAllAvatars(avatarUrl) {
     if (profileAvatar) profileAvatar.src = finalUrl;
 }
 
-async function renderProfilePage() {
+async function renderProfilePage(tab) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
     if (!STATE.currentUser) {
@@ -496,7 +491,8 @@ async function renderProfilePage() {
     }
 
     document.body.classList.add('profile-page-open');
-    const canCreate = ['creator', 'admin', 'owner'].includes(STATE.currentUser.role);
+    const canCreate = ['creator', 'admin', 'owner'].includes(STATE.currentUser.role) || checkUserPermission('create');
+    const showCreated = canCreate && tab === 'created';
     profileShelfSearch = '';
     activeProfileShelfType = 'all';
     const breadcrumbs = getBreadcrumbs('profile');
@@ -509,16 +505,16 @@ async function renderProfilePage() {
 
     // ✨ Убираем вкладку "Созданные", если пользователь не может создавать ✨
     const createdNovelsTabHtml = canCreate
-        ? `<button class="tab-btn" onclick="switchProfileTab(this, 'created')">Созданные новеллы</button>`
+        ? `<button class="tab-btn${showCreated ? ' active' : ''}" onclick="switchProfileTab(this, 'created')">Созданные новеллы</button>`
         : '';
 
     const novelsContainerHTML = `
         <div class="profile-library-bar">
             <div class="tabs">
-                <button class="tab-btn active" onclick="switchProfileTab(this, 'shelves')">Мои полки</button>
+                <button class="tab-btn${showCreated ? '' : ' active'}" onclick="switchProfileTab(this, 'shelves')">Мои полки</button>
                 ${createdNovelsTabHtml}
             </div>
-            <div class="profile-library-controls" aria-label="Настройки отображения полок">
+            <div class="profile-library-controls" aria-label="Настройки отображения полок"${showCreated ? ' hidden' : ''}>
                 <label class="shelf-sort-control" id="profile-shelf-sort-control" title="Сортировка новелл">
                     <span class="shelf-sort-icon" aria-hidden="true">${renderUiIcon('sort')}</span>
                     <span class="visually-hidden">Сортировка новелл</span>
@@ -610,7 +606,7 @@ async function renderProfilePage() {
         updateProfileHeroDetails(STATE.currentUser);
     }).catch(error => console.warn('Не удалось обновить сведения профиля:', error));
 
-    await Promise.all([loadAndRenderReadingLists(), profileRequest]);
+    await Promise.all([showCreated ? renderProfileCreatedNovels() : loadAndRenderReadingLists(), profileRequest]);
 }
 
 async function renderProfileSettingsPage() {
@@ -622,7 +618,7 @@ async function renderProfileSettingsPage() {
     }
 
     const requestedTab = new URLSearchParams(window.location.search).get('tab');
-    const initialTab = ['notifications', 'account', 'appearance'].includes(requestedTab) ? requestedTab : 'edit-profile';
+    const initialTab = ['notifications', 'account', 'appearance', 'catalog'].includes(requestedTab) ? requestedTab : 'edit-profile';
 
     // Хлебные крошки для настроек
     const breadcrumbs = getBreadcrumbs('profile-settings'); // Нужно будет добавить case в getBreadcrumbs
@@ -635,6 +631,7 @@ async function renderProfileSettingsPage() {
             <div class="tabs settings-tabs">
                 <button class="tab-btn ${initialTab === 'edit-profile' ? 'active' : ''}" onclick="switchSettingsTab(this, 'edit-profile')">Редактирование</button>
                 <button class="tab-btn ${initialTab === 'appearance' ? 'active' : ''}" onclick="switchSettingsTab(this, 'appearance')">Вид профиля</button>
+                <button class="tab-btn ${initialTab === 'catalog' ? 'active' : ''}" onclick="switchSettingsTab(this, 'catalog')">Каталог</button>
                 <button class="tab-btn ${initialTab === 'account' ? 'active' : ''}" onclick="switchSettingsTab(this, 'account')">Аккаунт</button>
                 <button class="tab-btn ${initialTab === 'notifications' ? 'active' : ''}" onclick="switchSettingsTab(this, 'notifications')">Уведомления</button>
                 </div>
@@ -694,6 +691,16 @@ async function renderProfileSettingsPage() {
                         <p class="form-help">Выбранный режим действует на всех размерах экрана. Сохраняется для этого аккаунта в этом браузере.</p>
                         <p class="form-help" id="profile-placement-status" role="status"></p>
                     </fieldset>
+                </div>
+                <div id="settings-tab-catalog" class="tab-content ${initialTab === 'catalog' ? 'active' : ''}">
+                    <div class="form-group">
+                        <label for="catalog-loading-mode">Загрузка новелл</label>
+                        <select id="catalog-loading-mode" class="form-select" onchange="setCatalogLoadingMode(this.value)">
+                            <option value="pages" ${getCatalogLoadingMode() === 'pages' ? 'selected' : ''}>По страницам · 50 новелл</option>
+                            <option value="infinite" ${getCatalogLoadingMode() === 'infinite' ? 'selected' : ''}>Бесконечная прокрутка</option>
+                        </select>
+                        <small class="form-help">Выбор сохраняется в этом браузере.</small>
+                    </div>
                 </div>
                 <div id="settings-tab-account" class="tab-content ${initialTab === 'account' ? 'active' : ''}">
                      <h3>Ваш аккаунт</h3>
@@ -933,7 +940,7 @@ function renderShelfSkeletonCard() {
 function getProfileShelfItems(shelfType) {
     if (shelfType !== 'all') return profileShelfLists[shelfType] || [];
     const unique = new Map();
-    Object.keys(PROFILE_SHELF_TYPES).filter(type => type !== 'all').forEach(type => {
+    Object.keys(READING_SHELF_TYPES).filter(type => type !== 'all').forEach(type => {
         (profileShelfLists[type] || []).forEach(item => {
             const key = String(item.novel_id ?? item.novel?.novel_id ?? '');
             if (!key) return;
@@ -976,7 +983,7 @@ function renderActiveProfileShelf() {
         : `<div class="profile-empty-state">${renderUiIcon(query ? 'search' : 'book-open')}<h3>${query ? 'Ничего не найдено' : 'На полке пока нет новелл'}</h3><p>${query ? 'Попробуйте другое название или очистите поиск.' : 'Добавляйте новеллы на эту полку со страницы произведения.'}</p>${query ? '<button class="btn btn-secondary btn-sm" type="button" onclick="clearProfileShelfSearch()">Очистить поиск</button>' : '<button class="btn btn-secondary btn-sm" type="button" onclick="navigateTo(\'home\')">Найти новеллу</button>'}</div>`;
     const heading = document.getElementById('active-shelf-title');
     const count = document.getElementById('active-shelf-count');
-    if (heading) heading.textContent = PROFILE_SHELF_TYPES[activeProfileShelfType].title;
+    if (heading) heading.textContent = READING_SHELF_TYPES[activeProfileShelfType].title;
     if (count) count.textContent = query ? `${novels.length} из ${allNovels.length}` : `${allNovels.length} ${getNounEnding(allNovels.length, 'новелла', 'новеллы', 'новелл')}`;
 
     document.querySelectorAll('.shelf-nav-btn').forEach(button => {
@@ -998,7 +1005,7 @@ function clearProfileShelfSearch() {
 }
 
 function switchShelfView(shelfType) {
-    if (!PROFILE_SHELF_TYPES[shelfType]) return;
+    if (!READING_SHELF_TYPES[shelfType]) return;
     activeProfileShelfType = shelfType;
     renderActiveProfileShelf();
 }
@@ -1210,6 +1217,14 @@ async function getInitialProfileShelfWidth() {
 }
 
 async function switchProfileTab(button, tabName) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('page') === 'profile') {
+        if (tabName === 'created') url.searchParams.set('tab', 'created');
+        else url.searchParams.delete('tab');
+        const route = readPageRoute(url.searchParams);
+        window.history.replaceState({ ...window.history.state, ...route }, '', url);
+    }
+
     document.querySelectorAll('.profile-page .tab-btn').forEach(btn => btn.classList.remove('active'));
     button.classList.add('active');
 
@@ -1237,10 +1252,11 @@ async function renderProfileCreatedNovels() {
         if (!response.success) throw new Error(response.error);
 
         const { novels } = response;
-        const canCreate = ['creator', 'admin', 'owner'].includes(STATE.currentUser?.role);
-        const actions = canCreate ? `<div class="profile-created-actions">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo('add-novel')">Добавить новеллу</button>
-        </div>` : '';
+        const canCreate = checkUserPermission('create');
+        const actions = `<div class="profile-created-actions">
+            ${renderProfileCalendarButton()}
+            ${canCreate ? '<button type="button" class="btn btn-secondary btn-sm" onclick="navigateTo(\'add-novel\')">Добавить новеллу</button>' : ''}
+        </div>`;
         const content = novels.length
             ? renderNovelCollection(novels, 'profile-created-novels')
             : `<div class="profile-empty-state">${renderUiIcon('library')}<h3>Созданных новелл пока нет</h3></div>`;
@@ -1265,7 +1281,7 @@ async function loadAndRenderReadingLists() {
         <section class="profile-shelves profile-shelves-skeleton" aria-hidden="true">
             <div class="shelves-layout ${isCompactShelfNav ? 'is-compact' : ''}" data-placement="${placement}" style="--shelf-nav-width: ${localShelfWidth}px">
                 <nav class="shelves-nav"><div class="shelf-nav-items">
-                    ${Array.from({ length: Object.keys(PROFILE_SHELF_TYPES).length }, () => `
+                    ${Array.from({ length: Object.keys(READING_SHELF_TYPES).length }, () => `
                         <div class="shelf-nav-btn">
                             <span class="shelf-nav-icon skeleton skeleton-shelf-icon"></span>
                             <span class="shelf-nav-label skeleton skeleton-shelf-label"></span>
@@ -1295,7 +1311,7 @@ async function loadAndRenderReadingLists() {
         const savedSort = localStorage.getItem(getProfileStorageKey('shelf_sort'));
         activeProfileShelfSort = PROFILE_SHELF_SORTS.has(savedSort) ? savedSort : 'added_desc';
 
-        const navHtml = Object.entries(PROFILE_SHELF_TYPES).map(([type, shelf], index) => {
+        const navHtml = Object.entries(READING_SHELF_TYPES).map(([type, shelf], index) => {
             const count = getProfileShelfItems(type).length;
             return `<button class="shelf-nav-btn ${index === 0 ? 'active' : ''}"
                             type="button" data-shelf-type="${type}" data-count="${count}" onclick="switchShelfView('${type}')"
@@ -1405,7 +1421,6 @@ async function handleShareNovel(novelId) {
         const response = await apiRequest('getNovel', { id: novelId }, true);
         if (!response.success) throw new Error(response.error);
 
-        response.novel.can_manage_access = checkUserPermission('edit', response.novel);
         renderShareModal(response.novel);
     } catch (error) {
         showToast('Ошибка: ' + error.message, 'error');
@@ -1451,7 +1466,6 @@ function renderShareModal(novel) {
         }
     };
     const accessInfo = accessTypes[novel.access_type] || accessTypes.public;
-    const canManageAccess = Boolean(novel.can_manage_access ?? checkUserPermission('edit', novel));
     const safeTitle = escapeHtml(novel.title || 'Новелла');
     const safeShareUrl = escapeHtml(shareUrl.toString());
 
@@ -1467,7 +1481,7 @@ function renderShareModal(novel) {
                 ${renderUiIcon('close')}
             </button>
 
-            <section class="share-panel active" data-share-panel="share">
+            <section class="share-panel">
                 <header class="share-header">
                     <span class="share-kicker">Поделиться новеллой</span>
                     <h2 id="share-modal-title">${safeTitle}</h2>
@@ -1497,40 +1511,6 @@ function renderShareModal(novel) {
                     <span>${safeShareUrl}</span>
                 </div>
 
-                ${canManageAccess ? `
-                    <button type="button" class="share-settings-link" onclick="openShareAccessSettings()">
-                        ${renderUiIcon('lock')}
-                        <span>
-                            <strong>Настройки доступа</strong>
-                            <small>Читатели, редакторы и разрешения</small>
-                        </span>
-                    </button>
-                ` : ''}
-            </section>
-
-            <section class="share-panel share-access-panel" data-share-panel="access">
-                <header class="share-access-header">
-                    <button type="button" class="share-back" onclick="showSharePanel('share')" aria-label="Вернуться к отправке ссылки">
-                        ${renderUiIcon('arrow-left')}
-                    </button>
-                    <span>
-                        <span class="share-kicker">Новелла</span>
-                        <h2>Настройки доступа</h2>
-                    </span>
-                </header>
-
-                <p class="share-access-intro">Выберите пользователя и укажите, сможет ли он только читать новеллу или также редактировать её.</p>
-                <div class="add-permission-form">
-                    <input type="search" id="user-search-input-share" class="form-input" placeholder="Поиск по имени или email...">
-                    <select id="permission-level-select" class="form-select">
-                        <option value="read">Читатель</option>
-                        <option value="edit">Редактор</option>
-                    </select>
-                    <button class="btn btn-primary" onclick="grantUserPermission('${novel.novel_id}')">Выдать доступ</button>
-                </div>
-                <div id="permissions-list">
-                    <div class="loading-spinner"><div class="spinner"></div></div>
-                </div>
             </section>
         </div>
     `;
@@ -1553,29 +1533,6 @@ function closeShareModal() {
     if (!modal) return;
     if (modal._escapeHandler) document.removeEventListener('keydown', modal._escapeHandler);
     modal.remove();
-}
-
-function showSharePanel(panelName) {
-    const modal = document.getElementById('share-modal');
-    if (!modal) return;
-
-    modal.querySelectorAll('[data-share-panel]').forEach(panel => {
-        panel.classList.toggle('active', panel.dataset.sharePanel === panelName);
-    });
-    modal.querySelector('.share-dialog')?.classList.toggle('access-view', panelName === 'access');
-}
-
-function openShareAccessSettings() {
-    const modal = document.getElementById('share-modal');
-    const shareData = window.currentShareNovelData;
-    if (!modal || !shareData) return;
-
-    showSharePanel('access');
-    if (modal.dataset.accessLoaded === 'true') return;
-
-    modal.dataset.accessLoaded = 'true';
-    setupUserSearchAutocomplete('user-search-input-share');
-    loadNovelPermissions(shareData.novelId);
 }
 
 async function copyShareLink() {
@@ -1624,105 +1581,6 @@ async function shareNovelViaSystem() {
     }
 }
 
-function setupUserSearchAutocomplete(inputId) {
-    const searchInput = document.getElementById(inputId);
-    if (!searchInput) return;
-
-    let autocompleteList = null;
-    let debounceTimer = null;
-
-    searchInput.addEventListener('input', function() {
-        const query = this.value.trim();
-
-        if (autocompleteList) {
-            autocompleteList.remove();
-            autocompleteList = null;
-        }
-        if (debounceTimer) clearTimeout(debounceTimer);
-        if (query.length < 2) return;
-
-        debounceTimer = setTimeout(async () => {
-            try {
-                // Используем API для поиска пользователей
-                const response = await apiRequest('searchUserForPermission', { query });
-                if (searchInput.value.trim() !== query) return; // Проверка актуальности
-                if (!response.success || response.users.length === 0) return;
-
-                autocompleteList = document.createElement('div');
-                autocompleteList.className = 'autocomplete-list'; // Используем тот же класс
-                autocompleteList.style.width = searchInput.offsetWidth + 'px';
-
-                response.users.forEach(user => {
-                    const item = document.createElement('div');
-                    item.className = 'autocomplete-item';
-                    item.innerHTML = `
-                        <div class="autocomplete-title">${highlightMatch(user.username, query)}</div>
-                        ${user.email ? `<div class="autocomplete-author">${highlightMatch(user.email, query)}</div>` : ''}
-                    `;
-                    item.addEventListener('click', () => {
-                        searchInput.value = user.email || user.username; // Подставляем email или имя
-                        if (autocompleteList) autocompleteList.remove();
-                        autocompleteList = null;
-                    });
-                    autocompleteList.appendChild(item);
-                });
-
-                searchInput.parentElement.appendChild(autocompleteList); // Добавляем список
-
-            } catch (error) {
-                console.error('Ошибка автодополнения пользователей:', error);
-            }
-        }, 300);
-    });
-
-    // Закрытие при клике вне
-    document.addEventListener('click', (e) => {
-        if (!searchInput.contains(e.target) && autocompleteList) {
-            autocompleteList.remove();
-            autocompleteList = null;
-        }
-    });
-}
-
-async function grantUserPermission(novelId) {
-    const input = document.getElementById('user-search-input-share');
-    const permissionSelect = document.getElementById('permission-level-select');
-    const query = input.value.trim();
-    const permission = permissionSelect.value;
-
-    if (!query) {
-        showToast('Введите имя или email пользователя', 'warning');
-        return;
-    }
-    
-    showLoading(true, { title: 'Поиск пользователя...' });
-    try {
-        const searchResponse = await apiRequest('searchUserForPermission', { query });
-        if (!searchResponse.success || searchResponse.users.length === 0) {
-            throw new Error('Пользователь не найден.');
-        }
-        
-        const targetUser = searchResponse.users[0];
-        
-        const grantResponse = await apiPostRequest('grantPermission', {
-            novelId,
-            targetUserId: targetUser.user_id,
-            permission
-        });
-        
-        if (!grantResponse.success) throw new Error(grantResponse.error);
-        
-        showToast(`Доступ «${permission}» выдан пользователю ${targetUser.username}`, 'success');
-        loadNovelPermissions(novelId);
-        input.value = '';
-
-    } catch (error) {
-        showToast('Ошибка: ' + error.message, 'error');
-    } finally {
-        showLoading(false);
-    }
-}
-
 function copyToClipboard(selector) {
     const input = document.querySelector(selector);
     if (input) {
@@ -1730,45 +1588,4 @@ function copyToClipboard(selector) {
         document.execCommand('copy');
         showToast('Ссылка скопирована!', 'success');
     }
-}
-
-async function loadNovelPermissions(novelId) {
-    const listContainer = document.getElementById('permissions-list');
-    if (!listContainer) return;
-    try {
-        const response = await apiRequest('getNovelPermissions', { novelId });
-        if (!response.success) throw new Error(response.error);
-        if (!document.body.contains(listContainer)) return;
-
-        if (response.permissions.length === 0) {
-            listContainer.innerHTML = '<p class="text-muted">Вы еще никому не выдали доступ.</p>';
-            return;
-        }
-
-        listContainer.innerHTML = response.permissions.map(p => `
-            <div class="permission-item">
-                <span>${escapeHtml(p.username)} (${escapeHtml(p.email || 'нет email')}) - <i>${p.permission}</i></span>
-                <button class="btn btn-sm btn-danger" onclick="revokeUserPermission('${novelId}', ${p.user_id})">Отозвать</button>
-            </div>
-        `).join('');
-
-    } catch (error) {
-        listContainer.innerHTML = `<p class="text-danger">Ошибка: ${error.message}</p>`;
-    }
-}
-
-async function revokeUserPermission(novelId, userId) {
-    showConfirmModal('Отозвать доступ?', 'Вы уверены?', async () => {
-        showLoading(true, { title: 'Отзыв доступа...' });
-        try {
-            const response = await apiPostRequest('revokePermission', { novelId, targetUserId: userId });
-            if (!response.success) throw new Error(response.error);
-            showToast('Доступ отозван', 'success');
-            loadNovelPermissions(novelId);
-        } catch (error) {
-            showToast('Ошибка: ' + error.message, 'error');
-        } finally {
-            showLoading(false);
-        }
-    });
 }

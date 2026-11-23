@@ -6,6 +6,11 @@
 const API_BASE = '';
 const pendingApiReads = new Map();
 const latestApiReads = new Map();
+const AUTHORIZED_READS = new Set([
+    'getNovel', 'getChapter', 'getChapterForEdit', 'getNovelPermissions', 'getAuthor', 'searchUserForPermission',
+    'getAdminContentList', 'getAdminErrors', 'getDashboardData', 'getAllUsers', 'searchUsers',
+    'getTrash', 'getSubmissions', 'getSetting'
+]);
 let apiReadId = 0;
 let apiCacheVersion = 0;
 const CONFIGURED_API_BASE = String(window.LOVO_API_BASE || '').replace(/\/$/, '');
@@ -20,6 +25,9 @@ const NORMAL_GET_ACTIONS = new Set([
     'checkChapterNumber',
     'getTags',
     'searchAuthors',
+    'getAuthor',
+    'getAuthorSeries',
+    'getAdminContentList',
     'getNovel',
     'getChapter',
     'getChapterForEdit',
@@ -35,8 +43,13 @@ const NORMAL_GET_ACTIONS = new Set([
     'getUserPublicProfile',
     'getSubmissions',
     'getDashboardData',
+    'getAdminPublicationCalendar',
+    'getAdminTranslationContext',
+    'getTranslationCalendar',
+    'getAdminErrors',
     'getAllUsers',
     'searchUsers',
+    'getUserPermissionOverrides',
     'getSetting',
     'cleanupSessions'
 ]);
@@ -59,6 +72,16 @@ console.log('📦 api.js загружен');
 // ==========================================
 
 // ✅ ПРАВИЛЬНАЯ И РАБОЧАЯ ВЕРСИЯ ДЛЯ ПОЛУЧЕНИЯ ДАННЫХ (GET-ЗАПРОСЫ)
+function updateAuthorSeriesCache(authorId, result, sessionToken) {
+    if (localStorage.getItem('session_token') !== sessionToken) return;
+    const params = { author_id: String(authorId) };
+    if (sessionToken) params.session_token = sessionToken;
+    const cacheKey = `getAuthorSeries_${JSON.stringify(params)}`;
+    pendingApiReads.delete(cacheKey);
+    latestApiReads.delete(cacheKey);
+    STATE.cache.data[cacheKey] = { data: result, timestamp: Date.now() };
+}
+
 function apiRequest(action, data = {}, forceFresh = false) {
     // Параметры вызывающего кода могут использоваться повторно после смены сессии.
     data = { ...data };
@@ -69,9 +92,10 @@ function apiRequest(action, data = {}, forceFresh = false) {
     }
 
     const cacheKey = `${action}_${JSON.stringify(data)}`;
+    const cacheResponse = !sessionToken || !AUTHORIZED_READS.has(action);
 
 // Проверяем кэш, НО игнорируем его для опроса статуса
-    if (!forceFresh && STATE.cache.data[cacheKey]) {
+    if (cacheResponse && !forceFresh && STATE.cache.data[cacheKey]) {
         const cached = STATE.cache.data[cacheKey];
         if (Date.now() - cached.timestamp < STATE.cache.ttl) {
             console.log(`💾 Кэш: ${action}`);
@@ -92,7 +116,7 @@ function apiRequest(action, data = {}, forceFresh = false) {
             .then(async response => {
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.error || `Ошибка сервера: HTTP ${response.status}`);
-                if (result?.success !== false && cacheVersion === apiCacheVersion && latestApiReads.get(cacheKey) === readId && localStorage.getItem('session_token') === sessionToken) {
+                if (cacheResponse && result?.success !== false && cacheVersion === apiCacheVersion && latestApiReads.get(cacheKey) === readId && localStorage.getItem('session_token') === sessionToken) {
                     STATE.cache.data[cacheKey] = { data: result, timestamp: Date.now() };
                 }
                 return result;
@@ -140,10 +164,9 @@ function apiRequest(action, data = {}, forceFresh = false) {
         window[callbackName] = (response) => {
             cleanup();
             // Кэшируем ответ
-            STATE.cache.data[cacheKey] = {
-                data: response,
-                timestamp: Date.now()
-            };
+            if (cacheResponse && response?.success !== false && localStorage.getItem('session_token') === sessionToken) {
+                STATE.cache.data[cacheKey] = { data: response, timestamp: Date.now() };
+            }
             resolve(response); // Отправляем данные туда, где их ждут
         };
 

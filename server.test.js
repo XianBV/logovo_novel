@@ -22,6 +22,7 @@ import {
   updateNotificationShelfSettingDirect,
   markNotificationReadDirect,
   createNovelDirect,
+  updateNovelDirect,
   createAuthorSubmissionDirect,
   deleteAvatarDirect,
   deleteNovelDirect,
@@ -37,6 +38,30 @@ import {
   setNovelDetailsLayoutDirect,
   setUserBlockedDirect
 } from './server.js';
+
+test('обзор считает выпущенные главы за неделю отдельным запросом без ограничения ленты', async () => {
+  const weekly = {};
+  const result = await handleDirectQuery('getDashboardData', { session_token: 'test-session' }, {
+    config: { configured: true, url: 'https://test.supabase.co', key: 'synthetic-key' },
+    fetchImpl: async url => new Response(JSON.stringify([{
+      expires_at: new Date(Date.now() + 60000).toISOString(),
+      users: { user_id: 0, username: 'Владелец', role: 'owner' }
+    }]), { headers: { 'Content-Type': 'application/json' } }),
+    dbRequest: async (table, query, options) => {
+      if (!options.countOnly) return [];
+      if (query.or || query.and) {
+        weekly[table] = query;
+        return { novels: 2, chapters: 14, users: 0 }[table];
+      }
+      return 40;
+    }
+  });
+  assert.deepEqual(result.stats.last7Days, { novels: 2, chapters: 14, users: 0 });
+  assert.equal(result.stats.chapters, 40);
+  assert.match(weekly.chapters.or, /publish_at\.gte\.[^,]+,publish_at\.lte\./);
+  assert.match(weekly.chapters.or, /publish_at\.is\.null,created_at\.gte\.[^,]+,created_at\.lte\./);
+  assert.equal(weekly.chapters['novels.is_deleted'], 'eq.false');
+});
 
 test('чтение Supabase повторяет сетевой сбой один раз, сохранение не повторяется', async () => {
   const config = { configured: true, url: 'https://test.supabase.co', key: 'synthetic-key' };
@@ -322,6 +347,19 @@ test('проверка Google Диска обновляет токен и вид
 
   assert.equal(result.success, true);
   assert.equal(result.folder.name, 'Логово новелл');
+});
+
+test('отозванное подключение Диска объясняется вместо невнятного Bad Request', async () => {
+  let calls = 0;
+  await assert.rejects(checkGoogleDriveConnection({
+    googleConfig: { clientId: 'client', clientSecret: 'secret', refreshToken: 'revoked', rootFolderId: 'root', connected: true },
+    fetchImpl: async url => {
+      calls++;
+      assert.equal(String(url), 'https://oauth2.googleapis.com/token');
+      return new Response(JSON.stringify({ error: 'invalid_grant', error_description: 'Bad Request' }), { status: 400 });
+    }
+  }), error => error.code === 'GOOGLE_REAUTH_REQUIRED' && /повторного подключения/.test(error.message) && !/Bad Request/.test(error.message));
+  assert.equal(calls, 1);
 });
 
 test('Google Docs преобразуется в формат редактора без потери оформления', () => {
@@ -1110,6 +1148,232 @@ test('уведомления о новой главе создаются тол�
   assert.deepEqual(inserted.map(row => row.user_id), [2, 3, 4]);
   assert.ok(inserted.every(row => row.type === 'new_chapter'));
   assert.match(inserted[0].message, /Глава 2/);
+});
+
+test('пиньинь автора можно исправить только администратору и сбросить к автоматическому', async () => {
+  const author = { author_id: 11, name: '糖丸丸', aliases: 'Tang Wanwan', pinyin: null };
+  const sessionExpiry = new Date(Date.now() + 60_000).toISOString();
+  let writes = 0;
+  const options = {
+    config: { url: 'https://example-ref.supabase.co', key: 'test-key', configured: true },
+    fetchImpl: async (url, request) => {
+      if (url.pathname.endsWith('/sessions')) {
+        const role = url.searchParams.get('token') === 'eq.admin-token' ? 'admin' : 'reader';
+        return Response.json([{ expires_at: sessionExpiry, users: { user_id: 9, role } }]);
+      }
+      assert.ok(url.pathname.endsWith('/authors'));
+      if (request.method === 'PATCH') {
+        assert.equal(url.searchParams.get('author_id'), 'eq.11');
+        author.pinyin = JSON.parse(request.body).pinyin;
+        writes += 1;
+      }
+      return Response.json([author]);
+    }
+  };
+  const change = (session_token, pinyin) => handleDirectMutation('setAuthorPinyin', {
+    author_id: 11, session_token, pinyin
+  }, options);
+  assert.equal((await change('reader-token', 'Tang Wanwan')).success, false);
+  assert.equal((await change('admin-token', '糖丸丸')).success, false);
+  assert.equal(writes, 0);
+  assert.equal((await change('admin-token', 'Tang Wanwan')).author.pinyin, 'Tang Wanwan');
+  assert.equal((await handleDirectQuery('getAuthor', { name: author.name }, options)).author.pinyin, 'Tang Wanwan');
+  assert.equal((await change('admin-token', '')).author.pinyin, 'Tang Wan Wan');
+  assert.equal(author.pinyin, null);
+});
+
+test('редактирование автора проверяет права и ссылку, аватар сохраняется через Диск', async () => {
+  let author = { author_id: 11, name: '糖丸丸', pinyin: null, official_url: null, avatar_url: null };
+  let uploaded = 0;
+  const options = {
+    config: { url: 'https://test.supabase.co', key: 'test', configured: true },
+    googleConfig: { connected: true, clientId: 'test', clientSecret: 'test', refreshToken: 'test' },
+    usersFolderId: 'test-users',
+    fetchImpl: async (input, request) => {
+      const url = new URL(input);
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test-token' });
+      if (url.pathname.endsWith('/sessions')) {
+        const role = url.searchParams.get('token') === 'eq.admin' ? 'admin' : 'reader';
+        return Response.json([{ expires_at: new Date(Date.now() + 60000).toISOString(), users: { user_id: 9, role } }]);
+      }
+      if (url.pathname === '/drive/v3/files') return Response.json({ files: [{ name: 'Author portraits', mimeType: 'application/vnd.google-apps.folder', id: 'test-folder' }] });
+      if (url.pathname === '/upload/drive/v3/files') {
+        assert.match(request.body.toString(), /author_11_\d+\.png/);
+        uploaded++;
+        return Response.json({ id: 'test-image' });
+      }
+      if (url.pathname === '/drive/v3/files/test-image/permissions') return Response.json({ id: 'test-permission' });
+      assert.match(url.pathname, /\/authors$/);
+      if (request.method === 'PATCH') author = { ...author, ...JSON.parse(request.body) };
+      return Response.json([author]);
+    }
+  };
+  const save = (session_token, official_url) => handleDirectMutation('updateAuthorProfile', {
+    author_id: 11, session_token, name: '糖丸丸', bio: 'Тестовое описание', official_url,
+    avatar_base64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1sAAAAASUVORK5CYII='
+  }, options);
+  assert.equal((await save('reader', 'https://example.org/author')).success, false);
+  assert.equal((await save('admin', 'javascript:alert(1)')).success, false);
+  assert.equal(uploaded, 0);
+  const result = await save('admin', 'https://example.org/author');
+  assert.equal(result.author.avatar_url, 'https://lh3.googleusercontent.com/d/test-image');
+  assert.equal(result.author.official_url, 'https://example.org/author');
+  assert.equal(result.author.pinyin, 'Tang Wan Wan');
+  assert.equal(uploaded, 1);
+});
+
+test('серия хранит выбранный порядок и не раскрывает закрытые книги читателям', async () => {
+  let saved = [];
+  const options = {
+    config: { url: 'https://test.supabase.co', key: 'test', configured: true },
+    fetchImpl: async (url, request) => {
+      if (url.pathname.endsWith('/sessions')) return Response.json([{ expires_at: new Date(Date.now() + 60000).toISOString(), users: { user_id: 9, role: 'admin' } }]);
+      if (url.pathname.endsWith('/novel_authors')) {
+        assert.equal(url.searchParams.get('author_id'), 'eq.11');
+        assert.equal(url.searchParams.get('novels.is_deleted'), 'eq.false');
+        return Response.json(url.searchParams.has('novels.access_type') ? [{ novel_id: 1 }] : [{ novel_id: 1 }, { novel_id: 2 }]);
+      }
+      assert.match(url.pathname, /\/author_series$/);
+      if (request.method === 'POST') saved = JSON.parse(request.body).series;
+      return Response.json([{ series: saved }]);
+    }
+  };
+  const save = (novel_ids, session_token) => handleDirectMutation('saveAuthorSeries', {
+    author_id: 11, session_token, series: [{ name: 'Серия', novel_ids }]
+  }, options);
+  assert.equal((await save([2, 1])).success, false);
+  assert.equal((await save([2, 3], 'admin')).success, false);
+  assert.equal((await save([1, 1], 'admin')).success, false);
+  assert.equal(saved.length, 0);
+  assert.equal((await save([2, 1], 'admin')).success, true);
+  const get = session_token => handleDirectQuery('getAuthorSeries', { author_id: 11, session_token }, options);
+  assert.deepEqual((await get('admin')).series[0].novel_ids, ['2', '1']);
+  assert.deepEqual((await get()).series[0].novel_ids, ['1']);
+});
+
+test('календарь админки ограничивает диапазон и читает даты только для действующих глав', async () => {
+  const calls = [];
+  const options = {
+    config: { url: 'https://test.supabase.co', key: 'test', configured: true },
+    fetchImpl: async url => {
+      assert.match(url.pathname, /\/sessions$/);
+      const role = url.searchParams.get('token') === 'eq.admin' ? 'admin' : 'reader';
+      return Response.json([{ expires_at: new Date(Date.now() + 60000).toISOString(), users: { user_id: 9, role } }]);
+    },
+    dbRequest: async (table, query) => {
+      if (table === 'novel_permissions' || table === 'translation_plans') return [];
+      if (table === 'novels') return [{ novel_id: 2, title: 'Тест', creator_id: 9 }];
+      assert.equal(table, 'chapters');
+      calls.push(query);
+      return [{ chapter_id: 17, publish_at: '2026-11-10T10:00:00.000Z' }];
+    }
+  };
+  const query = { start: '2026-11-01T00:00:00.000Z', end: '2026-12-01T00:00:00.000Z' };
+  const read = (session_token, dates = query) => handleDirectQuery('getAdminPublicationCalendar', { session_token, ...dates }, options);
+  assert.equal((await read('reader')).success, false);
+  assert.equal((await read('admin', { ...query, end: '2027-01-01' })).success, false);
+  assert.equal(calls.length, 0);
+  assert.equal((await read('admin')).events[0].chapter_id, 17);
+  assert.equal(calls[0].is_deleted, 'eq.false');
+  assert.equal(calls[0].novel_id, 'in.(2)');
+  assert.match(calls[0].or, /publish_at\.is\.null,created_at\.gte/);
+  assert.match(calls[0].or, /publish_at\.lt\.2026-12-01T00:00:00\.000Z/);
+});
+
+test('только владелец настраивает персональные права; запрет и наследование проверяются на сервере', async () => {
+  const accounts = {
+    owner: { user_id: 0, role: 'admin' },
+    admin: { user_id: 9, role: 'admin' },
+    reader: { user_id: 10, role: 'reader' },
+    banned: { user_id: 11, role: 'reader', is_banned: true }
+  };
+  const overrides = new Map([[11, { edit_author_profile: true }]]);
+  const sessionRow = account => ({
+    ...account, user_permission_overrides: overrides.has(account.user_id) ? { permissions: overrides.get(account.user_id) } : null
+  });
+  const author = { author_id: 1, name: 'Author', official_url: null };
+  const options = {
+    config: { url: 'https://test.supabase.co', key: 'test', configured: true },
+    fetchImpl: async (url, request) => {
+      if (url.pathname.endsWith('/sessions')) {
+        const account = accounts[url.searchParams.get('token').slice(3)];
+        return Response.json(account ? [{ expires_at: new Date(Date.now() + 60000), users: sessionRow(account) }] : []);
+      }
+      if (url.pathname.endsWith('/users')) {
+        const id = Number(url.searchParams.get('user_id').slice(3));
+        return Response.json(Object.values(accounts).filter(account => account.user_id === id).map(sessionRow));
+      }
+      if (url.pathname.endsWith('/user_permission_overrides')) {
+        assert.equal(request.method, 'POST');
+        const row = JSON.parse(request.body);
+        overrides.set(Number(row.user_id), row.permissions);
+        return new Response(null, { status: 204 });
+      }
+      assert.match(url.pathname, /\/authors$/);
+      return Response.json([author]);
+    }
+  };
+  const settings = (session_token, user_id) => handleDirectQuery('getUserPermissionOverrides', { session_token, user_id }, options);
+  const change = (session_token, user_id, overrides) => handleDirectMutation('setUserPermissionOverrides', { session_token, user_id, overrides }, options);
+  const save = session_token => handleDirectMutation('updateAuthorProfile', { session_token, author_id: 1, name: 'Author' }, options);
+  const open = session_token => handleDirectQuery('getAuthor', { session_token, id: 1 }, options);
+  assert.equal((await settings('admin', 10)).success, false);
+  assert.equal((await settings('owner', 10)).role, 'reader');
+  assert.equal((await change('reader', 10, { edit_author_profile: true })).success, false);
+  assert.equal((await change('admin', 10, { edit_author_profile: true })).success, false);
+  assert.equal((await change('owner', 0, { edit_author_profile: false })).success, false);
+  assert.equal((await change('owner', 10, { change_roles: true })).success, false);
+  assert.equal((await change('owner', 10, { edit_author_profile: 'true' })).success, false);
+  assert.equal((await save('reader')).success, false);
+  assert.equal((await save('banned')).success, false);
+  assert.equal((await save('admin')).success, true);
+  assert.equal((await change('owner', 10, { open_author_profile_editor: true })).success, true);
+  assert.equal((await open('reader')).can_open_profile, true);
+  assert.equal((await open('reader')).can_edit_profile, false);
+  assert.equal((await save('reader')).success, false);
+  assert.equal((await change('owner', 10, { edit_author_profile: true })).success, true);
+  assert.deepEqual((await settings('owner', 10)).overrides, { edit_author_profile: true });
+  assert.equal((await save('reader')).success, true);
+  assert.equal((await open('reader')).can_edit_profile, true);
+  assert.equal((await open('reader')).can_edit_series, false);
+  assert.equal((await change('owner', 9, { edit_author_profile: false })).success, true);
+  assert.equal((await save('admin')).success, false);
+  assert.equal((await open('admin')).can_edit_profile, false);
+  assert.equal((await open('admin')).can_edit_series, true);
+  assert.equal((await change('owner', 9, {})).success, true);
+  assert.equal((await save('admin')).success, true);
+});
+
+test('делегированный редактор серий не получает скрытые книги и не удаляет смешанные серии', async () => {
+  const privateSeries = { name: 'Смешанная серия', novel_ids: ['1', '2'] };
+  const publicSeries = { name: 'Открытая серия', novel_ids: ['1'] };
+  let saved = [privateSeries, publicSeries];
+  const options = {
+    config: { url: 'https://test.supabase.co', key: 'test', configured: true },
+    fetchImpl: async (url, request) => {
+      if (url.pathname.endsWith('/sessions')) return Response.json([{
+        expires_at: new Date(Date.now() + 60000),
+        users: { user_id: 10, role: 'reader', user_permission_overrides: { permissions: { edit_author_series: true } } }
+      }]);
+      if (url.pathname.endsWith('/novel_authors')) {
+        const ids = url.searchParams.get('novel_id').slice(4, -1).split(',');
+        assert.equal(url.searchParams.get('novels.access_type'), 'eq.public');
+        return Response.json(ids.includes('1') ? [{ novel_id: 1 }] : []);
+      }
+      assert.match(url.pathname, /\/author_series$/);
+      if (request.method === 'POST') saved = JSON.parse(request.body).series;
+      return Response.json([{ series: saved }]);
+    }
+  };
+  const get = () => handleDirectQuery('getAuthorSeries', { author_id: 11, session_token: 'delegate' }, options);
+  const change = series => handleDirectMutation('saveAuthorSeries', { session_token: 'delegate', author_id: 11, series }, options);
+  const result = await get();
+  assert.deepEqual(result.editor_series, [publicSeries]);
+  assert.ok(result.series.every(item => !item.novel_ids.includes('2')));
+  assert.equal((await change([privateSeries])).success, false);
+  assert.equal((await change([{ ...publicSeries, name: privateSeries.name }])).success, false);
+  assert.equal((await change([])).success, true);
+  assert.deepEqual(saved, [privateSeries]);
 });
 
 test('личная подписка учитывает доступ к новелле и не дублирует уведомление с полки', async () => {
@@ -1906,6 +2170,73 @@ test('публичная страница новеллы собирается в
   assert.equal(result.novel.author, 'Писатель');
   assert.equal(result.novel.chapters.length, 1);
   assert.deepEqual(result.novel.tags, [{ id: 3, name: 'Фэнтези' }]);
+  assert.equal(result.novel.can_edit, false);
+  assert.equal(result.novel.can_manage_access, false);
+});
+
+test('право перевода открывает редактор без управления новеллой', async () => {
+  for (const [userId, permission, canEdit, canManage] of [
+    [5, null, true, true],
+    [9, 'translate', true, false],
+    [9, 'edit', true, false],
+    [9, 'read', false, false]
+  ]) {
+    let permissionReads = 0;
+    const result = await handleDirectQuery('getNovel', { id: 8, session_token: 'test-session' }, {
+      config: { configured: true, url: 'https://test.supabase.co', key: 'synthetic-key' },
+      fetchImpl: async url => {
+        const table = url.pathname.split('/').at(-1);
+        if (table === 'novel_permissions') permissionReads++;
+        const data = table === 'novels' ? [{ novel_id: 8, creator_id: 5, access_type: 'private' }]
+          : table === 'sessions' ? [{ expires_at: new Date(Date.now() + 60000).toISOString(), users: { user_id: userId, role: 'reader' } }]
+          : table === 'novel_permissions' && permission ? [{ permission }] : [];
+        return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+      }
+    });
+    assert.equal(result.success, true);
+    assert.equal(result.novel.can_edit, canEdit);
+    assert.equal(result.novel.can_manage_access, canManage);
+    assert.equal(permissionReads, canManage ? 0 : 1);
+  }
+});
+
+test('персональные запреты на чтение и действия применяются независимо от роли и доступа к проекту', async () => {
+  const novel = { novel_id: 8, title: 'Публичная новелла', creator_id: 5, access_type: 'public' };
+  let overrides = { read_chapter: false, edit_novel: false, grant_novel_permissions: false };
+  let chapterReads = 0;
+  let sessionReads = 0;
+  const options = {
+    config: { configured: true, url: 'https://test.supabase.co', key: 'test' },
+    fetchImpl: async url => {
+      const table = url.pathname.split('/').at(-1);
+      if (table === 'novels') return Response.json([novel]);
+      if (table === 'sessions') {
+        sessionReads++;
+        assert.match(url.searchParams.get('select'), /user_permission_overrides\(permissions\)/);
+        return Response.json([{ expires_at: new Date(Date.now() + 60000), users: {
+          user_id: 5, role: 'creator', user_permission_overrides: { permissions: overrides }
+        } }]);
+      }
+      if (table === 'chapters') chapterReads++;
+      return Response.json([]);
+    }
+  };
+  const query = (action, params = {}) => handleDirectQuery(action, { ...params, id: 8, session_token: 'test-session' }, options);
+  const result = await query('getNovel');
+  assert.equal(result.success, true);
+  assert.equal(result.novel.can_read_chapters, false);
+  assert.equal(result.novel.can_edit, false);
+  assert.equal(result.novel.can_add_chapters, true);
+  assert.equal(result.novel.can_grant_novel_permissions, false);
+  assert.equal(result.novel.can_revoke_novel_permissions, true);
+  assert.equal(sessionReads, 1);
+  assert.equal(chapterReads, 0);
+  assert.match((await query('getChapter', { novel: 8, chapter: 1 })).error, /Доступ/);
+  assert.equal((await query('searchUserForPermission', { novelId: 8, query: 'test' })).success, true);
+  overrides.revoke_novel_permissions = false;
+  assert.equal((await query('searchUserForPermission', { novelId: 8, query: 'test' })).success, false);
+  overrides = { read_novel: false };
+  assert.equal((await query('getNovel')).success, false);
 });
 
 test('link-only новелла не открывается по числовому ID', async () => {
@@ -1990,6 +2321,85 @@ test('ошибка Google Диска откатывает запись созд�
   assert.equal(result.success, false);
   assert.match(result.error, /Drive недоступен/);
   assert.equal(calls.some(call => call.table === 'novels' && call.method === 'DELETE'), true);
+});
+
+test('чужая личная новелла не блокирует публичную, личные дубли проверяются внутри владельца', async () => {
+  for (const { access, existingPublic } of [
+    { access: 'public', existingPublic: false },
+    { access: 'public', existingPublic: true },
+    { access: 'private', existingPublic: true },
+    { access: 'link_only', existingPublic: true }
+  ]) {
+    let duplicateQuery;
+    const existing = [
+      { novel_id: 3, access_type: 'private', creator_id: 11 },
+      ...(existingPublic ? [{ novel_id: 4, access_type: 'public', creator_id: 22 }] : [])
+    ];
+    const result = await createNovelDirect({ title: 'Книга', author: 'Автор', access_type: access, tags: [] },
+      { user_id: 0, role: 'owner' }, {
+        dbRequest: async (table, query, options = {}) => {
+          if (table === 'authors') return [{ author_id: 1 }];
+          if (table === 'novel_authors' && query.author_id) {
+            duplicateQuery = query;
+            return existing.filter(row => 'eq.' + row.access_type === query['novels.access_type'] &&
+              (!query['novels.creator_id'] || 'eq.' + row.creator_id === query['novels.creator_id']));
+          }
+          if (table === 'novels' && options.method === 'POST') return [{ novel_id: 77 }];
+          return [];
+        },
+        createNovelDriveResources: async () => ({ folderId: 'test-folder', cover: {} })
+      });
+    assert.equal(duplicateQuery['novels.access_type'], 'eq.' + access);
+    assert.equal(duplicateQuery['novels.creator_id'], access === 'public' ? undefined : 'eq.0');
+    assert.equal(result.success, access !== 'public' || !existingPublic);
+  }
+});
+
+test('публичный дубль нельзя получить сменой доступа или названия личного проекта', async () => {
+  for (const access of ['public', 'private', 'link_only', undefined]) {
+    const writes = [];
+    const result = await updateNovelDirect({ novel_id: 7, title: 'Книга', ...(access ? { access_type: access } : {}) }, { user_id: 9, role: 'creator' }, {
+      dbRequest: async (table, query, options = {}) => {
+        if (options.method) { writes.push(options); return []; }
+        if (table === 'novels') return [{ novel_id: 7, creator_id: 9, access_type: 'private', novel_authors: [{ authors: { name: 'Автор' } }] }];
+        if (table === 'authors') return [{ author_id: 3 }];
+        if (table === 'novel_authors') {
+          assert.equal(query.novel_id, 'neq.7');
+          assert.equal(query['novels.access_type'], 'eq.public');
+          return [{ novel_id: 8 }];
+        }
+        return [];
+      }
+    });
+    assert.equal(result.success, access !== 'public');
+    if (access === 'public') {
+      assert.equal(writes.length, 0);
+      assert.match(result.error, /обратитесь к администрации/);
+    } else assert.equal(writes[0].body.access_type, access || 'private');
+  }
+});
+
+test('читатель не обходит запрет создания прямым запросом к серверу', async () => {
+  const result = await createNovelDirect({ title: 'Книга' }, { user_id: 9, role: 'reader' }, {
+    dbRequest: async () => { throw Error('Database must not be touched'); }
+  });
+  assert.equal(result.success, false);
+  assert.match(result.error, /нет прав/);
+});
+
+test('старая запись на полке не сохраняет доступ к новелле, ставшей личной', async () => {
+  const result = await handleDirectQuery('getNovel', { id: 7, session_token: 'test-session' }, {
+    config: { configured: true, url: 'https://test.supabase.co', key: 'synthetic-key' },
+    fetchImpl: async url => {
+      const table = url.pathname.split('/').at(-1);
+      const data = table === 'novels' ? [{ novel_id: 7, creator_id: 8, access_type: 'private' }]
+        : table === 'sessions' ? [{ expires_at: new Date(Date.now() + 60000).toISOString(), users: { user_id: 9, role: 'reader' } }]
+        : table === 'reading_lists' ? [{ novel_id: 7 }] : [];
+      return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
+    }
+  });
+  assert.equal(result.success, false);
+  assert.match(result.error, /ограничен/);
 });
 
 test('мягкое удаление и восстановление новеллы не трогают Google Диск', async () => {

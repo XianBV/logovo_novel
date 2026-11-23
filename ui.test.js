@@ -55,16 +55,27 @@ test('общая сетка обновляет колонки при измен�
 });
 
 const catalogSource = await readFile(new URL('./js/catalog.js', import.meta.url), 'utf8');
+const navigationSource = await readFile(new URL('./js/navigation.js', import.meta.url), 'utf8');
+const authorSource = await readFile(new URL('./js/authors.js', import.meta.url), 'utf8');
+
+test('на странице автора свежие новеллы идут первыми, неизвестный год — в конце', () => {
+    const context = vm.createContext({ console: { log() {} } });
+    vm.runInContext(authorSource, context);
+    const novels = [{ title: 'Без года' }, { year: '2003', title: 'Ранняя' }, { year: '2025', title: 'Новая' }, { year: '2021', title: 'Средняя' }];
+    assert.deepEqual(novels.sort(context.compareAuthorNovelsByYear).map(novel => novel.title), ['Новая', 'Средняя', 'Ранняя', 'Без года']);
+});
 
 function catalogRendererHarness(viewMode = 'grid') {
     const classes = new Set(['novels-grid']);
     const grid = { innerHTML: '', classList: { toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); } } };
     const context = vm.createContext({
         console: { log() {} },
+        window: { addEventListener() {} },
         STATE: { viewMode, currentPage: 1, itemsPerPage: 12, totalPages: 3 },
         escapeHtml: value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
         document: { getElementById(id) { return id === 'novels-grid' ? grid : null; } }
     });
+    vm.runInContext(navigationSource, context);
     vm.runInContext(catalogSource, context);
     return { context, grid, classes };
 }
@@ -77,6 +88,8 @@ test('общая коллекция сохраняет режим списка �
     assert.match(html, /src="cover&quot;\.jpg"/);
     assert.match(html, /<a href="\?page=author&amp;name=[^"]+" class="author-link-inline"/);
     assert.equal((html.match(/<a\b/g) || []).length, 2);
+    const withPinyin = context.renderNovelCollection([{ novel_id: 7, title: 'Книга', author: '糖丸丸', authors: [{ id: 12, name: '糖丸丸', pinyin: 'Táng Wán Wán' }] }]);
+    assert.match(withPinyin, /href="\?author=12"/);
     assert.equal(context.getNovelGridClassName('shelves-content', 'list'), 'novels-grid shelves-content list-view');
 });
 
@@ -97,6 +110,62 @@ test('пустой каталог сбрасывает пагинацию, со�
     assert.equal(context.STATE.totalPages, 0);
     assert.ok(classes.has('list-view'));
     assert.match(grid.innerHTML, /Новеллы не найдены/);
+});
+
+test('каталог показывает по 50 книг на странице и дополняет ленту порциями без дублей', () => {
+    const { context, grid } = catalogRendererHarness();
+    const novels = Array.from({ length: 103 }, (_, i) => ({ novel_id: i + 1, title: `Книга ${i + 1}` }));
+    const ids = () => Array.from(grid.innerHTML.matchAll(/data-novel-id="(\d+)"/g), match => Number(match[1]));
+    const pagination = { style: {}, innerHTML: '' };
+    const more = { hidden: true };
+    const elements = { 'novels-grid': grid, pagination, 'catalog-load-more': more };
+    context.document.getElementById = id => elements[id] || null;
+    grid.insertAdjacentHTML = (_, html) => { grid.innerHTML += html; };
+    const preferences = new Map();
+    context.localStorage = { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) };
+    Object.assign(context.STATE, { itemsPerPage: 50, currentPage: 2, filteredNovels: novels });
+    context.renderNovelsGrid(novels);
+    assert.deepEqual(ids(), novels.slice(50, 100).map(novel => novel.novel_id));
+    assert.equal(context.STATE.totalPages, 3);
+
+    context.setCatalogLoadingMode('infinite');
+    let onIntersection;
+    context.IntersectionObserver = class {
+        constructor(callback) { onIntersection = callback; }
+        observe(control) { assert.equal(control, more); }
+        disconnect() {}
+    };
+    context.renderNovelsGrid(novels);
+    context.renderPagination();
+    assert.equal(ids().length, 24);
+    assert.equal(pagination.style.display, 'none');
+    onIntersection([{ isIntersecting: true }]);
+    assert.equal(ids().length, 48);
+    while (!more.hidden) context.loadMoreCatalogNovels();
+    assert.deepEqual(ids(), novels.map(novel => novel.novel_id));
+});
+
+test('каталог запоминает карточку и восстанавливает её на той же высоте после перестройки', () => {
+    const { context } = catalogRendererHarness();
+    let top = 144;
+    let historyState;
+    let scrolled;
+    const card = { dataset: { novelId: '20' }, getBoundingClientRect: () => ({ top, bottom: top + 180 }) };
+    context.document.querySelectorAll = () => [card];
+    context.document.body = { scrollTop: 0 };
+    context.URLSearchParams = URLSearchParams;
+    Object.assign(context.window, {
+        scrollY: 700, innerHeight: 650, location: { search: '?page=catalog&p=2' },
+        history: { replaceState(state) { historyState = state; } },
+        scrollTo(options) { scrolled = options.top; }
+    });
+    context.saveCatalogHistoryPosition('20');
+    assert.equal(historyState.catalogState.anchorTop, 144);
+    assert.equal(historyState.catalogState.scrollTop, 700);
+    top = 954;
+    context.window.scrollY = 0;
+    context.restoreCatalogPosition(historyState.catalogState);
+    assert.equal(scrolled, 810);
 });
 
 test('каталог ищет по альтернативному названию и пропускает совпадение только в описании', () => {

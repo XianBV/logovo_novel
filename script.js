@@ -226,11 +226,10 @@ async function initializeApp() {
     if (loadingEl) loadingEl.style.display = 'none';
 
     const urlParams = new URLSearchParams(window.location.search);
-    const page = urlParams.get('page') || 'home';
+    const { page, params } = readPageRoute(urlParams);
+    setPageTitle(PAGE_TITLES.get(page));
+    if (page === 'admin') setAdminHeader(true);
 
-    const pageNumberFromUrl = parseInt(urlParams.get('p')) || 1;
-    STATE.currentPage = pageNumberFromUrl;
-    
     // Сразу показываем заглушку для текущей страницы
     if (page === 'home' || page === 'catalog') {
         renderCatalogPage(true); // Скелет каталога
@@ -245,6 +244,8 @@ async function initializeApp() {
                     // заглушку-книгу. Мы ждём, пока renderChapterReadPage
                     // сам вызовет оверлей с пузырьками.
                     pageContainer.innerHTML = '';
+                } else if (page === 'admin') {
+                    showAdminStartup(pageContainer);
                 } else {
                     // Для всех остальных страниц (детали, профиль и т.д.)
                     // показываем заглушку-книгу, как и раньше.
@@ -305,19 +306,10 @@ async function initializeApp() {
             console.log(`🖼️ Вид восстановлен: ${STATE.viewMode}`);
         }
 
-        const params = {};
-        urlParams.forEach((value, key) => {
-            if (key !== 'page' && key !== 'p') params[key] = value;
-        });
-        
-        // ✨ ЗАМЕНА: Вместо renderPage(page, params) сразу применяем фильтры/сортировку,
-        // если начальная страница - каталог. Иначе рендерим нужную страницу. ✨
         if (page === 'home' || page === 'catalog') {
-             // Сначала настраиваем фильтры (если они еще не настроены)
-             setupAdvancedFilters(); // Убедись, что эта функция вызывается до applyFiltersAndSort
-             applyFiltersAndSort(); // Применяем начальную сортировку/фильтры
+            await renderCatalogPage(false, params, window.history.state?.catalogState);
         } else {
-             await renderPage(page, params); // Рендерим другую страницу
+            await renderPage(page, params);
         }
         
         STATE.isInitialized = true;
@@ -369,7 +361,10 @@ function setupEventListeners() {
     //}
     
     // Кнопки
-    bindClick('admin-btn', openAdminPanel);
+    bindClick('admin-btn', () => {
+        if (document.getElementById('main-header')?.classList.contains('is-admin-workspace')) navigateTo('home');
+        else openAdminPanel();
+    });
     if (typeof setupNotificationCenter === 'function') setupNotificationCenter();
     
     setupThemeSwitcher();
@@ -381,7 +376,12 @@ function setupEventListeners() {
     // Логотип - на главную
     const logo = document.querySelector('.logo');
     if (logo) {
-        logo.addEventListener('click', () => navigateTo('home'));
+        logo.addEventListener('click', () => {
+            if (logo.closest('.is-admin-workspace')) {
+                const overview = document.querySelector('[data-admin-tab="stats"]');
+                if (overview) showAdminTab('stats', overview);
+            } else navigateTo('home', {}, { returnToCatalog: true });
+        });
         logo.style.cursor = 'pointer';
     }
 

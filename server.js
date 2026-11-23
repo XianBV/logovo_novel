@@ -5,8 +5,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { pinyin } from './vendor/pinyin-pro-3.29.5.mjs';
 import { TELEGRAM_AUTH_ACTIONS, handleTelegramAuthAction } from './telegram-auth.js';
 import { ACCOUNT_LINK_ACTIONS, handleAccountLinkAction } from './account-links.js';
+import { readTranslationCalendar, saveTranslationPlan, getTranslationNovels } from './translation-calendar.js';
 import { ACCOUNT_EMAIL_ACTIONS, accountPasswordMatches, dummyPasswordCheck, getAccountEmailConfig, getAccountMailAvailability, handleAccountEmailAction, hashAccountPassword, isModernPasswordHash, passwordValidationError, requestAccountEmail } from './account-auth.js';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +21,8 @@ const PRIVATE_FILES = new Set([
   'server.test.js',
   'account-auth.js',
   'account-links.js',
+  'translation-calendar.js',
+  'translation-calendar.test.js',
   'account-links.test.js',
   'account-auth.test.js',
   'telegram-auth.js',
@@ -60,6 +64,11 @@ const DIRECT_MUTATION_ACTIONS = new Set([
   'grantPermission',
   'revokePermission',
   'createAuthorSubmission',
+  'setAuthorPinyin',
+  'updateAuthorProfile',
+  'saveAuthorSeries',
+  'saveTranslationPlan',
+  'setUserPermissionOverrides',
   'uploadAvatar',
   'deleteAvatar',
   'updateUserRole',
@@ -171,6 +180,11 @@ async function exchangeGoogleToken(form, options = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (payload.error === 'invalid_grant') {
+      const error = new Error('Google Диск требует повторного подключения. Владельцу сайта нужно заново разрешить доступ к Диску.');
+      error.code = 'GOOGLE_REAUTH_REQUIRED';
+      throw error;
+    }
     throw new Error(payload.error_description || payload.error || `Google OAuth: HTTP ${response.status}`);
   }
   return payload;
@@ -961,12 +975,13 @@ export async function supabaseRestRequest(table, query = {}, options = {}) {
     }
   }
 
-  const method = String(options.method || 'GET').toUpperCase();
+  const method = options.countOnly ? 'HEAD' : String(options.method || 'GET').toUpperCase();
   const headers = {
     apikey: config.key,
     Accept: 'application/json'
   };
   if (config.isLegacyKey) headers.Authorization = `Bearer ${config.key}`;
+  if (options.countOnly) headers.Prefer = 'count=exact';
   if (method !== 'GET' && method !== 'HEAD') {
     headers['Content-Type'] = 'application/json';
     headers.Prefer = options.prefer || 'return=representation';
@@ -986,6 +1001,11 @@ export async function supabaseRestRequest(table, query = {}, options = {}) {
       if (!response.ok) {
         const detail = await response.text();
         throw new Error(`Ошибка Supabase: HTTP ${response.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`);
+      }
+      if (options.countOnly) {
+        const total = response.headers.get('content-range')?.split('/').at(-1) || '';
+        if (!/^\d+$/.test(total)) throw new Error('Supabase не вернул количество записей');
+        return Number(total);
       }
       const text = await response.text();
       return text ? JSON.parse(text) : [];
@@ -1014,20 +1034,44 @@ function anonymousUser() {
 export async function resolveSessionUser(params = {}, options = {}) {
   if (!params.session_token) return anonymousUser();
 
-  const rows = await supabaseRestRequest('sessions', {
+  const query = {
     token: `eq.${params.session_token}`,
     select: 'expires_at,users(user_id,username,email,role,avatar_url,telegram_id,is_banned,bio,created_at)',
     limit: 1
-  }, options);
+  };
+  let rows;
+  let separatePermissionLookup = false;
+  if (options.withPermissions || options.withAuthorPermissions) {
+    try {
+      rows = await supabaseRestRequest('sessions', {
+        ...query, select: query.select.replace(/\)$/, ',user_permission_overrides(permissions))')
+      }, options);
+    } catch (error) {
+      if (!permissionOverridesSchemaMissing(error)) throw error;
+      separatePermissionLookup = true;
+    }
+  }
+  rows ??= await supabaseRestRequest('sessions', query, options);
   const session = rows[0];
   const sessionUser = session?.users;
   const expiresAt = session?.expires_at ? new Date(session.expires_at) : null;
   if (!sessionUser || sessionUser.is_banned || !expiresAt || expiresAt <= new Date()) {
     return anonymousUser();
   }
+  if (separatePermissionLookup) {
+    try {
+      const [record] = await supabaseRestRequest('user_permission_overrides', {
+        user_id: `eq.${sessionUser.user_id}`, select: 'permissions', limit: 1
+      }, options);
+      sessionUser.user_permission_overrides = record;
+    } catch (error) {
+      if (!permissionOverridesSchemaMissing(error)) throw error;
+    }
+  }
 
   const features = ['personal_novels', 'community_novels'];
-  if (sessionUser.role === 'admin' || sessionUser.role === 'owner') {
+  const permissionOverrides = readUserPermissionOverrides(sessionUser);
+  if (hasSitePermission({ ...sessionUser, permission_overrides: permissionOverrides }, 'access_admin')) {
     features.push('admin_panel');
   }
   return {
@@ -1039,6 +1083,7 @@ export async function resolveSessionUser(params = {}, options = {}) {
     bio: sessionUser.bio || '',
     created_at: sessionUser.created_at || null,
     auth_type: sessionUser.telegram_id ? 'telegram' : 'email',
+    ...((options.withPermissions || options.withAuthorPermissions) && { permission_overrides: permissionOverrides }),
     features
   };
 }
@@ -1057,7 +1102,7 @@ async function getTagsDirect(options = {}) {
 }
 
 async function getTrashDirect(user, options = {}) {
-  if (!user || !['admin', 'owner'].includes(user.role)) {
+  if (!hasSitePermission(user, 'view_trash')) {
     return { success: false, error: 'Нет прав на просмотр корзины' };
   }
   const db = options.dbRequest || supabaseRestRequest;
@@ -1092,7 +1137,7 @@ async function getNovelPermissionsDirect(params, user, options = {}) {
   const novelId = Number(params.novelId ?? params.novel_id);
   if (!Number.isFinite(novelId)) return { success: false, error: 'Не передан ID новеллы' };
   const novel = await getNovelIncludingDeletedDirect(novelId, options);
-  if (!novel || !canManageNovelDirect(novel, user)) {
+  if (!canActOnNovel(user, 'view_novel_permissions', canManageNovelDirect(novel, user))) {
     return { success: false, error: 'Нет доступа к списку прав' };
   }
   const db = options.dbRequest || supabaseRestRequest;
@@ -1117,12 +1162,21 @@ async function getNovelPermissionsDirect(params, user, options = {}) {
 async function searchUserForPermissionDirect(params, user, options = {}) {
   const authError = requireSignedInUser(user);
   if (authError) return authError;
-  const query = String(params.query || '').trim().replace(/[,*()]/g, '');
+  const novelId = Number(params.novelId ?? params.novel_id);
+  if (!Number.isSafeInteger(novelId) || novelId < 1) return { success: false, error: 'Не выбрана новелла' };
+  const novel = await getNovelIncludingDeletedDirect(novelId, options);
+  const canManage = canManageNovelDirect(novel, user);
+  if (!novel || novel.is_deleted || (!canActOnNovel(user, 'grant_novel_permissions', canManage) && !canActOnNovel(user, 'revoke_novel_permissions', canManage))) {
+    return { success: false, error: 'Нет прав на управление доступом' };
+  }
+  const input = String(params.query || '').trim().slice(0, 254);
+  const exactEmail = input.includes('@');
+  const query = exactEmail ? input.toLowerCase() : input.replace(/[,%_*()"\\]/g, '');
   if (query.length < 2) return { success: true, users: [] };
   const db = options.dbRequest || supabaseRestRequest;
   const rows = await db('users', {
-    or: `(username.ilike.*${query}*,email.ilike.*${query}*)`,
-    select: 'user_id,username,email,avatar_url,role',
+    ...(exactEmail ? { email: `eq.${query.toLowerCase()}` } : { username: `ilike.*${query}*` }),
+    select: 'user_id,username',
     order: 'username.asc',
     limit: 10
   }, options);
@@ -1131,9 +1185,7 @@ async function searchUserForPermissionDirect(params, user, options = {}) {
     users: rows.map(row => ({
       user_id: row.user_id,
       username: row.username,
-      email: row.email || '',
-      avatar_url: row.avatar_url || '',
-      role: row.role
+      exact_email: exactEmail
     }))
   };
 }
@@ -1210,7 +1262,7 @@ async function getUserPublicProfileDirect(params, currentUser, options = {}) {
 }
 
 async function getSubmissionsDirect(params, user, options = {}) {
-  if (!user || !['admin', 'owner'].includes(user.role)) {
+  if (!hasSitePermission(user, 'view_submissions')) {
     return { success: false, error: 'Нет прав на просмотр заявок' };
   }
   const allowedStatuses = new Set(['pending', 'approved', 'rejected', 'cancelled', 'all']);
@@ -1236,8 +1288,138 @@ function requireAdministrator(user, ownerOnly = false) {
     : { success: false, error: 'Доступ запрещён' };
 }
 
+const SITE_PERMISSIONS = Object.freeze({
+  access_admin: ['Админ-панель', 'Открывать админ-панель', 'admin'],
+  view_admin_overview: ['Админ-панель', 'Видеть обзор', 'admin'],
+  view_admin_errors: ['Админ-панель', 'Видеть ошибки', 'admin'],
+  view_admin_statistics: ['Админ-панель', 'Видеть полную статистику', 'admin'],
+  view_admin_novels: ['Админ-панель', 'Видеть список новелл', 'admin'],
+  view_admin_authors: ['Админ-панель', 'Видеть список авторов', 'admin'],
+  view_admin_tags: ['Админ-панель', 'Видеть раздел тегов', 'admin'],
+  view_users: ['Пользователи', 'Видеть список пользователей', 'admin'],
+  search_users: ['Пользователи', 'Искать пользователей', 'admin'],
+  block_user: ['Пользователи', 'Блокировать аккаунты', 'admin'],
+  unblock_user: ['Пользователи', 'Разблокировать аккаунты', 'admin'],
+  open_author_profile_editor: ['Авторы', 'Открывать редактор автора', 'author_profile'],
+  edit_author_profile: ['Авторы', 'Сохранять профиль автора', 'admin'],
+  open_author_series_editor: ['Авторы', 'Открывать редактор серий', 'author_series'],
+  edit_author_series: ['Авторы', 'Сохранять серии автора', 'admin'],
+  submit_author: ['Заявки и теги', 'Подавать заявки на авторов', 'signed-in'],
+  view_submissions: ['Заявки и теги', 'Видеть заявки', 'admin'],
+  create_tag: ['Заявки и теги', 'Создавать теги', 'admin'],
+  edit_tag: ['Заявки и теги', 'Редактировать теги', 'admin'],
+  delete_tag: ['Заявки и теги', 'Скрывать теги', 'admin'],
+  view_nonpublic_novels: ['Новеллы', 'Видеть все закрытые новеллы и новеллы по ссылке', 'admin'],
+  read_novel: ['Новеллы', 'Читать доступные новеллы', 'project'],
+  create_novel: ['Новеллы', 'Создавать новеллы', 'creator'],
+  moderate_novels: ['Новеллы', 'Управлять чужими новеллами', 'admin'],
+  edit_novel: ['Новеллы', 'Редактировать карточку доступного проекта', 'project'],
+  change_novel_visibility: ['Новеллы', 'Менять видимость проекта', 'project'],
+  view_novel_permissions: ['Команды переводов', 'Смотреть права проекта', 'project'],
+  grant_novel_permissions: ['Команды переводов', 'Выдавать права проекта', 'project'],
+  revoke_novel_permissions: ['Команды переводов', 'Отзывать права проекта', 'project'],
+  read_chapter: ['Главы', 'Читать доступные главы', 'project'],
+  view_scheduled_chapters: ['Главы', 'Читать отложенные главы доступного проекта', 'project'],
+  create_chapter: ['Главы', 'Добавлять главы', 'project'],
+  edit_chapter: ['Главы', 'Редактировать главы', 'project'],
+  publish_chapter: ['Главы', 'Публиковать главы', 'project'],
+  schedule_chapter: ['Главы', 'Назначать публикацию глав', 'project'],
+  delete_chapter: ['Корзина', 'Перемещать главы в корзину', 'project'],
+  bulk_delete_chapters: ['Корзина', 'Перемещать главы в корзину списком', 'project'],
+  delete_novel: ['Корзина', 'Перемещать новеллы в корзину', 'project'],
+  restore_novel: ['Корзина', 'Восстанавливать новеллы проекта', 'project'],
+  view_trash: ['Корзина', 'Просматривать общую корзину', 'admin'],
+  restore_from_trash: ['Корзина', 'Восстанавливать из общей корзины', 'admin'],
+  permanently_delete_novel: ['Корзина', 'Окончательно удалять новеллы', 'project'],
+  permanently_delete_chapter: ['Корзина', 'Окончательно удалять главы', 'project'],
+  empty_trash: ['Корзина', 'Очищать общую корзину', 'admin'],
+  view_site_settings: ['Настройки', 'Читать настройки сайта', 'admin'],
+  change_role_theme: ['Настройки', 'Менять тему названий ролей', 'admin'],
+  change_novel_layout: ['Настройки', 'Менять компоновку страницы новеллы', 'admin'],
+  cleanup_sessions: ['Настройки', 'Очищать просроченные сессии', 'admin'],
+  comment: ['Будущие функции', 'Оставлять комментарии', 'signed-in'],
+  rate_novel: ['Будущие функции', 'Ставить оценки', 'signed-in'],
+  review_novel: ['Будущие функции', 'Писать отзывы', 'signed-in']
+});
+
+function defaultSitePermission(user, key) {
+  const preset = SITE_PERMISSIONS[key]?.[2];
+  if (requireSignedInUser(user)) return false;
+  if (preset === 'signed-in') return true;
+  if (preset === 'creator') return user.role === 'creator' || !requireAdministrator(user);
+  return preset === 'admin' && !requireAdministrator(user);
+}
+
+function hasSitePermission(user, key, fallback = defaultSitePermission(user, key)) {
+  if (!requireAdministrator(user, true)) return true;
+  return user?.permission_overrides?.[key] ?? fallback;
+}
+
+function requireSitePermission(user, key) {
+  return hasSitePermission(user, key) ? null : { success: false, error: 'Доступ запрещён' };
+}
+
+function permissionOverridesSchemaMissing(error) {
+  return /user_permission_overrides/i.test(error.message) && /PGRST20[05]|42P01/.test(error.message);
+}
+
+function readUserPermissionOverrides(row) {
+  const permissions = row?.user_permission_overrides?.permissions;
+  return Object.fromEntries(Object.keys(SITE_PERMISSIONS)
+    .filter(key => typeof permissions?.[key] === 'boolean')
+    .map(key => [key, permissions[key]]));
+}
+
+function canEditAuthor(user, permission) {
+  return hasSitePermission(user, permission);
+}
+
+function requireAuthorPermission(user, permission) {
+  return canEditAuthor(user, permission) ? null : { success: false, error: 'Доступ запрещён' };
+}
+
+async function getOrSetUserPermissionOverrides(data, user, options, write = false) {
+  const accessError = requireAdministrator(user, true);
+  if (accessError) return accessError;
+  const id = String(data.user_id ?? '');
+  if (!/^[1-9]\d{0,18}$/.test(id)) return { success: false, error: 'Выберите пользователя, чьи доступы нужно настроить' };
+  const overrides = data.overrides;
+  if (write && (!overrides || typeof overrides !== 'object' || Array.isArray(overrides) ||
+      Object.entries(overrides).some(([key, value]) => !Object.hasOwn(SITE_PERMISSIONS, key) || typeof value !== 'boolean'))) {
+    return { success: false, error: 'Недопустимое разрешение' };
+  }
+
+  const db = options.dbRequest || supabaseRestRequest;
+  try {
+    const [target] = await db('users', {
+      user_id: `eq.${id}`, select: 'user_id,username,role,user_permission_overrides(permissions)', limit: 1
+    }, options);
+    if (!target) return { success: false, error: 'Пользователь не найден' };
+    if (!requireAdministrator(target, true)) return { success: false, error: 'Доступы владельца менять нельзя' };
+
+    if (write) await db('user_permission_overrides', { on_conflict: 'user_id' }, {
+      ...options, method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
+      body: { user_id: id, permissions: overrides }
+    });
+    return {
+      success: true,
+      username: target.username,
+      role: target.role,
+      overrides: write ? overrides : readUserPermissionOverrides(target),
+      permissions: Object.entries(SITE_PERMISSIONS).map(([key, [group, label, preset]]) => ({
+        key, group, label,
+        defaultAllowed: preset === 'project' ? null : defaultSitePermission(target, key),
+        ...(preset.startsWith('author_') && { defaultAllowed: !requireAdministrator(target) })
+      }))
+    };
+  } catch (error) {
+    if (permissionOverridesSchemaMissing(error)) return { success: false, error: 'Настройка доступов станет доступна после обновления базы данных' };
+    throw error;
+  }
+}
+
 async function getAllUsersDirect(user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'view_users');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
   const users = await db('users', {
@@ -1249,7 +1431,7 @@ async function getAllUsersDirect(user, options = {}) {
 }
 
 async function searchUsersDirect(params, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'search_users');
   if (accessError) return accessError;
   const text = String(params.query || '').trim().replace(/[,*()]/g, '');
   const db = options.dbRequest || supabaseRestRequest;
@@ -1271,46 +1453,98 @@ async function searchUsersDirect(params, user, options = {}) {
 }
 
 async function getSettingDirect(params, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'view_site_settings');
   if (accessError) return accessError;
   const key = String(params.key || '').trim();
   if (!key) return { success: false, error: 'Не указан ключ настройки' };
+  if (!['roleTheme', 'novelDetailsLayout', 'global_limit_personal', 'global_limit_community'].includes(key) && requireAdministrator(user)) {
+    return { success: false, error: 'Доступ запрещён' };
+  }
   const db = options.dbRequest || supabaseRestRequest;
   const rows = await db('settings', { key: `eq.${key}`, select: 'value', limit: 1 }, options);
   return { success: true, key, value: rows[0]?.value ?? null };
 }
 
-async function getDashboardDataDirect(user, options = {}) {
-  const accessError = requireAdministrator(user);
+async function getDashboardDataDirect(user, options = {}, statsOnly = false) {
+  const accessError = requireSitePermission(user, statsOnly ? 'view_admin_statistics' : 'view_admin_overview');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
-  const [activeNovels, activeChapters, activeTags, deletedNovels, deletedChapters, recentNovels, errorNovels, recentUsers] = await Promise.all([
-    db('novels', { is_deleted: 'eq.false', select: 'novel_id' }, options),
-    db('chapters', { is_deleted: 'eq.false', select: 'chapter_id' }, options),
-    db('tags', { is_active: 'eq.true', select: 'tag_id' }, options),
-    db('novels', { is_deleted: 'eq.true', select: 'novel_id' }, options),
-    db('chapters', { is_deleted: 'eq.true', select: 'chapter_id' }, options),
-    db('novels', { is_deleted: 'eq.false', select: 'novel_id,title,created_at', order: 'created_at.desc', limit: 5 }, options),
-    db('novels', { original_status: 'eq.error', select: 'novel_id,title,description', limit: 5 }, options),
-    db('users', { select: 'user_id,username,created_at', order: 'created_at.desc', limit: 5 }, options)
+  const now = new Date();
+  const since = new Date(now.getTime() - 7 * 86400000).toISOString();
+  const until = now.toISOString();
+  const count = (table, select, filter) => db(table, { ...filter, select, limit: 1 }, { ...options, countOnly: true });
+  const createdThisWeek = `(created_at.gte.${since},created_at.lte.${until})`;
+  const canSeeNonpublic = hasSitePermission(user, 'view_nonpublic_novels');
+  const weeklyCounts = Promise.allSettled([
+    count('novels', 'novel_id', { is_deleted: 'eq.false', and: createdThisWeek }),
+    count('chapters', 'chapter_id,novels!inner(novel_id)', {
+      is_deleted: 'eq.false', 'novels.is_deleted': 'eq.false',
+      or: `(and(publish_at.gte.${since},publish_at.lte.${until}),and(publish_at.is.null,created_at.gte.${since},created_at.lte.${until}))`
+    }),
+    count('users', 'user_id', { and: createdThisWeek })
+  ]);
+  const [activeNovels, activeChapters, activeTags, users, deletedNovels, deletedChapters, recentNovels, recentChapters, errors, additions] = await Promise.all([
+    count('novels', 'novel_id', { is_deleted: 'eq.false' }),
+    count('chapters', 'chapter_id', { is_deleted: 'eq.false' }),
+    count('tags', 'tag_id', { is_active: 'eq.true' }),
+    count('users', 'user_id', {}),
+    count('novels', 'novel_id', { is_deleted: 'eq.true' }),
+    count('chapters', 'chapter_id', { is_deleted: 'eq.true' }),
+    statsOnly ? [] : db('novels', { is_deleted: 'eq.false', select: 'novel_id,title,slug,access_type,created_at', created_at: `gte.${since}`, order: 'created_at.desc,novel_id.desc', limit: 10, ...(!canSeeNonpublic && { access_type: 'eq.public' }) }, options),
+    statsOnly ? [] : db('chapters', { is_deleted: 'eq.false', select: 'chapter_id,chapter_title,chapter_number,created_at,novel:novels!inner(title,is_deleted)', 'novel.is_deleted': 'eq.false', created_at: `gte.${since}`, order: 'created_at.desc,chapter_id.desc', limit: 10, ...(!canSeeNonpublic && { 'novel.access_type': 'eq.public' }) }, options),
+    statsOnly || !hasSitePermission(user, 'view_admin_errors') ? { items: [] } : getAdminErrorsDirect({}, user, options, 5),
+    weeklyCounts
   ]);
   return {
     success: true,
     stats: {
-      novels: activeNovels.length,
-      chapters: activeChapters.length,
-      tags: activeTags.length,
-      trashItems: deletedNovels.length + deletedChapters.length,
-      lastUpdated: new Date().toISOString()
+      novels: activeNovels,
+      chapters: activeChapters,
+      tags: activeTags,
+      users,
+      trashItems: deletedNovels + deletedChapters,
+      lastUpdated: until,
+      last7Days: Object.fromEntries(['novels', 'chapters', 'users'].map((key, index) => [
+        key, additions[index].status === 'fulfilled' ? additions[index].value : null
+      ]))
     },
-    errorNovels,
+    errorNovels: errors.items,
     recentNovels,
-    recentUsers
+    recentChapters
   };
 }
 
-async function cleanupSessionsDirect(user, options = {}) {
+async function getAdminErrorsDirect(params, user, options = {}, pageSize = 20) {
+  const accessError = requireSitePermission(user, 'view_admin_errors');
+  if (accessError) return accessError;
+  const offset = Number(params.offset || 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return { success: false, error: 'Неверный номер страницы' };
+  const db = options.dbRequest || supabaseRestRequest;
+  const rows = await db('novels', {
+    is_deleted: 'eq.false', original_status: 'eq.error',
+    ...(!hasSitePermission(user, 'view_nonpublic_novels') && { access_type: 'eq.public' }),
+    select: 'novel_id,title,created_at', order: 'created_at.desc.nullslast,novel_id.desc',
+    limit: pageSize + 1, offset
+  }, options);
+  return { success: true, items: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
+}
+
+async function getAdminPublicationCalendarDirect(params, user, options = {}) {
   const accessError = requireAdministrator(user);
+  if (accessError) return accessError;
+  return readTranslationCalendar(params, user, options.dbRequest || supabaseRestRequest, options);
+}
+
+async function getAdminTranslationContextDirect(params, user, options = {}) {
+  const accessError = requireSignedInUser(user);
+  if (accessError) return accessError;
+  const requested = new Set(String(params.novel_ids || '').split(','));
+  const novels = await getTranslationNovels(user, options.dbRequest || supabaseRestRequest, options);
+  return { success: true, novels: novels.filter(novel => requested.has(String(novel.novel_id))) };
+}
+
+async function cleanupSessionsDirect(user, options = {}) {
+  const accessError = requireSitePermission(user, 'cleanup_sessions');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
   const removed = await db('sessions', { expires_at: `lt.${new Date().toISOString()}` }, {
@@ -1338,13 +1572,27 @@ async function getNovelDetailsLayoutDirect(options = {}) {
   return rows[0]?.value === 'fixed' ? 'fixed' : 'adaptive';
 }
 
-function mapCatalogNovel(row) {
-  const authors = Array.isArray(row.novel_authors)
-    ? row.novel_authors
-        .map(link => link.authors?.name)
-        .filter(Boolean)
-        .join(', ')
+function mapAuthor(author) {
+  const name = author.name;
+  const automatic = /\p{Script=Han}/u.test(name) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
+    ? pinyin(name, { toneType: 'none', nonZh: 'consecutive' }).replace(/(^|\s)\p{Script=Latin}/gu, syllable => syllable.toUpperCase())
     : '';
+  return {
+    id: author.author_id,
+    name,
+    aliases: author.aliases || '',
+    pinyin: author.pinyin || automatic
+  };
+}
+
+function mapNovelAuthors(row) {
+  return Array.isArray(row.novel_authors)
+    ? row.novel_authors.map(link => link.authors).filter(author => author?.name).map(mapAuthor)
+    : [];
+}
+
+function mapCatalogNovel(row) {
+  const authors = mapNovelAuthors(row);
   const tags = Array.isArray(row.novel_tags)
     ? row.novel_tags
         .map(link => link.tags ? { id: link.tags.tag_id, name: link.tags.name } : null)
@@ -1357,7 +1605,8 @@ function mapCatalogNovel(row) {
   return {
     novel_id: row.novel_id,
     title: row.title,
-    author: authors || 'Автор не указан',
+    author: authors.map(author => author.name).join(', ') || 'Автор не указан',
+    authors,
     alt_titles: row.alt_titles || '',
     cover_url: coverUrl,
     language: row.language,
@@ -1373,6 +1622,7 @@ function mapCatalogNovel(row) {
     translation_status: row.translation_status,
     original_chapter_count: row.original_chapter_count,
     original_status: row.original_status || 'Не указан',
+    year: row.year ?? '',
     original_word_count: row.original_word_count || 0,
     slug: row.slug || null,
     access_type: row.access_type || 'public',
@@ -1383,10 +1633,9 @@ function mapCatalogNovel(row) {
 }
 
 async function getVisibleNovelsDirect(user, options = {}) {
+  if (!hasSitePermission(user, 'read_novel', true)) return [];
   const hasUser = user && user.user_id !== null && user.user_id !== undefined;
-  const seesEverything = hasUser && (
-    String(user.user_id) === '0' || user.role === 'admin' || user.role === 'owner'
-  );
+  const seesEverything = hasUser && hasSitePermission(user, 'view_nonpublic_novels');
   let readingListRows = [];
   let permissionRows = [];
 
@@ -1408,7 +1657,7 @@ async function getVisibleNovelsDirect(user, options = {}) {
   const userId = hasUser ? String(user.user_id) : null;
   const rows = await supabaseRestRequest('novels', {
     is_deleted: 'eq.false',
-    select: '*,creator:creator_id(user_id,username),novel_authors(authors(name)),novel_tags(tags(tag_id,name))',
+    select: '*,creator:creator_id(user_id,username),novel_authors(authors(*)),novel_tags(tags(tag_id,name))',
     order: 'updated_at.desc'
   }, options);
 
@@ -2310,7 +2559,7 @@ async function addChapterDirect(data, user, options = {}) {
     return { success: false, error: 'Не указан номер или название главы' };
   }
   const novel = await getNovelRecordDirect(novelId, options);
-  if (!novel || !await canEditNovelDirect(novel, user, options)) {
+  if (!novel || !await canEditNovelDirect(novel, user, options, "create_chapter")) {
     return { success: false, error: 'У вас нет прав на добавление главы в эту новеллу' };
   }
   if (!novel.folder_id) return { success: false, error: 'У новеллы отсутствует папка Google Drive' };
@@ -2331,6 +2580,8 @@ async function addChapterDirect(data, user, options = {}) {
     if (Number.isNaN(date.getTime())) return { success: false, error: 'Некорректная дата публикации' };
     publishAt = date.toISOString();
   }
+  const publicationPermission = publishAt && Date.parse(publishAt) > Date.now() ? 'schedule_chapter' : 'publish_chapter';
+  if (!hasSitePermission(user, publicationPermission, true)) return { success: false, error: 'У вас нет права на эту публикацию' };
   const volumeOrder = determineVolumeOrder(existingRows, volumeName);
   const resolveParentFolder = options.resolveChapterParentFolder || resolveChapterParentFolderDirect;
   const createChapterDocument = options.createChapterDocument || createChapterGoogleDocumentDirect;
@@ -2426,7 +2677,7 @@ async function deleteChapterDirect(data, user, options = {}) {
   const chapter = rows[0];
   if (!chapter) return { success: false, error: 'Глава не найдена или уже удалена' };
   const novel = await getNovelRecordDirect(chapter.novel_id, options);
-  if (!novel || !await canEditNovelDirect(novel, user, options)) {
+  if (!novel || !await canEditNovelDirect(novel, user, options, "delete_chapter")) {
     return { success: false, error: 'У вас нет прав на удаление этой главы' };
   }
   const activeRows = sortChapterRows(await supabaseRestRequest('chapters', {
@@ -2509,7 +2760,7 @@ async function deleteChaptersBulkDirect(data, user, options = {}) {
 
   const novelId = novelIds[0];
   const novel = await getNovelRecordDirect(novelId, options);
-  if (!novel || !await canEditNovelDirect(novel, user, options)) {
+  if (!novel || !await canEditNovelDirect(novel, user, options, "bulk_delete_chapters")) {
     return { success: false, error: 'У вас нет прав на удаление этих глав' };
   }
 
@@ -2632,6 +2883,12 @@ async function updateChapterDirect(data, user, options = {}) {
         return { success: false, error: 'Некорректная дата публикации' };
       }
       publishAtValue = publishDate.toISOString();
+    }
+    const previous = currentChapter.publish_at ? Date.parse(currentChapter.publish_at) : null;
+    const next = publishAtValue ? Date.parse(publishAtValue) : null;
+    const publicationPermission = next > Date.now() ? 'schedule_chapter' : 'publish_chapter';
+    if (next !== previous && !hasSitePermission(user, publicationPermission, true)) {
+      return { success: false, error: 'У вас нет права менять публикацию этой главы' };
     }
   }
 
@@ -3069,9 +3326,28 @@ async function getNovelCreationLimitDirect(user, storageType, options = {}) {
   return value === null || value === undefined ? fallback : Number(value);
 }
 
+async function findNovelDuplicateDirect(title, authorId, accessType, user, excludedId, options) {
+  if (!authorId) return false;
+  const db = options.dbRequest || supabaseRestRequest;
+  const duplicates = await db('novel_authors', {
+    author_id: `eq.${authorId}`,
+    ...(excludedId ? { novel_id: `neq.${excludedId}` } : {}),
+    select: 'novel_id,novels!inner(title,is_deleted)',
+    'novels.title': `eq.${title}`,
+    'novels.is_deleted': 'eq.false',
+    'novels.access_type': `eq.${accessType}`,
+    ...(accessType !== 'public' ? { 'novels.creator_id': `eq.${user.user_id}` } : {}),
+    limit: 1
+  }, options);
+  return duplicates.length > 0;
+}
+
 export async function createNovelDirect(data, user, options = {}) {
   const authError = requireSignedInUser(user);
   if (authError) return authError;
+  if (!hasSitePermission(user, 'create_novel')) {
+    return { success: false, error: 'У вас нет прав на создание новелл' };
+  }
   const db = options.dbRequest || supabaseRestRequest;
   const title = String(data.title || '').trim();
   const author = String(data.author || '').trim();
@@ -3080,6 +3356,8 @@ export async function createNovelDirect(data, user, options = {}) {
   const storageType = user.role === 'owner' || String(user.user_id) === '0'
     ? 'owner'
     : isTruthyFormValue(data.is_personal) ? 'personal' : 'community';
+  const accessType = storageType === 'personal' ? 'private'
+    : ['public', 'private', 'link_only'].includes(data.access_type) ? data.access_type : 'public';
   const limit = await getNovelCreationLimitDirect(user, storageType, options);
   const currentRows = await db('novels', {
     creator_id: `eq.${user.user_id}`,
@@ -3092,17 +3370,8 @@ export async function createNovelDirect(data, user, options = {}) {
   }
 
   const authorId = author ? await findOrCreateAuthorDirect(author, options) : null;
-  if (authorId) {
-    const duplicates = await db('novel_authors', {
-      author_id: `eq.${authorId}`,
-      select: 'novel_id,novels!inner(title,is_deleted)',
-      'novels.title': `eq.${title}`,
-      'novels.is_deleted': 'eq.false',
-      limit: 1
-    }, options);
-    if (duplicates.length) {
-      return { success: false, error: 'Новелла с таким названием и автором уже существует' };
-    }
+  if (await findNovelDuplicateDirect(title, authorId, accessType, user, null, options)) {
+    return { success: false, error: 'Новелла с таким названием и автором уже существует' };
   }
 
   const slug = await ensureUniqueNovelSlugDirect(title, options);
@@ -3129,7 +3398,7 @@ export async function createNovelDirect(data, user, options = {}) {
         updated_at: now,
         is_deleted: false,
         slug,
-        access_type: storageType === 'personal' ? 'private' : String(data.access_type || 'public')
+        access_type: accessType
       }
     });
     novelId = inserted[0]?.novel_id;
@@ -3197,12 +3466,14 @@ async function getNovelIncludingDeletedDirect(novelId, options = {}) {
 }
 
 function canManageNovelDirect(novel, user) {
-  return Boolean(novel && user && (
-    String(user.user_id) === '0' ||
-    String(novel.creator_id) === String(user.user_id) ||
-    user.role === 'admin' ||
-    user.role === 'owner'
+  return Boolean(novel && !requireSignedInUser(user) && (
+    String(novel.creator_id) === String(user.user_id) || (hasSitePermission(user, 'moderate_novels') &&
+      (novel.access_type === 'public' || hasSitePermission(user, 'view_nonpublic_novels')))
   ));
+}
+
+function canActOnNovel(user, key, eligible) {
+  return Boolean(eligible && hasSitePermission(user, key, true));
 }
 
 export async function updateNovelDirect(data, user, options = {}) {
@@ -3213,11 +3484,23 @@ export async function updateNovelDirect(data, user, options = {}) {
   if (!Number.isFinite(novelId)) return { success: false, error: 'Не передан ID новеллы' };
   const current = await getNovelIncludingDeletedDirect(novelId, options);
   if (!current || current.is_deleted) return { success: false, error: 'Новелла не найдена' };
-  const editable = canManageNovelDirect(current, user) || await canEditNovelDirect(current, user, options);
+  const editable = await canEditNovelDirect(current, user, options, 'edit_novel');
   if (!editable) return { success: false, error: 'У вас нет прав на редактирование этой новеллы' };
 
   const title = String(data.title || current.title || '').trim();
   if (!title) return { success: false, error: 'Укажите название новеллы' };
+  const accessType = data.access_type ?? current.access_type ?? 'public';
+  if (accessType !== (current.access_type ?? 'public') && !hasSitePermission(user, 'change_novel_visibility', canManageNovelDirect(current, user))) {
+    return { success: false, error: 'У вас нет прав менять видимость новеллы' };
+  }
+  if (!['public', 'private', 'link_only'].includes(accessType)) return { success: false, error: 'Неизвестный тип доступа' };
+  const author = data.author !== undefined ? String(data.author || '').trim() : current.novel_authors?.[0]?.authors?.name || '';
+  if (accessType === 'public') {
+    const authors = author ? await db('authors', { name: `eq.${author}`, select: 'author_id', limit: 1 }, options) : [];
+    if (await findNovelDuplicateDirect(title, authors[0]?.author_id, 'public', user, novelId, options)) {
+      return { success: false, error: 'Публичная новелла с таким названием и автором уже существует. Оставьте проект закрытым или обратитесь к администрации.' };
+    }
+  }
   const currentCoverUrl = Array.isArray(current.cover_urls) ? current.cover_urls[0] || '' : '';
   const hasNewCover = Boolean(data.cover_base64) || (
     String(data.cover_url || '').trim() && String(data.cover_url).trim() !== currentCoverUrl
@@ -3243,7 +3526,7 @@ export async function updateNovelDirect(data, user, options = {}) {
       orientation: String(data.orientation || ''),
       original_word_count: Number(data.original_word_count || 0),
       original_chapter_count: Number(data.original_chapter_count || 0),
-      access_type: String(data.access_type || 'public'),
+      access_type: accessType,
       additional_links: String(data.additional_links || ''),
       cover_urls: newCover ? (newCover.url ? [newCover.url] : []) : (current.cover_urls || []),
       cover_file_ids: newCover ? (newCover.file_id ? [newCover.file_id] : []) : (current.cover_file_ids || []),
@@ -3300,9 +3583,12 @@ export async function deleteNovelDirect(data, user, options = {}) {
   if (!Number.isFinite(novelId)) return { success: false, error: 'Не передан ID новеллы' };
   const novel = await getNovelIncludingDeletedDirect(novelId, options);
   if (!novel) return { success: false, error: 'Новелла не найдена' };
-  if (!canManageNovelDirect(novel, user)) return { success: false, error: 'У вас нет прав на удаление этой новеллы' };
+  const permanent = isTruthyFormValue(data.permanent);
+  if (!canActOnNovel(user, permanent ? 'permanently_delete_novel' : 'delete_novel', canManageNovelDirect(novel, user))) {
+    return { success: false, error: 'У вас нет прав на удаление этой новеллы' };
+  }
 
-  if (!isTruthyFormValue(data.permanent)) {
+  if (!permanent) {
     const now = new Date().toISOString();
     await db('novels', { novel_id: `eq.${novelId}` }, {
       ...options,
@@ -3351,7 +3637,9 @@ export async function restoreNovelDirect(data, user, options = {}) {
   if (!Number.isFinite(novelId)) return { success: false, error: 'Не передан ID новеллы' };
   const novel = await getNovelIncludingDeletedDirect(novelId, options);
   if (!novel) return { success: false, error: 'Новелла не найдена' };
-  if (!canManageNovelDirect(novel, user)) return { success: false, error: 'У вас нет прав на восстановление этой новеллы' };
+  if (!canActOnNovel(user, 'restore_novel', canManageNovelDirect(novel, user))) {
+    return { success: false, error: 'У вас нет прав на восстановление этой новеллы' };
+  }
   await db('novels', { novel_id: `eq.${novelId}` }, {
     ...options,
     method: 'PATCH',
@@ -3369,7 +3657,7 @@ async function setGoogleDriveTrashedDirect(fileId, trashed, options = {}) {
 }
 
 export async function restoreFromTrashDirect(data, user, options = {}) {
-  if (!user || !['admin', 'owner'].includes(user.role)) {
+  if (!hasSitePermission(user, 'restore_from_trash')) {
     return { success: false, error: 'Нет прав на восстановление из корзины' };
   }
   const itemType = String(data.itemType || data.item_type || '');
@@ -3465,6 +3753,7 @@ export async function permanentDeleteChapterDirect(data, user, options = {}) {
   const novel = await getNovelIncludingDeletedDirect(chapter.novel_id, options);
   const isAdministrator = ['admin', 'owner'].includes(user.role) || String(user.user_id) === '0';
   const isCreator = novel && String(novel.creator_id) === String(user.user_id);
+  if (!hasSitePermission(user, 'permanently_delete_chapter', true)) return { success: false, error: 'У вас нет прав на полное удаление этой главы' };
   if (!isAdministrator && (!isCreator || !chapter.is_deleted)) {
     return { success: false, error: 'У вас нет прав на полное удаление этой главы' };
   }
@@ -3497,7 +3786,7 @@ export async function permanentDeleteChapterDirect(data, user, options = {}) {
 }
 
 export async function emptyTrashDirect(_data, user, options = {}) {
-  if (!user || !['admin', 'owner'].includes(user.role)) {
+  if (!hasSitePermission(user, 'empty_trash')) {
     return { success: false, error: 'Нет прав на очистку корзины' };
   }
   const db = options.dbRequest || supabaseRestRequest;
@@ -3547,7 +3836,7 @@ export async function grantPermissionDirect(data, user, options = {}) {
   }
   const novel = await getNovelIncludingDeletedDirect(novelId, options);
   if (!novel || novel.is_deleted) return { success: false, error: 'Новелла не найдена' };
-  if (!canManageNovelDirect(novel, user)) {
+  if (!canActOnNovel(user, 'grant_novel_permissions', canManageNovelDirect(novel, user))) {
     return { success: false, error: 'Нет прав на управление доступом' };
   }
   if (String(novel.creator_id) === String(targetUserId)) {
@@ -3585,7 +3874,7 @@ export async function revokePermissionDirect(data, user, options = {}) {
     return { success: false, error: 'Некорректные данные доступа' };
   }
   const novel = await getNovelIncludingDeletedDirect(novelId, options);
-  if (!novel || !canManageNovelDirect(novel, user)) {
+  if (!canActOnNovel(user, 'revoke_novel_permissions', canManageNovelDirect(novel, user))) {
     return { success: false, error: 'Нет прав на управление доступом' };
   }
   await db('novel_permissions', {
@@ -3598,6 +3887,7 @@ export async function revokePermissionDirect(data, user, options = {}) {
 export async function createAuthorSubmissionDirect(data, user, options = {}) {
   const authError = requireSignedInUser(user);
   if (authError) return authError;
+  if (!hasSitePermission(user, 'submit_author')) return { success: false, error: 'Отправка заявок для этого аккаунта недоступна' };
   const db = options.dbRequest || supabaseRestRequest;
   const name = String(data.name || '').trim();
   const bio = String(data.bio || '').trim();
@@ -3771,7 +4061,7 @@ export async function updateUserRoleDirect(data, user, options = {}) {
 }
 
 export async function setUserBlockedDirect(data, user, blocked, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, blocked ? 'block_user' : 'unblock_user');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
   const userId = Number(data.user_id ?? data.userId);
@@ -3890,7 +4180,7 @@ export async function deleteUserDirect(data, user, options = {}) {
 }
 
 export async function setRoleThemeDirect(data, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'change_role_theme');
   if (accessError) return accessError;
   const theme = String(data.theme || '').trim();
   if (!theme || theme.length > 50) return { success: false, error: 'Некорректная тема ролей' };
@@ -3899,7 +4189,7 @@ export async function setRoleThemeDirect(data, user, options = {}) {
 }
 
 export async function setNovelDetailsLayoutDirect(data, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'change_novel_layout');
   if (accessError) return accessError;
   const layout = String(data.layout || '').trim();
   if (!['adaptive', 'fixed'].includes(layout)) {
@@ -3925,7 +4215,7 @@ export async function setGlobalLimitsDirect(data, user, options = {}) {
 }
 
 export async function addTagDirect(data, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'create_tag');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
   const name = String(data.name || '').trim();
@@ -3943,7 +4233,7 @@ export async function addTagDirect(data, user, options = {}) {
 }
 
 export async function updateTagDirect(data, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'edit_tag');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
   const tagId = Number(data.id ?? data.tag_id);
@@ -3966,7 +4256,7 @@ export async function updateTagDirect(data, user, options = {}) {
 }
 
 export async function deleteTagDirect(data, user, options = {}) {
-  const accessError = requireAdministrator(user);
+  const accessError = requireSitePermission(user, 'delete_tag');
   if (accessError) return accessError;
   const db = options.dbRequest || supabaseRestRequest;
   const tagId = Number(data.id ?? data.tag_id);
@@ -3981,6 +4271,188 @@ export async function deleteTagDirect(data, user, options = {}) {
     : { success: false, error: 'Тег не найден' };
 }
 
+async function setAuthorPinyinDirect(data, user, options) {
+  const accessError = requireAuthorPermission(user, 'edit_author_profile');
+  if (accessError) return accessError;
+  const authorId = Number(data.author_id);
+  if (!Number.isSafeInteger(authorId) || authorId <= 0) return { success: false, error: 'Автор не найден' };
+  if (typeof data.pinyin !== 'string') return { success: false, error: 'Укажите пиньинь' };
+  const spelling = normalizeAuthorPinyin(data.pinyin);
+  if (spelling === undefined) {
+    return { success: false, error: 'Введите пиньинь латиницей, с тонами или без них' };
+  }
+  const db = options.dbRequest || supabaseRestRequest;
+  const rows = await db('authors', { author_id: `eq.${authorId}` }, {
+    ...options,
+    method: 'PATCH',
+    body: { pinyin: spelling || null }
+  });
+  return rows.length ? { success: true, author: mapAuthor(rows[0]) } : { success: false, error: 'Автор не найден' };
+}
+
+function normalizeAuthorPinyin(value) {
+  const spelling = String(value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
+  return spelling.length <= 200 && (!spelling || /^\p{Script=Latin}[\p{Script=Latin}\p{M} '’·-]*$/u.test(spelling))
+    ? spelling : undefined;
+}
+
+function mapAuthorProfile(row) {
+  return { ...mapAuthor(row), avatar_url: row.avatar_url || '', bio: row.bio || '', official_url: row.official_url || '',
+    pinyin_override: row.pinyin || '', profile_edit_available: Object.hasOwn(row, 'official_url') };
+}
+
+async function updateAuthorProfileDirect(data, user, options) {
+  const accessError = requireAuthorPermission(user, 'edit_author_profile');
+  if (accessError) return accessError;
+  const id = String(data.author_id ?? '');
+  const name = String(data.name ?? '').trim();
+  const aliases = String(data.aliases ?? '').trim();
+  const bio = String(data.bio ?? '').trim();
+  const officialUrl = String(data.official_url ?? '').trim();
+  const spelling = normalizeAuthorPinyin(data.pinyin);
+  if (!/^\d{1,19}$/.test(id) || !name || name.length > 200 || aliases.length > 2000 || bio.length > 3000) {
+    return { success: false, error: 'Проверьте имя, псевдонимы и описание автора' };
+  }
+  if (spelling === undefined) return { success: false, error: 'Введите пиньинь латиницей, с тонами или без них' };
+  if (officialUrl) {
+    let parsed;
+    try { parsed = new URL(officialUrl); } catch { /* invalid URL */ }
+    if (!parsed || !['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || officialUrl.length > 2048) {
+      return { success: false, error: 'Укажите ссылку на официальную страницу в формате https://…' };
+    }
+  }
+  const db = options.dbRequest || supabaseRestRequest;
+  const query = { author_id: `eq.${id}` };
+  const [current] = await db('authors', { ...query, select: '*', limit: 1 }, options);
+  if (!current) return { success: false, error: 'Автор не найден' };
+  if (!Object.hasOwn(current, 'official_url')) return { success: false, error: 'Сохранение станет доступно после обновления базы данных' };
+  if (name !== current.name) {
+    const duplicate = await db('authors', { name: `eq.${name}`, author_id: `neq.${id}`, select: 'author_id', limit: 1 }, options);
+    if (duplicate.length) return { success: false, error: 'Автор с таким именем уже существует' };
+  }
+  const body = { name, aliases, bio, pinyin: spelling || null, official_url: officialUrl || null };
+  let uploaded;
+  try {
+    if (data.avatar_base64) {
+      const image = parseNovelCoverDataUrl(data.avatar_base64);
+      if (image.bytes.length > 2 * 1024 * 1024) return { success: false, error: 'Аватар должен быть не больше 2 МБ после обработки' };
+      const parent = options.usersFolderId || process.env.GOOGLE_DRIVE_USERS_FOLDER_ID || GOOGLE_DRIVE_USERS_FOLDER_ID;
+      const folder = await getOrCreateGoogleDriveFolder(parent, 'Author portraits', options);
+      const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' }[image.mimeType];
+      uploaded = await uploadGoogleDriveFileDirect({ parentId: folder.id, name: `author_${id}_${Date.now()}.${extension}`, ...image }, options);
+      body.avatar_url = `https://lh3.googleusercontent.com/d/${uploaded.id}`;
+    } else if (data.remove_avatar === true) {
+      body.avatar_url = null;
+    }
+    const [updated] = await db('authors', query, { ...options, method: 'PATCH', body });
+    if (!updated) throw new Error('Не удалось обновить сведения об авторе');
+    return { success: true, author: mapAuthorProfile(updated) };
+  } catch (error) {
+    if (uploaded) await setGoogleDriveTrashedDirect(uploaded.id, true, options).catch(() => {});
+    throw error;
+  }
+}
+
+async function getAuthorSeriesDirect(data, user, options) {
+  const id = String(data.author_id ?? '');
+  if (!/^\d{1,19}$/.test(id)) return { success: false, error: 'Автор не найден' };
+  const db = options.dbRequest || supabaseRestRequest;
+  let row;
+  try {
+    [row] = await db('author_series', { author_id: `eq.${id}`, select: 'series', limit: 1 }, options);
+  } catch (error) {
+    if (/PGRST205|42P01/.test(error.message)) return { success: true, available: false, series: [] };
+    throw error;
+  }
+  const series = row?.series || [];
+  if (hasSitePermission(user, 'view_nonpublic_novels')) return { success: true, series };
+  const publicIds = await findAuthorSeriesNovelIds(id, series, options, true);
+  return {
+    success: true,
+    series: filterPublicAuthorSeries(series, publicIds),
+    ...(canEditAuthor(user, 'edit_author_series') && {
+      editor_series: series.filter(item => isPublicAuthorSeries(item, publicIds)), public_only: true
+    })
+  };
+}
+
+function isPublicAuthorSeries(item, publicIds) {
+  return item.novel_ids.every(id => publicIds.has(String(id)));
+}
+
+function filterPublicAuthorSeries(series, publicIds) {
+  return series.map(item => ({ ...item, novel_ids: item.novel_ids.filter(id => publicIds.has(String(id))) })).filter(item => item.novel_ids.length);
+}
+
+async function findAuthorSeriesNovelIds(authorId, series, options, publicOnly = false) {
+  const ids = [...new Set(series.flatMap(item => item.novel_ids).map(String))];
+  if (!ids.length) return new Set();
+  const db = options.dbRequest || supabaseRestRequest;
+  const rows = await db('novel_authors', {
+    author_id: `eq.${authorId}`, novel_id: `in.(${ids.join(',')})`,
+    select: 'novel_id,novels!inner(novel_id)', 'novels.is_deleted': 'eq.false',
+    ...(publicOnly ? { 'novels.access_type': 'eq.public' } : {})
+  }, options);
+  return new Set(rows.map(row => String(row.novel_id)));
+}
+
+async function saveAuthorSeriesDirect(data, user, options) {
+  const accessError = requireAuthorPermission(user, 'edit_author_series');
+  if (accessError) return accessError;
+  const id = String(data.author_id ?? '');
+  if (!/^\d{1,19}$/.test(id) || !Array.isArray(data.series) || data.series.length > 30) {
+    return { success: false, error: 'У автора может быть не больше 30 серий' };
+  }
+  const series = data.series.map(item => ({
+    name: String(item?.name ?? '').trim(),
+    novel_ids: Array.isArray(item?.novel_ids) ? item.novel_ids.map(String) : []
+  }));
+  const names = new Set(series.map(item => item.name.toLowerCase()));
+  if (names.size !== series.length || series.some(item => !item.name || item.name.length > 150 ||
+      !item.novel_ids.length || item.novel_ids.length > 100 || new Set(item.novel_ids).size !== item.novel_ids.length ||
+      item.novel_ids.some(novelId => !/^\d{1,19}$/.test(novelId))) || new Set(series.flatMap(item => item.novel_ids)).size > 200) {
+    return { success: false, error: 'У каждой серии должны быть уникальное название и список новелл без повторов' };
+  }
+  const publicOnly = !hasSitePermission(user, 'view_nonpublic_novels');
+  const linked = await findAuthorSeriesNovelIds(id, series, options, publicOnly);
+  if (series.some(item => item.novel_ids.some(novelId => !linked.has(novelId)))) {
+    return { success: false, error: publicOnly ? 'В серию можно включать только публичные новеллы этого автора' : 'В серию можно включать только действующие новеллы этого автора' };
+  }
+  const db = options.dbRequest || supabaseRestRequest;
+  try {
+    if (publicOnly) {
+      const [current] = await db('author_series', { author_id: `eq.${id}`, select: 'series', limit: 1 }, options);
+      const existing = current?.series || [];
+      const publicIds = await findAuthorSeriesNovelIds(id, existing, options, true);
+      // Preserve series containing unavailable novels without exposing them in the editor.
+      let next = 0;
+      const storedSeries = existing.flatMap(item => {
+        if (!isPublicAuthorSeries(item, publicIds)) return [item];
+        return next < series.length ? [series[next++]] : [];
+      });
+      storedSeries.push(...series.slice(next));
+      const storedNames = new Set(storedSeries.map(item => item.name.toLowerCase()));
+      if (storedSeries.length > 30 || storedNames.size !== storedSeries.length ||
+          new Set(storedSeries.flatMap(item => item.novel_ids).map(String)).size > 200) {
+        return { success: false, error: 'Название серии занято или достигнут лимит серий и новелл автора' };
+      }
+      const visibleSeries = filterPublicAuthorSeries(storedSeries, new Set([...publicIds, ...linked]));
+      await storeAuthorSeries(db, id, storedSeries, options);
+      return { success: true, series: visibleSeries, editor_series: series, public_only: true };
+    }
+    await storeAuthorSeries(db, id, series, options);
+  } catch (error) {
+    if (/PGRST205|42P01/.test(error.message)) return { success: false, error: 'Сохранение серий станет доступно после обновления базы данных' };
+    throw error;
+  }
+  return { success: true, series };
+}
+
+function storeAuthorSeries(db, id, series, options) {
+  return db('author_series', { on_conflict: 'author_id' }, { ...options, method: 'POST',
+    prefer: 'resolution=merge-duplicates,return=minimal', body: { author_id: id, series } });
+}
+
 export async function handleDirectMutation(action, data = {}, options = {}) {
   if (ACCOUNT_LINK_ACTIONS.has(action)) return handleAccountLinkAction(action, data, { ...options, dbRequest: options.dbRequest || supabaseRestRequest, publicSessionUser });
   if (TELEGRAM_AUTH_ACTIONS.has(action)) return handleTelegramAuthAction(action, data, { ...options, dbRequest: options.dbRequest || supabaseRestRequest, publicSessionUser });
@@ -3989,7 +4461,8 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   if (ACCOUNT_EMAIL_ACTIONS.has(action)) return handleAccountEmailAction(action, data, { ...options, dbRequest: options.dbRequest || supabaseRestRequest });
   if (action === 'logout') return logoutDirect(data, options);
 
-  const user = await resolveSessionUser(data, options);
+  const user = await resolveSessionUser(data, { ...options, withPermissions: action !== 'saveTranslationPlan' });
+  if (action === 'saveTranslationPlan') return saveTranslationPlan(data, user, options.dbRequest || supabaseRestRequest, options);
   if (action === 'createNovel') return createNovelDirect(data, user, options);
   if (action === 'updateNovel') return updateNovelDirect(data, user, options);
   if (action === 'deleteNovel') return deleteNovelDirect(data, user, options);
@@ -4001,6 +4474,10 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   if (action === 'grantPermission') return grantPermissionDirect(data, user, options);
   if (action === 'revokePermission') return revokePermissionDirect(data, user, options);
   if (action === 'createAuthorSubmission') return createAuthorSubmissionDirect(data, user, options);
+  if (action === 'setAuthorPinyin') return setAuthorPinyinDirect(data, user, options);
+  if (action === 'updateAuthorProfile') return updateAuthorProfileDirect(data, user, options);
+  if (action === 'saveAuthorSeries') return saveAuthorSeriesDirect(data, user, options);
+  if (action === 'setUserPermissionOverrides') return getOrSetUserPermissionOverrides(data, user, options, true);
   if (action === 'uploadAvatar') return uploadAvatarDirect(data, user, options);
   if (action === 'deleteAvatar') return deleteAvatarDirect(data, user, options);
   if (action === 'updateUserRole') return updateUserRoleDirect(data, user, options);
@@ -4038,22 +4515,27 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   return { success: false, error: 'Это изменение ещё не перенесено на новый сервер' };
 }
 
-async function canReadNovel(novel, requestedId, user, options = {}) {
+async function getNovelPermissionDirect(novel, user, options) {
+  const rows = await supabaseRestRequest('novel_permissions', {
+    user_id: `eq.${user.user_id}`,
+    novel_id: `eq.${novel.novel_id}`,
+    select: 'permission',
+    limit: 1
+  }, options);
+  return rows[0]?.permission ?? null;
+}
+
+async function canReadNovel(novel, requestedId, user, options = {}, permissionRequest) {
   if (!novel || novel.deleted_at || novel.is_deleted === true) return false;
+  if (!hasSitePermission(user, 'read_novel', true)) return false;
   const hasUser = user && user.user_id !== null && user.user_id !== undefined;
-  if (hasUser && String(user.user_id) === '0') return true;
   if (hasUser && String(novel.creator_id) === String(user.user_id)) return true;
-  if (hasUser && (user.role === 'admin' || user.role === 'owner')) return true;
+  if (hasUser && hasSitePermission(user, 'view_nonpublic_novels')) return true;
   if (novel.access_type === 'public') return true;
 
   if (hasUser) {
-    const [permissions, shelves] = await Promise.all([
-      supabaseRestRequest('novel_permissions', {
-        user_id: `eq.${user.user_id}`,
-        novel_id: `eq.${novel.novel_id}`,
-        select: 'permission',
-        limit: 1
-      }, options),
+    const [permission, shelves] = await Promise.all([
+      permissionRequest ?? getNovelPermissionDirect(novel, user, options),
       supabaseRestRequest('reading_lists', {
         user_id: `eq.${user.user_id}`,
         novel_id: `eq.${novel.novel_id}`,
@@ -4061,7 +4543,7 @@ async function canReadNovel(novel, requestedId, user, options = {}) {
         limit: 1
       }, options)
     ]);
-    if (permissions.length || shelves.length) return true;
+    if (permission || (novel.access_type === 'link_only' && shelves.length)) return true;
   }
 
   const requestedById = /^\d+$/.test(String(requestedId || ''));
@@ -4077,23 +4559,33 @@ async function getNovelDirect(params, options = {}) {
 
   const rows = await supabaseRestRequest('novels', {
     ...lookup,
-    select: '*,creator:creator_id(user_id,username),novel_authors(authors(name,aliases)),novel_tags(tags(tag_id,name))',
+    select: '*,creator:creator_id(user_id,username),novel_authors(authors(*)),novel_tags(tags(tag_id,name))',
     limit: 1
   }, options);
   if (!rows.length) return { success: false, error: 'Новелла не найдена' };
 
   const novelDb = rows[0];
-  const user = await resolveSessionUser(params, options);
-  if (!await canReadNovel(novelDb, requestedId, user, options)) {
+  const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+  const canManage = user.user_id != null && canManageNovelDirect(novelDb, user);
+  const needsReadGrant = !hasSitePermission(user, 'view_nonpublic_novels') && String(novelDb.creator_id) !== String(user.user_id) && novelDb.access_type !== 'public';
+  const permissionRequest = user.user_id != null && (!canManage || needsReadGrant) && !novelDb.is_deleted && !novelDb.deleted_at
+    ? getNovelPermissionDirect(novelDb, user, options)
+    : Promise.resolve(null);
+  const [canRead, permission] = await Promise.all([
+    canReadNovel(novelDb, requestedId, user, options, permissionRequest),
+    permissionRequest
+  ]);
+  if (!canRead) {
     return { success: false, error: 'Доступ к этой новелле ограничен' };
   }
 
-  const chapterPromise = supabaseRestRequest('chapters', {
+  const canReadChapters = hasSitePermission(user, 'read_chapter', true);
+  const chapterPromise = canReadChapters ? supabaseRestRequest('chapters', {
     novel_id: `eq.${novelDb.novel_id}`,
     is_deleted: 'eq.false',
     select: 'chapter_id,novel_id,volume_name,volume_order,chapter_number,chapter_title,file_id,word_count,created_at,updated_at,publish_at',
     order: 'volume_order.asc,chapter_number.asc'
-  }, options);
+  }, options) : Promise.resolve([]);
   const shelfPromise = user.user_id === null
     ? Promise.resolve([])
     : supabaseRestRequest('reading_lists', {
@@ -4106,8 +4598,8 @@ async function getNovelDirect(params, options = {}) {
     : readNovelChapterSubscriptions(novelDb.novel_id, options, user.user_id);
   const [chapterRows, shelfRows, subscriptions] = await Promise.all([chapterPromise, shelfPromise, subscriptionPromise]);
 
-  const maySeeFuture = user.role === 'admin' || user.role === 'owner' ||
-    String(user.user_id) === String(novelDb.creator_id);
+  const maySeeFuture = hasSitePermission(user, 'view_scheduled_chapters', user.role === 'admin' ||
+    String(user.user_id) === String(novelDb.creator_id));
   const now = new Date();
   const chapters = chapterRows
     .map(chapter => {
@@ -4120,6 +4612,7 @@ async function getNovelDirect(params, options = {}) {
   const coverUrl = Array.isArray(novelDb.cover_urls) && novelDb.cover_urls.length
     ? novelDb.cover_urls[0]
     : (novelDb.cover_url || null);
+  const authors = mapNovelAuthors(novelDb);
   const novel = {
     ...novelDb,
     cover_url: coverUrl,
@@ -4127,8 +4620,21 @@ async function getNovelDirect(params, options = {}) {
       user_id: novelDb.creator.user_id,
       username: novelDb.creator.username
     } : null,
-    author: novelDb.novel_authors?.[0]?.authors?.name || 'Автор не указан',
-    author_aliases: novelDb.novel_authors?.[0]?.authors?.aliases || '',
+    author: authors[0]?.name || 'Автор не указан',
+    author_aliases: authors[0]?.aliases || '',
+    authors,
+    can_edit: canActOnNovel(user, 'edit_novel', canManage || permission === 'edit' || permission === 'translate'),
+    can_manage_access: canManage,
+    can_change_visibility: hasSitePermission(user, 'change_novel_visibility', canManage),
+    can_delete_novel: canActOnNovel(user, 'delete_novel', canManage),
+    can_view_novel_permissions: canActOnNovel(user, 'view_novel_permissions', canManage),
+    can_grant_novel_permissions: canActOnNovel(user, 'grant_novel_permissions', canManage),
+    can_revoke_novel_permissions: canActOnNovel(user, 'revoke_novel_permissions', canManage),
+    can_add_chapters: canActOnNovel(user, 'create_chapter', canManage || permission === 'edit' || permission === 'translate'),
+    can_edit_chapters: canActOnNovel(user, 'edit_chapter', canManage || permission === 'edit' || permission === 'translate'),
+    can_delete_chapters: canActOnNovel(user, 'delete_chapter', canManage || permission === 'edit' || permission === 'translate'),
+    can_bulk_delete_chapters: canActOnNovel(user, 'bulk_delete_chapters', canManage || permission === 'edit' || permission === 'translate'),
+    can_read_chapters: canReadChapters,
     tags: Array.isArray(novelDb.novel_tags)
       ? novelDb.novel_tags.map(row => row.tags ? {
           id: row.tags.tag_id,
@@ -4141,6 +4647,7 @@ async function getNovelDirect(params, options = {}) {
     isOnShelf: shelfRows.length > 0
   };
   delete novel.novel_tags;
+  delete novel.novel_authors;
   return { success: true, novel };
 }
 
@@ -4159,19 +4666,13 @@ async function getNovelRecordDirect(reference, options = {}) {
   return rows[0] || null;
 }
 
-async function canEditNovelDirect(novel, user, options = {}) {
+async function canEditNovelDirect(novel, user, options = {}, permissionKey = 'edit_chapter') {
   const hasUser = user && user.user_id !== null && user.user_id !== undefined;
   if (!hasUser || !novel) return false;
-  if (String(user.user_id) === '0') return true;
-  if (String(user.user_id) === String(novel.creator_id)) return true;
-  if (user.role === 'admin' || user.role === 'owner') return true;
-  const rows = await supabaseRestRequest('novel_permissions', {
-    user_id: `eq.${user.user_id}`,
-    novel_id: `eq.${novel.novel_id}`,
-    select: 'permission',
-    limit: 1
-  }, options);
-  return rows.some(row => row.permission === 'edit' || row.permission === 'translate');
+  if (!hasSitePermission(user, permissionKey, true)) return false;
+  if (canManageNovelDirect(novel, user)) return true;
+  const permission = await getNovelPermissionDirect(novel, user, options);
+  return permission === 'edit' || permission === 'translate';
 }
 
 async function resolveChapterRecordDirect(params, options = {}) {
@@ -4239,9 +4740,12 @@ function mapNovelForEditor(novel, chapters) {
 }
 
 async function getChapterDirect(params, options = {}, forEdit = false) {
-  const userPromise = resolveSessionUser(params, options);
+  const userPromise = resolveSessionUser(params, { ...options, withPermissions: true });
   const resolvedPromise = resolveChapterRecordDirect(params, options);
   const [user, resolved] = await Promise.all([userPromise, resolvedPromise]);
+  if (!forEdit && (!hasSitePermission(user, 'read_chapter', true) || !hasSitePermission(user, 'read_novel', true))) {
+    return { success: false, error: 'Доступ к этой новелле ограничен' };
+  }
   if (!resolved) return { success: false, error: 'Глава не найдена' };
   const { chapter, novel, requestedNovelReference } = resolved;
 
@@ -4254,8 +4758,8 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
   }
 
   const chapterIsFuture = Boolean(chapter.publish_at && new Date(chapter.publish_at) > new Date());
-  const maySeeFuture = forEdit || user.role === 'admin' || user.role === 'owner' ||
-    String(user.user_id) === String(novel.creator_id);
+  const maySeeFuture = forEdit || hasSitePermission(user, 'view_scheduled_chapters', user.role === 'admin' ||
+    String(user.user_id) === String(novel.creator_id));
   if (chapterIsFuture && !maySeeFuture) return { success: false, error: 'Глава не найдена' };
 
   const chapterRowsPromise = supabaseRestRequest('chapters', {
@@ -4319,7 +4823,7 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
 
 export async function handleDirectQuery(action, params = {}, options = {}) {
   if (action === 'getInitialData' && (params.scope === 'session' || params.scope === 'full')) {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
 
     if (params.scope === 'full') {
       const [novels, tags, roleTheme, novelDetailsLayout] = await Promise.all([
@@ -4368,82 +4872,129 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
   }
 
   if (action === 'getReadingLists') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getReadingListsDirect(user, options);
   }
 
   if (action === 'getProfilePreferences') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getProfilePreferencesDirect(user, options);
   }
 
   if (action === 'getReadingProgress') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getReadingProgressDirect(params, user, options);
   }
 
   if (action === 'getNotifications') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getNotificationsDirect(params, user, options);
   }
 
   if (action === 'getNotificationShelfSettings') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getNotificationShelfSettingsDirect(user, options);
   }
 
   if (action === 'getMyCreatedNovels') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getMyCreatedNovelsDirect(user, options);
   }
 
   if (action === 'getTrash') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getTrashDirect(user, options);
   }
 
   if (action === 'getNovelPermissions') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getNovelPermissionsDirect(params, user, options);
   }
 
   if (action === 'searchUserForPermission') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return searchUserForPermissionDirect(params, user, options);
   }
 
   if (action === 'getUserPublicProfile') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getUserPublicProfileDirect(params, user, options);
   }
 
   if (action === 'getSubmissions') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getSubmissionsDirect(params, user, options);
   }
 
   if (action === 'getDashboardData') {
-    const user = await resolveSessionUser(params, options);
-    return getDashboardDataDirect(user, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return getDashboardDataDirect(user, options, String(params.stats_only) === 'true');
+  }
+
+  if (action === 'getAdminPublicationCalendar' || action === 'getAdminErrors') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return action === 'getAdminPublicationCalendar'
+      ? getAdminPublicationCalendarDirect(params, user, options)
+      : getAdminErrorsDirect(params, user, options);
+  }
+
+  if (action === 'getAdminTranslationContext') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return getAdminTranslationContextDirect(params, user, options);
+  }
+
+  if (action === 'getTranslationCalendar') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return readTranslationCalendar(params, user, options.dbRequest || supabaseRestRequest, options);
   }
 
   if (action === 'getAllUsers') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getAllUsersDirect(user, options);
   }
 
+  if (action === 'getAdminContentList') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    if (!['authors', 'novels'].includes(params.kind)) return { success: false, error: 'Раздел не найден' };
+    const accessError = requireSitePermission(user, params.kind === 'authors' ? 'view_admin_authors' : 'view_admin_novels');
+    if (accessError) return accessError;
+    const offset = Number(params.offset || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) return { success: false, error: 'Неверный номер страницы' };
+    const filter = String(params.query || '').slice(0, 120).replace(/[,()%_*"\\]/g, '').trim();
+    const db = options.dbRequest || supabaseRestRequest;
+    const authors = params.kind === 'authors';
+    const pageSize = 30;
+    const rows = await db(params.kind, {
+      limit: pageSize + 1, offset,
+      ...(authors ? {
+        select: '*', order: 'name.asc,author_id.asc',
+        ...(filter ? { or: `(name.ilike.*${filter}*,aliases.ilike.*${filter}*)` } : {})
+      } : {
+        select: 'novel_id,title,alt_titles,access_type,slug,year', order: 'title.asc,novel_id.asc', is_deleted: 'eq.false',
+        ...(!hasSitePermission(user, 'view_nonpublic_novels') && { access_type: 'eq.public' }),
+        ...(filter ? { or: `(title.ilike.*${filter}*,alt_titles.ilike.*${filter}*)` } : {})
+      })
+    }, options);
+    return { success: true, items: rows.slice(0, pageSize).map(row => authors ? mapAuthor(row) : row), hasMore: rows.length > pageSize, pageSize };
+  }
+
   if (action === 'searchUsers') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return searchUsersDirect(params, user, options);
   }
 
+  if (action === 'getUserPermissionOverrides') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return getOrSetUserPermissionOverrides(params, user, options);
+  }
+
   if (action === 'getSetting') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getSettingDirect(params, user, options);
   }
 
   if (action === 'cleanupSessions') {
-    const user = await resolveSessionUser(params, options);
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return cleanupSessionsDirect(user, options);
   }
 
@@ -4454,22 +5005,60 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
     };
   }
 
+  if (action === 'getAuthor') {
+    const id = String(params.id || '').trim();
+    const name = String(params.name || '').trim();
+    if (id ? !/^\d{1,19}$/.test(id) : !name || name.length > 200) {
+      return { success: false, error: 'Автор не найден' };
+    }
+    const db = options.dbRequest || supabaseRestRequest;
+    const lookup = id ? { author_id: `eq.${id}` } : { name: `eq.${name}` };
+    const [[author], user] = await Promise.all([
+      db('authors', { ...lookup, select: '*', limit: 1 }, options),
+      resolveSessionUser(params, { ...options, withPermissions: true })
+    ]);
+    return {
+      success: true, author: author ? mapAuthorProfile(author) : null,
+      can_edit_profile: canEditAuthor(user, 'edit_author_profile'),
+      can_edit_series: canEditAuthor(user, 'edit_author_series'),
+      can_open_profile: hasSitePermission(user, 'open_author_profile_editor', canEditAuthor(user, 'edit_author_profile')),
+      can_open_series: hasSitePermission(user, 'open_author_series_editor', canEditAuthor(user, 'edit_author_series'))
+    };
+  }
+
+  if (action === 'getAuthorSeries') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return getAuthorSeriesDirect(params, user, options);
+  }
+
   if (action === 'searchAuthors') {
-    const query = String(params.query || '').trim().replace(/[,*()]/g, '');
+    const query = String(params.query || '').trim().replace(/[,%_\\*"()]/g, '');
     if (query.length < 2) return { success: true, authors: [] };
-    const rows = await supabaseRestRequest('authors', {
+    const db = options.dbRequest || supabaseRestRequest;
+    const rows = await db('authors', {
       or: `(name.ilike.*${query}*,aliases.ilike.*${query}*)`,
-      select: 'author_id,name,aliases',
+      select: '*',
       limit: 5
     }, options);
-    return {
-      success: true,
-      authors: rows.map(author => ({
-        id: author.author_id,
-        name: author.name,
-        aliases: author.aliases || ''
-      }))
-    };
+    const authors = rows.map(mapAuthor);
+    if (/\p{Script=Latin}/u.test(query) && authors.length < 5) {
+      const normalize = value => value.normalize('NFD').replace(/[\p{M}\s'’·-]/gu, '').toLowerCase();
+      const normalizedQuery = normalize(query);
+      const seen = new Set(authors.map(author => author.id));
+      const batchSize = 100;
+      for (let offset = 0; authors.length < 5; offset += batchSize) {
+        const batch = await db('authors', { select: '*', order: 'author_id.asc', limit: batchSize, offset }, options);
+        for (const row of batch) {
+          if (seen.has(row.author_id)) continue;
+          const author = mapAuthor(row);
+          if (!normalize(author.pinyin).includes(normalizedQuery)) continue;
+          authors.push(author);
+          if (authors.length === 5) break;
+        }
+        if (batch.length < batchSize) break;
+      }
+    }
+    return { success: true, authors };
   }
 
   if (action === 'getNextChapterNumber') {
@@ -4524,6 +5113,7 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
 }
 
 export function getMutationLockKey(action, data = {}) {
+  if (action === 'saveTranslationPlan' && data.novel_id) return `translation-plan:${data.novel_id}`;
   if (action === 'registerWithEmail' && data.email) {
     const emailHash = crypto.createHash('sha256')
       .update(String(data.email).trim().toLowerCase())
@@ -4531,6 +5121,8 @@ export function getMutationLockKey(action, data = {}) {
       .slice(0, 16);
     return `registration:${emailHash}`;
   }
+  if (['setAuthorPinyin', 'updateAuthorProfile', 'saveAuthorSeries'].includes(action) && data.author_id) return `author:${data.author_id}`;
+  if (action === 'setUserPermissionOverrides' && data.user_id) return `user-permissions:${data.user_id}`;
   if ([
     'logout',
     'addToReadingList',

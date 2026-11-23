@@ -3,6 +3,15 @@
    Глобальное состояние и базовая защита DOM
    ========================================== */
 
+const READING_SHELF_TYPES = Object.freeze({
+    all: { title: 'Все', icon: 'grid' },
+    reading: { title: 'Читаю сейчас', icon: 'book-open' },
+    want_to_read: { title: 'Хочу прочитать', icon: 'bookmark' },
+    completed: { title: 'Прочитано', icon: 'check-circle' },
+    favorite: { title: 'Любимое', icon: 'heart' },
+    dropped: { title: 'Брошено', icon: 'archive' }
+});
+
 const ROLE_THEMES = {
     default: {
         owner: 'Владелец',
@@ -43,13 +52,14 @@ const STATE = {
     tags: [],
     currentUser: null,
     currentPage: 1,
-    itemsPerPage: 12,
+    itemsPerPage: 50,
     totalPages: 1,
     isInitialized: false,
     isSubmittingNovel: false,
     catalogSearchQuery: '',
     currentFilters: {
         language: '',
+        year: '',
         era: '',
         perspective: '',
         orientation: '',

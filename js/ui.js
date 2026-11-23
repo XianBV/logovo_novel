@@ -514,17 +514,13 @@ function updateUserDisplay() {
         
         // Админ панель
         if (adminBtn) {
-            adminBtn.style.display = (role === 'admin' || role === 'owner') ? 'inline-flex' : 'none';
+            adminBtn.style.display = hasUserPermission('access_admin') ? 'inline-flex' : 'none';
         }
         
         // Добавляем классы к документу для CSS
         document.documentElement.setAttribute('data-user-role', role);
-        if (role === 'admin' || role === 'owner') {
-            document.documentElement.classList.add('is-admin');
-        }
-        if (['creator', 'admin', 'owner'].includes(role)) {
-            document.documentElement.classList.add('can-create');
-        }
+        document.documentElement.classList.toggle('is-admin', hasUserPermission('access_admin'));
+        document.documentElement.classList.toggle('can-create', checkUserPermission('create'));
 
         // ✨ Обновление аватара в ШАПКЕ ✨
         const userAvatarHeader = document.querySelector('#user-info .user-icon'); 
@@ -563,23 +559,29 @@ function updateUserDisplay() {
     }
 }
 
+function hasUserPermission(key, fallback = STATE.currentUser?.role === 'admin') {
+    const user = STATE.currentUser;
+    if (!user) return false;
+    if (user.role === 'owner' || String(user.user_id) === '0') return true;
+    return user.permission_overrides?.[key] ?? fallback;
+}
+
 function checkUserPermission(action, novel) {
     if (!STATE.currentUser) return false;
     
     const userId = STATE.currentUser.user_id;
     const role = STATE.currentUser.role;
+    if (action === 'create') return hasUserPermission('create_novel', ['creator', 'admin'].includes(role));
+    if (action === 'edit') {
+        const ownNovel = novel && String(novel.creator_id) === String(userId);
+        return Boolean((ownNovel || hasUserPermission('moderate_novels')) && hasUserPermission('edit_novel', true));
+    }
     
     // Владелец может всё
     if (userId === 0 || role === 'owner') return true;
     
     // Админы могут всё
     if (role === 'admin') return true;
-    
-    // Создатель может редактировать свою новеллу
-    if (action === 'edit' && novel && novel.creator_id === userId) return true;
-    
-    // Создатели могут создавать новое
-    if (action === 'create' && (role === 'creator' || role === 'admin')) return true;
     
     return false;
 }

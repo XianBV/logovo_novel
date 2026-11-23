@@ -76,6 +76,7 @@ function apiHarness() {
 
 test('одинаковые чтения используют один сетевой запрос и затем кэш', async () => {
     const h = apiHarness();
+    h.storage.delete('session_token');
     const parameters = { novelId: 7 };
     const first = h.context.apiRequest('getNovel', parameters);
     const second = h.context.apiRequest('getNovel', { novelId: 7 });
@@ -92,6 +93,7 @@ test('одинаковые чтения используют один сетев
 
 test('принудительное обновление обходит ожидание и старый ответ не затирает новый кэш', async () => {
     const h = apiHarness();
+    h.storage.delete('session_token');
     const old = h.context.apiRequest('getNovel', { id: 7 });
     const fresh = h.context.apiRequest('getNovel', { id: 7 }, true);
     await tick();
@@ -194,6 +196,7 @@ test('сетевые ошибки и повреждённый JSON не оста
 
 test('просроченный кэш загружается заново', async () => {
     const h = apiHarness();
+    h.storage.delete('session_token');
     const initial = h.context.apiRequest('getNovel');
     await tick();
     h.respond(0, { success: true, revision: 1 });
@@ -204,6 +207,21 @@ test('просроченный кэш загружается заново', asyn
     assert.equal(h.requests.length, 2);
     h.respond(1, { success: true, revision: 2 });
     assert.equal((await next).revision, 2);
+});
+
+test('после отзыва разрешения чтение новеллы повторно проверяет сессию на сервере', async () => {
+    const h = apiHarness();
+    const first = h.context.apiRequest('getNovel', { id: 7 });
+    const concurrent = h.context.apiRequest('getNovel', { id: 7 });
+    await tick();
+    assert.equal(h.requests.length, 1);
+    h.respond(0, { success: true, novel: { title: 'Закрытая новелла' } });
+    assert.equal(await first, await concurrent);
+    const next = h.context.apiRequest('getNovel', { id: 7 });
+    await tick();
+    assert.equal(h.requests.length, 2);
+    h.respond(1, { success: false, error: 'Доступ запрещён' });
+    assert.equal((await next).success, false);
 });
 
 test('запросы сохранения остаются независимыми и не повторяются при ошибке', async () => {
@@ -224,19 +242,63 @@ function navigationHarness() {
     let view = null;
     const pageContainer = { style: {}, innerHTML: '' };
     const context = vm.createContext({
-        console: quietConsole, URL, isRendering: false, currentScrollHandler: null,
+        console: quietConsole, URL, URLSearchParams, isRendering: false, currentScrollHandler: null,
         STATE: { currentUser: { user_id: 1, role: 'creator' }, currentPage: 1 },
         window: { location: { origin: 'http://test.invalid', pathname: '/', search: '' }, scrollTo() {}, history: { pushState() {} }, addEventListener(name, handler) { listeners[name] = handler; }, removeEventListener() {} },
         document: { body: { style: {}, classList: { toggle() {} } }, documentElement: { style: {} }, querySelector() { return null; }, getElementById(id) { return id === 'page-content-container' ? pageContainer : null; } },
         hasLoadedInitialDataScope() { return true; }, loadInitialDataForPage: async () => {},
         updateUserDisplay() {}, showToast(message) { toasts.push(message); }, checkUserPermission() { return true; },
-        showSection() {}, hideSection() {}
+        renderBookLoadingMarkup() { return '<div role="status">Загрузка…</div>'; },
+        renderInitialDataError() { pageContainer.innerHTML = '<div role="alert">Ошибка загрузки</div>'; },
+        showSection() {}, hideSection() {}, saveCatalogHistoryPosition() {}, stopCatalogAutoLoad() {}
     });
     const render = name => async id => { events.push(name); view = { name, id }; };
     Object.assign(context, { renderCatalogPage: render('catalog'), renderProfilePage: render('profile'), renderCreatorPage: render('creator'), renderNovelDetailsPage: render('novel') });
     vm.runInContext(navigationSource, context);
-    return { context, events, toasts, view: () => view };
+    return { context, events, toasts, listeners, pageContainer, view: () => view };
 }
+
+test('переход с карточки сохраняет каталог, а «Главная» из новеллы возвращает ту же запись истории', async () => {
+    const h = navigationHarness();
+    const { context } = h;
+    const { history, location } = context.window;
+    const snapshot = { scrollTop: 740, page: 2 };
+    location.search = '?page=catalog&p=2';
+    context.saveCatalogHistoryPosition = id => assert.equal(id, '17');
+    history.pushState = (state, _, url) => {
+        history.state = state;
+        location.search = url.search;
+    };
+    let restored;
+    context.renderCatalogPage = async (_, params, saved) => { restored = { params, saved }; };
+    const back = deferred();
+    history.back = () => {
+        location.search = '?page=catalog&p=2';
+        h.listeners.popstate({ state: { page: 'catalog', params: { p: '2' }, catalogState: snapshot } });
+        tick().then(back.resolve);
+    };
+    context.navigateTo('novel-details', { id: '17' }, { novelId: '17' });
+    await tick();
+    assert.equal(history.state.fromCatalog, true);
+    context.navigateTo('home', {}, { returnToCatalog: true });
+    await back.promise;
+    assert.equal(restored.params.p, '2');
+    assert.equal(restored.saved, snapshot);
+    assert.deepEqual(h.events, ['novel']);
+});
+
+test('переход к автору убирает содержимое новеллы до ответа каталога', async () => {
+    const h = navigationHarness(), gate = deferred();
+    h.pageContainer.innerHTML = '<article>Текст новеллы</article>';
+    h.context.loadInitialDataForPage = () => gate.promise;
+    h.context.renderAuthorPage = async () => { h.pageContainer.innerHTML = '<h1>Автор</h1>'; };
+    const navigation = h.context.renderPage('author');
+    assert.match(h.pageContainer.innerHTML, /Загрузка/);
+    assert.doesNotMatch(h.pageContainer.innerHTML, /Текст новеллы/);
+    gate.resolve();
+    await navigation;
+    assert.equal(h.pageContainer.innerHTML, '<h1>Автор</h1>');
+});
 
 test('быстрые переходы заканчиваются последней выбранной страницей', async () => {
     const h = navigationHarness(), gate = deferred();

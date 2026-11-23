@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Логово новелл</title>
+    <title>Каталог — Логово новелл</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><style>text { fill: %23333; } @media (prefers-color-scheme: dark) { text { fill: %23f0f0f0; } }</style><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22central%22 text-anchor=%22middle%22 font-size=%2250%22>᥊ìꪖꪀ</text></svg>">
     <!-- <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22central%22 text-anchor=%22middle%22 font-size=%2250%22 fill=%22%23333%22>χ𐌉ᏗᏁ</text></svg>"> -->
     <meta name="description" content="Система управления библиотекой новелл для Логова Солёной Рыбки">
@@ -11,6 +11,9 @@
 
     <script>
     (function() {
+        if (new URLSearchParams(location.search).get('page') === 'admin') {
+            document.documentElement.setAttribute('data-admin-boot', '');
+        }
         try {
             const theme = localStorage.getItem('novel-library-theme') || 'classic';
             const mode = localStorage.getItem('novel-library-mode') || 'light';
@@ -46,13 +49,14 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261108release">
-    <link rel="stylesheet" href="css/novel-grid.css?v=20261108release">
-    <link rel="stylesheet" href="css/profile-library.css?v=20261108release">
+    <link rel="stylesheet" href="style.css?v=20261123catalog-position">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=20261122activity">
+    <link rel="stylesheet" href="css/novel-grid.css?v=20261122reading">
+    <link rel="stylesheet" href="css/profile-library.css?v=20261122reading">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Caveat&family=Playfair+Display:wght@500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;family=Lora:ital,wght@0,400..700;1,400..700&amp;display=swap" rel="stylesheet">
 
 </head>
 <body>
@@ -260,29 +264,32 @@
                             </div>
                         </div>
                     </div>
+                    <div id="catalog-active-filters" class="catalog-active-filters" role="group" aria-label="Выбранные фильтры" hidden></div>
                 </div>
 
 
             </section>
 
             <dialog id="filters-panel" class="filters-panel" role="dialog" aria-labelledby="catalog-filters-heading" tabindex="-1" onclick="closeDialogOnBackdrop(event)">
-                <div class="catalog-filters-heading">
-                    <h2 id="catalog-filters-heading">Фильтры</h2>
+                <div class="catalog-filter-toolbar">
+                    <h2 id="catalog-filters-heading" class="visually-hidden">Фильтры</h2>
+                    <nav class="catalog-filter-nav" aria-label="Разделы фильтров">
+                        <button type="button" aria-controls="catalog-filter-main" aria-current="true" onclick="showCatalogFilterPage(0)">Основное</button>
+                        <button type="button" aria-controls="catalog-filter-tags" onclick="showCatalogFilterPage(1)">Теги</button>
+                    </nav>
                     <button class="catalog-filter-close" type="button" onclick="toggleFilters()" aria-label="Закрыть фильтры" autofocus>
                         <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
                     </button>
                 </div>
-                <nav class="catalog-filter-nav" aria-label="Разделы фильтров">
-                    <button type="button" aria-controls="catalog-filter-main" aria-current="true" onclick="showCatalogFilterPage(0)">Основное</button>
-                    <button type="button" aria-controls="catalog-filter-tags" onclick="showCatalogFilterPage(1)">Теги</button>
-                </nav>
                 <div id="catalog-filter-gallery" class="catalog-filter-gallery"
                      onscroll="syncCatalogFilterGallery(this)"
+                     onscrollend="syncCatalogFilterGallery(this, true)"
                      onchange="if (event.target.matches('select, input[type=number]')) applyFiltersAndSort()">
                     <section id="catalog-filter-main" class="catalog-filter-page" aria-label="Основные фильтры">
                         <h3 class="catalog-filter-section-title">О новелле</h3>
                         <div class="catalog-filter-fields">
                             <div class="filter-group"><label for="language-filter">Язык оригинала</label><select id="language-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="year-filter">Год</label><select id="year-filter" class="form-select"><option value="">Все</option></select></div>
                             <div class="filter-group"><label for="original-status-filter">Статус оригинала</label><select id="original-status-filter" class="form-select"><option value="">Все</option></select></div>
                             <div class="filter-group"><label for="translation-status-filter">Статус перевода</label><select id="translation-status-filter" class="form-select"><option value="">Все</option></select></div>
                             <div class="filter-group"><label for="era-filter">Эра</label><select id="era-filter" class="form-select"><option value="">Все</option></select></div>
@@ -352,27 +359,37 @@
                 </div>
 
                 <!-- Dynamic Pagination -->
-                <nav id="pagination" class="pagination" style="display: none;" aria-label="Навигация по страницам">
-                    <div class="pagination-wrapper">
-                        <button id="first-page" class="pagination-btn" aria-label="Первая страница">⮜</button>
-                        <button id="prev-page" class="pagination-btn" aria-label="Предыдущая страница">◀</button>
-                        <div id="page-numbers" class="page-numbers"></div>
-                        <button id="next-page" class="pagination-btn" aria-label="Следующая страница">▶</button>
-                        <button id="last-page" class="pagination-btn" aria-label="Последняя страница">⮞</button>
-                    </div>
-                    <div class="pagination-info">
-                        <span id="page-info">Страница 1 из 1</span>
-                        <select id="per-page-select" class="per-page-select" aria-label="Новелл на странице">
-                            <option value="6">6 на странице</option>
-                            <option value="12" selected>12 на странице</option>
-                            <option value="24">24 на странице</option>
-                            <option value="48">48 на странице</option>
-                        </select>
-                    </div>
-                </nav>
+                <nav id="pagination" class="pagination" style="display: none;" aria-label="Навигация по страницам"></nav>
+                <div id="catalog-load-more" class="catalog-load-more" hidden>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadMoreCatalogNovels()">Показать ещё</button>
+                </div>
             </section>
 
             <section id="page-content-container" style="display: none;"></section>
+            <template id="admin-startup-template">
+                <section class="admin-page">
+                    <div id="admin-page-content" class="admin-content">
+                        <div class="admin-startup" role="status">
+                            <div class="admin-startup-projection" aria-hidden="true">
+                                <svg class="admin-startup-book" viewBox="0 0 160 96" fill="none">
+                                    <path class="admin-book-spine" pathLength="1" d="M80 28v44"/>
+                                    <path class="admin-book-covers" pathLength="1" d="M80 28Q60 16 21 21v46q37-7 59 5 22-12 59-5V21q-39-5-59 7ZM21 67l-5 5q42-6 64 6 22-12 64-6l-5-5M80 72v6"/>
+                                    <path class="admin-book-page-edges" pathLength="1" d="M24 64q34-6 56 5 22-11 56-5M16 72v4q41-6 64 6 23-12 64-6v-4"/>
+                                    <path class="admin-book-page-lines" pathLength="1" d="M32 31q22-2 39 6M32 41q22-2 39 6M32 51q22-2 39 6M89 37q17-8 39-6M89 47q17-8 39-6M89 57q17-8 39-6"/>
+                                </svg>
+                            </div>
+                            <span>Загрузка админ-панели…</span>
+                        </div>
+                    </div>
+                </section>
+            </template>
+            <script>
+                if (document.documentElement.hasAttribute('data-admin-boot')) {
+                    document.getElementById('page-content-container').append(
+                        document.getElementById('admin-startup-template').content.cloneNode(true)
+                    );
+                }
+            </script>
 
         </main>
 
@@ -649,37 +666,41 @@
         <div class="custom-scrollbar"></div>
     </div>
     <!-- Публичный адрес серверной функции -->
-    <script src="js/config.js?v=20261108release"></script>
+    <script src="js/config.js?v=20261108localapi"></script>
 
     <!-- Глобальное состояние -->
-    <script src="js/core.js?v=20261108release"></script>
+    <script src="js/core.js?v=20261123catalog-position"></script>
 
     <!-- Работа с сервером -->
-    <script src="js/api.js?v=20261108release"></script>
+    <script src="js/api.js?v=20261123permissions"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261108release"></script>
-    <script src="js/theme.js?v=20261108release"></script>
+    <script src="js/ui.js?v=20261123permissions"></script>
+    <script src="js/theme.js?v=20260808b"></script>
 
     <!-- Страницы и предметные области -->
-    <script src="js/navigation.js?v=20261108release"></script>
-    <script src="js/catalog.js?v=20261108release"></script>
-    <script src="js/novels.js?v=20261108release"></script>
-    <script src="js/chapters.js?v=20261108release"></script>
-    <script src="js/profile.js?v=20261108release"></script>
-    <script src="js/notifications.js?v=20261108release"></script>
-    <script src="js/auth.js?v=20261108release"></script>
-    <script src="js/account-email.js?v=20261108release"></script>
-    <script src="js/account-links.js?v=20261108release"></script>
-    <script src="js/telegram-login.js?v=20261108release"></script>
-    <script src="js/authors.js?v=20261108release"></script>
-    <script src="js/admin.js?v=20261108release"></script>
+    <script src="js/navigation.js?v=20261123catalog-position"></script>
+    <script src="js/catalog.js?v=20261123catalog-position"></script>
+    <script src="js/novels.js?v=20261123catalog-position"></script>
+    <script src="js/chapters.js?v=20261123chapter-wrap"></script>
+    <script src="js/profile.js?v=20261123catalog-position"></script>
+    <script src="js/notifications.js?v=20261028a"></script>
+    <script src="js/auth.js?v=20261030b"></script>
+    <script src="js/account-email.js?v=20261028e"></script>
+    <script src="js/account-links.js?v=20261105a"></script>
+    <script src="js/telegram-login.js?v=20261105a"></script>
+    <script src="js/authors.js?v=20261123permissions"></script>
+    <script src="js/author-editor.js?v=20261123permissions"></script>
+    <script src="js/translation-calendar-controls.js?v=20261118deadlines"></script>
+    <script src="js/admin-translation-plans.js?v=20261118deadlines"></script>
+    <script src="js/admin-overview.js?v=20261123permissions"></script>
+    <script src="js/admin.js?v=20261123catalog-position"></script>
 
-    <script src="js/layout.js?v=20261108release"></script>
-    <script src="js/gestures.js?v=20261108release"></script>
+    <script src="js/layout.js?v=20261107f"></script>
+    <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261108release"></script>
+    <script src="script.js?v=20261123catalog-position"></script>
 
 </body>
 </html>

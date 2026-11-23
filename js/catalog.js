@@ -5,7 +5,66 @@
 
 console.log('📦 catalog.js загружен');
 
-async function renderCatalogPage(isSkeleton = false) {
+const CATALOG_BATCH_SIZE = 24;
+let catalogVisibleBatches = 1;
+let catalogLoadObserver = null;
+
+function getCatalogLoadingMode() {
+    try {
+        if (localStorage.getItem('catalog-loading-mode') === 'infinite') return 'infinite';
+    } catch { /* Обычная пагинация доступна и без хранилища. */ }
+    return 'pages';
+}
+
+function setCatalogLoadingMode(mode) {
+    if (mode !== 'pages' && mode !== 'infinite') return;
+    try {
+        localStorage.setItem('catalog-loading-mode', mode);
+    } catch {
+        document.getElementById('catalog-loading-mode').value = getCatalogLoadingMode();
+        showToast('Не удалось сохранить режим загрузки', 'error');
+    }
+}
+
+function getCatalogCards() {
+    return Array.from(document.querySelectorAll('#novels-grid :is(.novel-card-link, .novel-row-link)'));
+}
+
+function saveCatalogHistoryPosition(novelId) {
+    const cards = getCatalogCards();
+    const isVisible = card => {
+        const rect = card.getBoundingClientRect();
+        return rect.bottom > 0 && rect.top < window.innerHeight;
+    };
+    const selected = novelId && cards.find(card => card.dataset.novelId === novelId);
+    const anchor = selected && isVisible(selected) ? selected : cards.find(isVisible);
+    const scrollInBody = !window.scrollY && document.body.scrollTop > 0;
+    const catalogState = {
+        scrollTop: scrollInBody ? document.body.scrollTop : window.scrollY,
+        scrollInBody,
+        anchorId: anchor?.dataset.novelId,
+        anchorTop: anchor?.getBoundingClientRect().top,
+        batches: catalogVisibleBatches,
+        page: STATE.currentPage,
+        input: document.getElementById('search-input')?.value || '',
+        query: STATE.catalogSearchQuery,
+        filters: STATE.currentFilters
+    };
+    const route = readPageRoute(new URLSearchParams(window.location.search));
+    window.history.scrollRestoration = 'manual';
+    window.history.replaceState({ ...window.history.state, ...route, catalogState }, '');
+}
+
+function restoreCatalogPosition(snapshot) {
+    if (!snapshot) return;
+    const anchor = snapshot.anchorId && getCatalogCards().find(card => card.dataset.novelId === snapshot.anchorId);
+    const currentTop = snapshot.scrollInBody ? document.body.scrollTop : window.scrollY;
+    const top = anchor ? currentTop + anchor.getBoundingClientRect().top - snapshot.anchorTop : snapshot.scrollTop;
+    if (snapshot.scrollInBody) document.body.scrollTop = top;
+    else window.scrollTo({ top, behavior: 'instant' });
+}
+
+async function renderCatalogPage(isSkeleton = false, params = {}, snapshot = null) {
     showSection('search-section');
     showSection('novels-container');
     
@@ -13,16 +72,38 @@ async function renderCatalogPage(isSkeleton = false) {
     if (!grid) return;
 
     if (isSkeleton) {
+        stopCatalogAutoLoad();
         showSkeletonCards();
         return;
     }
 
-    // Если функция вызвана уже с данными, работаем как обычно.
-    setupAdvancedFilters();
-    
-    const novelsToShow = sortNovelsByCurrentPreference(STATE.filteredNovels);
-    renderNovelsGrid(novelsToShow);
-    renderPagination();
+    const linkedFacet = getLinkedCatalogFacet(params);
+    if (snapshot) STATE.currentFilters = { ...snapshot.filters };
+    setupAdvancedFilters(linkedFacet);
+    if (snapshot) {
+        for (const [key, [id]] of Object.entries(CATALOG_FILTER_FIELDS)) {
+            const field = document.getElementById(id);
+            if (field) field.value = snapshot.filters[key] ?? '';
+        }
+        updateTagMapSelectionFromState();
+        setCatalogSearch(snapshot.input, snapshot.query);
+    } else if (linkedFacet || params.tag) {
+        resetFilterControlsAndState();
+        setCatalogSearch('', '');
+        if (linkedFacet) document.getElementById(CATALOG_FACETS[linkedFacet.key][0]).value = linkedFacet.value;
+        if (STATE.tags.some(tag => tag.name === params.tag)) {
+            STATE.currentFilters.includeTags = [params.tag];
+            updateTagMapSelectionFromState();
+        }
+    }
+    applyFiltersAndSort(snapshot?.page ?? Number(params.p), snapshot);
+    restoreCatalogPosition(snapshot);
+}
+
+function setCatalogSearch(input, query) {
+    STATE.catalogSearchQuery = query;
+    document.getElementById('search-input').value = input;
+    document.getElementById('catalog-search-clear').hidden = !input;
 }
 
 function renderSkeletonCard() {
@@ -84,18 +165,21 @@ function renderNovelsGrid(novels) {
     STATE.totalPages = Math.ceil(novels.length / STATE.itemsPerPage);
     
     if (novels.length === 0) {
+        const hasFilters = getCatalogActiveFilters().length > 0;
         grid.innerHTML = `
             <div class="no-results">
                 <h3>Новеллы не найдены</h3>
-                <p>Попробуйте изменить поисковый запрос или фильтры</p>
+                <p>${hasFilters ? 'Попробуйте изменить условия или сбросить фильтры.' : 'Попробуйте изменить поисковый запрос.'}</p>
+                ${hasFilters ? '<button type="button" class="btn btn-secondary btn-sm" onclick="clearFilters(event)">Сбросить фильтры</button>' : ''}
             </div>
         `;
         return;
     }
     
     // Пагинация
-    const startIdx = (STATE.currentPage - 1) * STATE.itemsPerPage;
-    const endIdx = startIdx + STATE.itemsPerPage;
+    const infinite = getCatalogLoadingMode() === 'infinite';
+    const startIdx = infinite ? 0 : (STATE.currentPage - 1) * STATE.itemsPerPage;
+    const endIdx = infinite ? catalogVisibleBatches * CATALOG_BATCH_SIZE : startIdx + STATE.itemsPerPage;
     const pageNovels = novels.slice(startIdx, endIdx);
     
     grid.innerHTML = renderNovelCards(pageNovels);
@@ -180,7 +264,7 @@ function renderNovelCard(novel) {
         ${cover}
         <div class="novel-info">
             <h3 class="novel-title">${title}</h3>
-            ${novel.author ? `<p class="novel-author"><a href="?page=author&amp;name=${encodeURIComponent(novel.author)}" class="author-link-inline" onclick="handleLinkClick(event)">${escapeHtml(novel.author)}</a></p>` : ''}
+            ${novel.author ? `<p class="novel-author">${(novel.authors?.length ? novel.authors : [{ name: novel.author }]).map(author => `<a href="${getAuthorHref(author)}" class="author-link-inline" onclick="handleLinkClick(event)">${escapeHtml(author.name)}</a>`).join(', ')}</p>` : ''}
             ${metaParts.length || statusBadge ? `<div class="novel-meta-line">${metaParts.map(part => `<span>${escapeHtml(part)}</span>`).join('')}${statusBadge}</div>` : ''}
         </div>
     </article>`;
@@ -223,8 +307,13 @@ function handleRestoreNovel(novelId, event) {
 
 function renderPagination() {
     const paginationContainer = document.getElementById('pagination');
-    if (!paginationContainer || STATE.totalPages <= 1) {
-        if (paginationContainer) paginationContainer.innerHTML = ''; // Очищаем контейнер, если страниц мало
+    if (!paginationContainer) return;
+    stopCatalogAutoLoad();
+    const infinite = getCatalogLoadingMode() === 'infinite';
+    if (infinite || STATE.totalPages <= 1) {
+        paginationContainer.style.display = 'none';
+        paginationContainer.innerHTML = '';
+        if (infinite) startCatalogAutoLoad();
         return;
     }
     
@@ -257,7 +346,7 @@ function renderPagination() {
     
     for (let i = startPage; i <= endPage; i++) {
         buttonsHtml += `
-            <button class="pagination-btn page-number ${i === current ? 'active' : ''}" 
+            <button class="pagination-btn page-number ${i === current ? 'active' : ''}" ${i === current ? 'aria-current="page"' : ''}
                     onclick="goToPage(${i})">${i}</button>
         `;
     }
@@ -278,14 +367,44 @@ function renderPagination() {
     paginationContainer.innerHTML = `<div class="pagination-wrapper">${buttonsHtml}</div>`;
 }
 
+function stopCatalogAutoLoad() {
+    catalogLoadObserver?.disconnect();
+    catalogLoadObserver = null;
+    const control = document.getElementById('catalog-load-more');
+    if (control) control.hidden = true;
+}
+
+function startCatalogAutoLoad() {
+    if (catalogVisibleBatches * CATALOG_BATCH_SIZE >= STATE.filteredNovels.length) return;
+    const control = document.getElementById('catalog-load-more');
+    if (!control) return;
+    control.hidden = false;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+        if (catalogLoadObserver === observer && entries.some(entry => entry.isIntersecting)) loadMoreCatalogNovels();
+    }, { rootMargin: '0px 0px 240px' });
+    catalogLoadObserver = observer;
+    observer.observe(control);
+}
+
+function loadMoreCatalogNovels() {
+    const control = document.getElementById('catalog-load-more');
+    const grid = document.getElementById('novels-grid');
+    if (!grid || !control || control.hidden) return;
+    const start = catalogVisibleBatches * CATALOG_BATCH_SIZE;
+    const novels = STATE.filteredNovels.slice(start, start + CATALOG_BATCH_SIZE);
+    catalogVisibleBatches++;
+    grid.insertAdjacentHTML('beforeend', renderNovelCards(novels));
+    renderPagination();
+}
+
 function goToPage(page) {
     if (page < 1 || page > STATE.totalPages || page === STATE.currentPage) return;
-    
-    // ✨ ИЗМЕНЕНИЕ: Обновляем URL, добавляя номер страницы
+    saveCatalogHistoryPosition();
     const url = new URL(window.location);
-    url.searchParams.set('p', page); // 'p' - короткий параметр для номера страницы
-    // Обновляем адресную строку без перезагрузки страницы
-    window.history.pushState({ page: 'catalog', params: { p: page } }, '', url);
+    if (page > 1) url.searchParams.set('p', page);
+    else url.searchParams.delete('p');
+    window.history.pushState(readPageRoute(url.searchParams), '', url);
 
     STATE.currentPage = page;
     const novelsToShow = STATE.filteredNovels;
@@ -293,7 +412,8 @@ function goToPage(page) {
     renderPagination();
     
     // Прокрутка вверх
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    document.body.scrollTop = 0;
 }
 
 function getNovelAlternateTitles(value) {
@@ -307,6 +427,15 @@ function getCatalogSearchMatch(novel, query) {
     const alternate = getNovelAlternateTitles(novel.alt_titles).find(matches);
     if (alternate) return { field: 'alternate', value: alternate };
     if (matches(novel.author)) return { field: 'author', value: novel.author };
+    const normalizePinyin = value => String(value || '').normalize('NFD').replace(/[\p{M}\s'’·-]/gu, '').toLowerCase();
+    const pinyinQuery = normalizePinyin(query);
+    for (const author of novel.authors || []) {
+        if (pinyinQuery && normalizePinyin(author.pinyin).includes(pinyinQuery)) {
+            return { field: 'author', value: author.pinyin };
+        }
+        const alias = getNovelAlternateTitles(author.aliases).find(matches);
+        if (alias) return { field: 'author', value: alias };
+    }
     return null;
 }
 
@@ -333,7 +462,7 @@ function setupSearchAutocomplete() {
             if (suggestions.length === 8) continue;
             const reference = ['private', 'link_only'].includes(novel.access_type) && novel.slug
                 ? novel.slug : novel.novel_id;
-            const caption = match.field === 'alternate' ? match.value : novel.author;
+            const caption = match.field === 'title' ? novel.author : match.value;
             suggestions.push(`<li><a class="catalog-suggestion" href="?page=novel-details&amp;id=${encodeURIComponent(reference)}" onclick="handleLinkClick(event)">
                 <span class="catalog-suggestion-cover" aria-hidden="true">
                     ${renderUiIcon('book-open')}
@@ -437,37 +566,35 @@ function applyFilters() {
 
 function showCatalogFilterPage(index) {
     const gallery = document.getElementById('catalog-filter-gallery');
+    gallery.dataset.requestedPage = String(index);
+    selectCatalogFilterTab(gallery, index);
     gallery.scrollTo({ left: gallery.clientWidth * index });
+    syncCatalogFilterGallery(gallery);
 }
 
-function syncCatalogFilterGallery(gallery) {
+function selectCatalogFilterTab(gallery, index) {
+    gallery.parentElement.querySelectorAll('.catalog-filter-nav button').forEach((button, position) => {
+        button.setAttribute('aria-current', String(position === index));
+    });
+}
+
+function syncCatalogFilterGallery(gallery, settled = false) {
     const width = gallery.clientWidth;
     if (!width) return;
     const index = Math.round(gallery.scrollLeft / width);
     // Новая секция получает фокус только у точки остановки прокрутки.
     if (Math.abs(gallery.scrollLeft - index * width) > 2) return;
-    const tabs = gallery.previousElementSibling.querySelectorAll('button');
-    if (tabs[index]?.getAttribute('aria-current') === 'true') return;
+    const requestedPage = gallery.dataset.requestedPage;
+    if (!settled && requestedPage !== undefined && requestedPage !== String(index)) return;
+    delete gallery.dataset.requestedPage;
+    selectCatalogFilterTab(gallery, index);
     Array.from(gallery.children).forEach((page, position) => {
-        const active = position === index;
-        page.inert = !active;
-        tabs[position].setAttribute('aria-current', String(active));
+        page.inert = position !== index;
     });
 }
 
 function resetFilterControlsAndState() {
-    [
-        'language-filter',
-        'era-filter',
-        'perspective-filter',
-        'orientation-filter',
-        'original-status-filter',
-        'translation-status-filter',
-        'chapters-min',
-        'chapters-max',
-        'words-min',
-        'words-max'
-    ].forEach(id => {
+    Object.values(CATALOG_FILTER_FIELDS).forEach(([id]) => {
         const element = document.getElementById(id);
         if (element) {
             element.value = '';
@@ -498,6 +625,7 @@ function resetFilterControlsAndState() {
 
     STATE.currentFilters = {
         language: '',
+        year: '',
         era: '',
         perspective: '',
         orientation: '',
@@ -514,9 +642,11 @@ function resetFilterControlsAndState() {
     };
 }
 
-function clearFilters() {
+function clearFilters(event) {
+    const fromResults = event?.currentTarget?.closest('.no-results');
     resetFilterControlsAndState();
     applyFiltersAndSort();
+    if (fromResults) document.getElementById('filter-toggle')?.focus({ preventScroll: true });
     showToast('Фильтры сброшены', 'info');
 }
 
@@ -662,14 +792,11 @@ function sortNovelsByCurrentPreference(novels) {
     });
 }
 
-function applyFiltersAndSort() {
+function applyFiltersAndSort(page = 1, snapshot = null) {
     // --- ШАГ 0: СЧИТЫВАНИЕ ЗНАЧЕНИЙ ФИЛЬТРОВ ИЗ ФОРМЫ ---
-    STATE.currentFilters.language = document.getElementById('language-filter')?.value || '';
-    STATE.currentFilters.era = document.getElementById('era-filter')?.value || '';
-    STATE.currentFilters.perspective = document.getElementById('perspective-filter')?.value || '';
-    STATE.currentFilters.orientation = document.getElementById('orientation-filter')?.value || '';
-    STATE.currentFilters.originalStatus = document.getElementById('original-status-filter')?.value || '';
-    STATE.currentFilters.translationStatus = document.getElementById('translation-status-filter')?.value || '';
+    for (const [key, [id]] of Object.entries(CATALOG_FACETS)) {
+        STATE.currentFilters[key] = document.getElementById(id)?.value || '';
+    }
 
     STATE.currentFilters.chaptersMin = parseInt(document.getElementById('chapters-min')?.value) || null;
     STATE.currentFilters.chaptersMax = parseInt(document.getElementById('chapters-max')?.value) || null;
@@ -691,12 +818,10 @@ function applyFiltersAndSort() {
     // --- ШАГ 1: ФИЛЬТРАЦИЯ ---
     novelsToProcess = novelsToProcess.filter(novel => {
         // Простые селекты
-        if (STATE.currentFilters.language && novel.language !== STATE.currentFilters.language) return false;
-        if (STATE.currentFilters.era && novel.era !== STATE.currentFilters.era) return false;
-        if (STATE.currentFilters.perspective && novel.perspective !== STATE.currentFilters.perspective) return false;
-        if (STATE.currentFilters.orientation && novel.orientation !== STATE.currentFilters.orientation) return false;
-        if (STATE.currentFilters.originalStatus && novel.original_status !== STATE.currentFilters.originalStatus) return false;
-        if (STATE.currentFilters.translationStatus && novel.translation_status !== STATE.currentFilters.translationStatus) return false;
+        for (const [key, [, field]] of Object.entries(CATALOG_FACETS)) {
+            const value = STATE.currentFilters[key];
+            if (value && String(novel[field] ?? '').trim() !== value) return false;
+        }
 
         // Диапазоны глав
         const chapterCount = novel.original_chapter_count || 0;
@@ -711,7 +836,6 @@ function applyFiltersAndSort() {
 
         // Фильтры по тегам (сложная логика)
         const novelTags = novel.tags ? novel.tags.map(t => String(t.name || '').trim()) : []; // Добавим trim на всякий случай
-        console.log(`📘 Новелла ID: ${novel.novel_id}, Теги: [${novelTags.join(', ')}]`);
 
         // Проверка включения
         if (!checkTaxonomyFilter(novelTags, STATE.currentFilters.includeTags, STATE.currentFilters.includeTagMode)) {
@@ -734,22 +858,106 @@ function applyFiltersAndSort() {
     
     // --- ШАГ 3: ОБНОВЛЕНИЕ СОСТОЯНИЯ И РЕНДЕРИНГ ---
     STATE.filteredNovels = novelsToProcess; // Сохраняем отфильтрованный и отсортированный результат
-    STATE.currentPage = 1; // Сбрасываем на первую страницу
+    const mode = getCatalogLoadingMode();
+    const totalPages = Math.ceil(novelsToProcess.length / STATE.itemsPerPage);
+    const savedPage = Math.max(1, Math.min(Math.floor(page) || 1, totalPages));
+    const anchorIndex = snapshot?.anchorId ? novelsToProcess.findIndex(novel => String(novel.novel_id) === snapshot.anchorId) : -1;
+    const index = anchorIndex >= 0 ? anchorIndex : (savedPage - 1) * STATE.itemsPerPage;
+    STATE.currentPage = mode === 'pages' ? Math.floor(index / STATE.itemsPerPage) + 1 : 1;
+    catalogVisibleBatches = mode === 'infinite'
+        ? Math.max(Math.floor(index / CATALOG_BATCH_SIZE) + 1, Math.min(snapshot?.batches || 1, Math.ceil(novelsToProcess.length / CATALOG_BATCH_SIZE)))
+        : 1;
+    updateCatalogPageUrl(snapshot);
     renderNovelsGrid(STATE.filteredNovels); // Обновляем сетку
     renderPagination(); // Обновляем пагинацию
     updateFilterInfo(); // Обновляем инфо о фильтрах/сортировке (если есть)
 
 }
 
+// Поле формы, поле массива новелл, подпись на плашке и имена в конфигурации.
+const CATALOG_FACETS = {
+    language: ['language-filter', 'language', '', 'languages', 'LANGUAGES'],
+    year: ['year-filter', 'year', 'Год: '],
+    era: ['era-filter', 'era', '', 'eras', 'ERAS'],
+    perspective: ['perspective-filter', 'perspective', '', 'perspectives', 'PERSPECTIVES'],
+    orientation: ['orientation-filter', 'orientation', '', 'orientations', 'ORIENTATIONS'],
+    originalStatus: ['original-status-filter', 'original_status', 'Оригинал: ', 'statusOptions', 'STATUS_OPTIONS'],
+    translationStatus: ['translation-status-filter', 'translation_status', 'Перевод: ', 'statusOptions', 'STATUS_OPTIONS']
+};
+
+const CATALOG_FILTER_FIELDS = {
+    ...Object.fromEntries(Object.entries(CATALOG_FACETS).map(([key, [id, , prefix]]) => [key, [id, prefix]])),
+    chaptersMin: ['chapters-min', 'Глав от '], chaptersMax: ['chapters-max', 'Глав до '],
+    wordsMin: ['words-min', 'Слов от '], wordsMax: ['words-max', 'Слов до ']
+};
+
+function getLinkedCatalogFacet({ facet, value }) {
+    if (!Object.hasOwn(CATALOG_FACETS, facet) || typeof value !== 'string' || !value.trim()) return null;
+    return { key: facet, value: value.trim() };
+}
+
+function updateCatalogPageUrl(snapshot) {
+    const url = new URL(window.location.href);
+    const { page, params } = readPageRoute(url.searchParams);
+    if (page !== 'home' && page !== 'catalog') return;
+    const linkedFacet = getLinkedCatalogFacet(params);
+    if (linkedFacet) {
+        const value = STATE.currentFilters[linkedFacet.key];
+        if (value) url.searchParams.set('value', value);
+        else {
+            url.searchParams.delete('facet');
+            url.searchParams.delete('value');
+        }
+    }
+    if (params.tag && !STATE.currentFilters.includeTags.includes(params.tag)) url.searchParams.delete('tag');
+    if (STATE.currentPage > 1) url.searchParams.set('p', STATE.currentPage);
+    else url.searchParams.delete('p');
+    if (url.href !== window.location.href || (window.history.state?.catalogState && !snapshot)) {
+        const historyState = { ...window.history.state, ...readPageRoute(url.searchParams) };
+        if (!snapshot) delete historyState.catalogState;
+        window.history.replaceState(historyState, '', url);
+    }
+}
+
+function getCatalogActiveFilters() {
+    const filters = STATE.currentFilters || {};
+    const chips = Object.entries(CATALOG_FILTER_FIELDS).flatMap(([key, [, prefix]]) => {
+        const value = filters[key];
+        return value !== '' && value != null ? [{ key, value, label: prefix + value }] : [];
+    });
+    for (const [key, prefix] of [['includeTags', '+ '], ['excludeTags', '− ']]) {
+        for (const value of filters[key] || []) chips.push({ key, value, label: prefix + value });
+    }
+    return chips;
+}
+
+function removeCatalogActiveFilter(button) {
+    const { key, value } = button.dataset;
+    if (key === 'includeTags' || key === 'excludeTags') {
+        STATE.currentFilters[key] = STATE.currentFilters[key].filter(tag => tag !== value);
+        updateTagMapSelectionFromState();
+    } else {
+        if (!Object.hasOwn(CATALOG_FILTER_FIELDS, key)) return;
+        const control = document.getElementById(CATALOG_FILTER_FIELDS[key][0]);
+        if (!control) return;
+        control.value = '';
+    }
+    applyFiltersAndSort();
+    (document.querySelector('#catalog-active-filters button') || document.getElementById('filter-toggle'))?.focus({ preventScroll: true });
+}
+
 function updateFilterInfo() {
     const toggle = document.getElementById('filter-toggle');
     if (!toggle) return;
-    const filters = STATE.currentFilters;
-    const fields = ['language', 'era', 'perspective', 'orientation', 'originalStatus', 'translationStatus', 'chaptersMin', 'chaptersMax', 'wordsMin', 'wordsMax'];
-    const count = fields.filter(key => filters[key] !== '' && filters[key] != null).length
-        + (filters.includeTags?.length || 0) + (filters.excludeTags?.length || 0);
+    const chips = getCatalogActiveFilters();
+    const count = chips.length;
     toggle.querySelector('[data-filter-caption]').textContent = count ? `Фильтры · ${count}` : 'Фильтры';
     toggle.classList.toggle('has-filters', count > 0);
+    const summary = document.getElementById('catalog-active-filters');
+    if (!summary) return;
+    summary.hidden = count === 0;
+    summary.innerHTML = chips.slice(0, 2).map(({ key, value, label }) => `<button type="button" class="catalog-filter-chip" data-key="${key}" data-value="${catalogAttribute(value)}" onclick="removeCatalogActiveFilter(this)" aria-label="Убрать фильтр: ${catalogAttribute(label)}"><span>${escapeHtml(label)}</span>${renderUiIcon('close')}</button>`).join('')
+        + (count > 2 ? `<button type="button" class="catalog-filter-chip" onclick="toggleFilters()" aria-label="Показать остальные выбранные фильтры">+ ещё ${count - 2}</button>` : '');
 }
 
 function getSelectedTags(containerId) {
@@ -799,21 +1007,14 @@ function checkTaxonomyFilter(itemTaxonomies, selectedTaxonomies, mode, isExclude
     return result; // Возвращаем вычисленный результат
 }
 
-function setupAdvancedFilters() {
-    // Поддерживаем текущую конфигурацию сервера и прежние имена параметров.
-    const facets = [
-        ['language-filter', 'languages', 'LANGUAGES', 'language'],
-        ['era-filter', 'eras', 'ERAS', 'era'],
-        ['orientation-filter', 'orientations', 'ORIENTATIONS', 'orientation'],
-        ['perspective-filter', 'perspectives', 'PERSPECTIVES', 'perspective'],
-        ['original-status-filter', 'statusOptions', 'STATUS_OPTIONS', 'original_status'],
-        ['translation-status-filter', 'statusOptions', 'STATUS_OPTIONS', 'translation_status']
-    ];
-    facets.forEach(([id, key, legacyKey, field]) => {
-        const configured = STATE.config[key] || STATE.config[legacyKey] || [];
-        const values = [...new Set([...configured, ...STATE.novels.map(novel => novel[field])].filter(Boolean))];
+function setupAdvancedFilters(linkedFacet) {
+    for (const [key, [id, field, , configKey, legacyKey]] of Object.entries(CATALOG_FACETS)) {
+        const configured = configKey ? STATE.config[configKey] || STATE.config[legacyKey] || [] : [];
+        const values = [...new Set([...configured, ...STATE.novels.map(novel => String(novel[field] ?? '').trim())].filter(Boolean))];
+        if (linkedFacet?.key === key && !values.includes(linkedFacet.value)) values.push(linkedFacet.value);
+        if (key === 'year') values.sort((a, b) => Number(b) - Number(a));
         populateSelect(id, values);
-    });
+    }
 
     // Рендерим карту тегов
     renderFilterTagMap();
@@ -823,7 +1024,8 @@ function setupAdvancedFilters() {
 
 function populateSelect(selectId, optionsArray) {
     const select = document.getElementById(selectId);
-    if (select && optionsArray && optionsArray.length > 0) {
+    if (select) {
+        const currentValue = select.value;
         // --- НАЧАЛО ИЗМЕНЕНИЙ ---
         // Сохраняем первую опцию ("Выберите...")
         const firstOption = select.options[0];
@@ -837,8 +1039,9 @@ function populateSelect(selectId, optionsArray) {
 
         // Добавляем новые опции (как и раньше)
         select.innerHTML += optionsArray.map(opt =>
-            `<option value="${escapeHtml(opt)}">${escapeHtml(opt)}</option>`
+            `<option value="${catalogAttribute(opt)}">${escapeHtml(opt)}</option>`
         ).join('');
+        select.value = optionsArray.includes(currentValue) ? currentValue : '';
     }
 }
 
@@ -993,30 +1196,7 @@ function removeCatalogTag(button, type) {
 }
 
 function filterByTag(tagName) {
-    navigateTo('home');
-
-    setTimeout(() => {
-        resetFilterControlsAndState();
-        STATE.catalogSearchQuery = '';
-        const searchInput = document.getElementById('search-input');
-        if (searchInput) searchInput.value = '';
-        const clearSearch = document.getElementById('catalog-search-clear');
-        if (clearSearch) clearSearch.hidden = true;
-
-        const tagItem = Array.from(
-            document.querySelectorAll('#filter-tags-map .filter-tag-item')
-        ).find(item => item.dataset.value === tagName);
-
-        if (!tagItem) {
-            showToast(`Тег "${tagName}" не найден в фильтрах`, 'warning');
-            return;
-        }
-
-        tagItem.classList.add('include-active');
-        updateFiltersFromTagMap();
-        applyFiltersAndSort();
-        showToast(`Фильтр: тег "${tagName}"`, 'info');
-    }, 300);
+    navigateTo('catalog', { tag: tagName });
 }
 
 
@@ -1134,6 +1314,7 @@ function toggleViewMode(mode) {
 
     // Перерисовываем сетку с учетом пагинации
     renderNovelsGrid(STATE.filteredNovels);
+    renderPagination();
 }
 
 function performSearch() {
