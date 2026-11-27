@@ -11,8 +11,12 @@
 
     <script>
     (function() {
-        if (new URLSearchParams(location.search).get('page') === 'admin') {
+        const page = new URLSearchParams(location.search).get('page');
+        if (page === 'admin') {
             document.documentElement.setAttribute('data-admin-boot', '');
+        }
+        if (page === 'add-novel' || page === 'edit-novel') {
+            document.documentElement.setAttribute('data-novel-editor-boot', '');
         }
         try {
             const theme = localStorage.getItem('novel-library-theme') || 'classic';
@@ -49,10 +53,16 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261123catalog-position">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=20261122activity">
+    <link rel="stylesheet" href="style.css?v=20261126footer">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=20261126glossary-edit">
     <link rel="stylesheet" href="css/novel-grid.css?v=20261122reading">
     <link rel="stylesheet" href="css/profile-library.css?v=20261122reading">
+    <link rel="stylesheet" href="vendor/quill-2.0.3.css">
+    <link rel="stylesheet" href="css/novel-editor.css?v=20261124glossary-popup">
+    <script type="module">
+        import * as description from './js/novel-description.js?v=20261124glossary-popup';
+        window.NovelDescription = description;
+    </script>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -383,11 +393,59 @@
                     </div>
                 </section>
             </template>
+            <template id="novel-editor-startup-template">
+                <div class="page-content novel-editor-page novel-editor-startup" aria-busy="true">
+                    <div class="novel-editor-paper">
+                        <div class="novel-editor-startup-status" role="status">
+                            <span class="novel-editor-typing" aria-hidden="true"></span>
+                            <span class="visually-hidden">Открываем редактор...</span>
+                        </div>
+                    </div>
+                    <div class="novel-editor-typewriter" aria-hidden="true">
+                        <div class="novel-editor-roller"></div>
+                        <div class="novel-editor-keys">
+                            <div class="novel-editor-key-row">
+                                <span>Ё</span><span data-key="1" data-shift-key="!">1<sup>!</sup></span><span data-key="2" data-shift-key='"'>2<sup>"</sup></span>
+                                <span data-key="3" data-shift-key="№">3<sup>№</sup></span><span data-key="4" data-shift-key=";">4<sup>;</sup></span>
+                                <span data-key="5" data-shift-key="%">5<sup>%</sup></span><span data-key="6" data-shift-key=":">6<sup>:</sup></span>
+                                <span data-key="7" data-shift-key="?">7<sup>?</sup></span><span data-key="8" data-shift-key="*">8<sup>*</sup></span>
+                                <span data-key="9" data-shift-key="(">9<sup>(</sup></span><span data-key="0" data-shift-key=")">0<sup>)</sup></span>
+                                <span data-key="-" data-shift-key="_">−<sup>_</sup></span><span data-key="=" data-shift-key="+">=<sup>+</sup></span><span class="key-wide" data-key="Backspace">⌫</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide">Tab</span><span>Й</span><span>Ц</span><span>У</span><span>К</span><span>Е</span><span>Н</span>
+                                <span>Г</span><span>Ш</span><span>Щ</span><span>З</span><span>Х</span><span>Ъ</span><span>\</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide">Caps</span>
+                                <span>Ф</span><span>Ы</span><span>В</span><span>А</span><span>П</span><span>Р</span>
+                                <span>О</span><span>Л</span><span>Д</span><span>Ж</span><span>Э</span><span class="key-wide">Enter</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide" data-key="Shift">Shift</span>
+                                <span>Я</span><span>Ч</span><span>С</span><span>М</span><span>И</span>
+                                <span>Т</span><span>Ь</span><span>Б</span><span>Ю</span><span data-key="." data-shift-key=",">.<sup>,</sup></span><span class="key-wide" data-key="RightShift">Shift</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide">Ctrl</span><span class="key-wide">Fn</span>
+                                <span><svg class="ui-icon" focusable="false"><use href="assets/icons.svg?v=20261124typewriter-fish#icon-typewriter-fish"></use></svg></span><span class="key-wide">Alt</span>
+                                <span class="novel-editor-spacebar" data-key=" "></span>
+                                <span class="key-wide">Alt</span><span class="key-wide">Ctrl</span><span>←</span>
+                                <span class="key-arrows"><i>↑</i><i>↓</i></span><span>→</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </template>
+            <script src="js/novel-editor.js?v=20261124glossary-popup"></script>
             <script>
                 if (document.documentElement.hasAttribute('data-admin-boot')) {
                     document.getElementById('page-content-container').append(
                         document.getElementById('admin-startup-template').content.cloneNode(true)
                     );
+                }
+                if (document.documentElement.hasAttribute('data-novel-editor-boot')) {
+                    showNovelEditorStartup(document.getElementById('page-content-container'));
                 }
             </script>
 
@@ -396,11 +454,8 @@
         <!-- Footer -->
         <footer class="footer" role="contentinfo">
             <div class="footer-content">
-                <a href="?page=home" onclick="handleLinkClick(event)" class="footer-brand">
-                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-book-open"></use></svg>
-                    <span>Логово новелл</span>
-                </a>
-                <p>Библиотека Логова Солёной Рыбки <span class="footer-copyright">© 2025–2026</span></p>
+                <a class="footer-glossary" href="?page=glossary" onclick="handleLinkClick(event)">Глоссарий</a>
+                <p><span class="footer-name-full">Библиотека Логова Солёной Рыбки</span><span class="footer-name-short">Солёная Рыбка</span> <span class="footer-copyright">© 2025<span id="footer-year-range"></span></span></p>
             </div>
         </footer>
     </div>
@@ -672,16 +727,16 @@
     <script src="js/core.js?v=20261123catalog-position"></script>
 
     <!-- Работа с сервером -->
-    <script src="js/api.js?v=20261123permissions"></script>
+    <script src="js/api.js?v=20261124glossary"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261123permissions"></script>
+    <script src="js/ui.js?v=20261123editor-flat"></script>
     <script src="js/theme.js?v=20260808b"></script>
 
     <!-- Страницы и предметные области -->
-    <script src="js/navigation.js?v=20261123catalog-position"></script>
+    <script src="js/navigation.js?v=20261125glossary-room"></script>
     <script src="js/catalog.js?v=20261123catalog-position"></script>
-    <script src="js/novels.js?v=20261123catalog-position"></script>
+    <script src="js/novels.js?v=20261125glossary-compact"></script>
     <script src="js/chapters.js?v=20261123chapter-wrap"></script>
     <script src="js/profile.js?v=20261123catalog-position"></script>
     <script src="js/notifications.js?v=20261028a"></script>
@@ -694,13 +749,13 @@
     <script src="js/translation-calendar-controls.js?v=20261118deadlines"></script>
     <script src="js/admin-translation-plans.js?v=20261118deadlines"></script>
     <script src="js/admin-overview.js?v=20261123permissions"></script>
-    <script src="js/admin.js?v=20261123catalog-position"></script>
+    <script src="js/admin.js?v=20261126glossary-permissions"></script>
 
     <script src="js/layout.js?v=20261107f"></script>
     <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261123catalog-position"></script>
+    <script src="script.js?v=20261126footer-year"></script>
 
 </body>
 </html>

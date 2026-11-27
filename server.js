@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { pinyin } from './vendor/pinyin-pro-3.29.5.mjs';
+import { descriptionTermId, novelDescriptionText } from './js/novel-description.js';
 import { TELEGRAM_AUTH_ACTIONS, handleTelegramAuthAction } from './telegram-auth.js';
 import { ACCOUNT_LINK_ACTIONS, handleAccountLinkAction } from './account-links.js';
 import { readTranslationCalendar, saveTranslationPlan, getTranslationNovels } from './translation-calendar.js';
@@ -55,6 +56,7 @@ const DIRECT_MUTATION_ACTIONS = new Set([
   'logout',
   'createNovel',
   'updateNovel',
+  'setNovelVisibility',
   'deleteNovel',
   'restoreNovel',
   'restoreFromTrash',
@@ -64,6 +66,12 @@ const DIRECT_MUTATION_ACTIONS = new Set([
   'grantPermission',
   'revokePermission',
   'createAuthorSubmission',
+  'createTagSubmission',
+  'reviewTagSubmission',
+  'saveCommonGlossaryTerm',
+  'saveCommonGlossaryTopic',
+  'deleteCommonGlossaryTopic',
+  'deleteCommonGlossaryTerm',
   'setAuthorPinyin',
   'updateAuthorProfile',
   'saveAuthorSeries',
@@ -1101,6 +1109,169 @@ async function getTagsDirect(options = {}) {
   }));
 }
 
+function glossaryOriginalFieldsMissing(error) {
+  return /42703|PGRST204/.test(error.message) && /original_text|original_language/.test(error.message);
+}
+
+function glossaryTopicsMissing(error) {
+  return /42P01|42883|PGRST20[025]/.test(error.message) && /glossary_topics|glossary_term_topics|save_common_glossary_(entry|topic)/.test(error.message);
+}
+
+async function getCommonGlossaryDirect(params, options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  const baseColumns = 'term_id,term,definition,alt_names';
+  let select = `${baseColumns},original_text,original_language`;
+  const wantsTopics = params.term_id === undefined && (params.include_topics === 'true' || params.include_topics === true);
+  let topicsAvailable = wantsTopics;
+  const read = async query => {
+    try {
+      const fields = topicsAvailable ? `${select},glossary_term_topics(topic_id)` : select;
+      return await db('glossary_terms', { ...query, novel_id: 'is.null', select: fields }, options);
+    } catch (error) {
+      if (topicsAvailable && glossaryTopicsMissing(error)) topicsAvailable = false;
+      else if (select !== baseColumns && glossaryOriginalFieldsMissing(error)) select = baseColumns;
+      else throw error;
+      return read(query);
+    }
+  };
+  if (params.term_id !== undefined) {
+    const id = descriptionTermId(params.term_id);
+    if (!id) return { success: false, error: 'Термин не найден' };
+    return { success: true, terms: await read({ term_id: `eq.${id}`, limit: 1 }) };
+  }
+  const terms = [];
+  const limit = 200;
+  for (let offset = 0; ; offset += limit) {
+    const page = await read({ order: 'term.asc,term_id.asc', limit, offset });
+    terms.push(...page);
+    if (page.length < limit) break;
+  }
+  if (!wantsTopics) return { success: true, terms };
+
+  const topics = [];
+  if (topicsAvailable) {
+    try {
+      for (let offset = 0; ; offset += limit) {
+        const page = await db('glossary_topics', {
+          select: 'topic_id,parent_topic_id,title,description', order: 'title.asc,topic_id.asc', limit, offset
+        }, options);
+        topics.push(...page);
+        if (page.length < limit) break;
+      }
+    } catch (error) {
+      if (!glossaryTopicsMissing(error)) throw error;
+      topicsAvailable = false;
+    }
+  }
+  return { success: true, topics_available: topicsAvailable, topics: topicsAvailable ? topics : [],
+    terms: terms.map(({ glossary_term_topics, ...term }) => ({
+      ...term, topic_ids: topicsAvailable ? (glossary_term_topics || []).map(link => link.topic_id) : []
+    }))
+  };
+}
+
+async function saveCommonGlossaryTopicDirect(data, user, options) {
+  const accessError = requireSitePermission(user, 'manage_common_glossary');
+  if (accessError) return accessError;
+  const title = String(data.title ?? '').trim();
+  const description = String(data.description ?? '').trim();
+  const id = descriptionTermId(data.topic_id);
+  const parent = descriptionTermId(data.parent_topic_id);
+  if (!title || title.length > 100 || description.length > 600 ||
+      (data.topic_id && !id) || (data.parent_topic_id && !parent)) {
+    return { success: false, error: 'Проверьте название, описание и родительскую тему' };
+  }
+  const db = options.dbRequest || supabaseRestRequest;
+  try {
+    const rows = await db('rpc/save_common_glossary_topic', {}, { ...options, method: 'POST',
+      body: { p_topic_id: id || null, p_title: title, p_description: description, p_parent_id: parent || null } });
+    return rows[0]?.topic_id ? { success: true, topic_id: rows[0].topic_id } : { success: false, error: 'Тема не найдена' };
+  } catch (error) {
+    if (glossaryTopicsMissing(error)) return { success: false, error: 'Темы станут доступны после обновления базы.' };
+    if (/23505/.test(error.message)) return { success: false, error: 'В этом разделе уже есть тема с таким названием.' };
+    if (/22023/.test(error.message)) return { success: false, error: 'Подтемы можно добавлять только в основные темы. Тему с подтемами нельзя вложить в другую.' };
+    throw error;
+  }
+}
+
+async function deleteCommonGlossaryTopicDirect(data, user, options) {
+  const accessError = requireGlossaryDeletion(user);
+  if (accessError) return accessError;
+  const id = descriptionTermId(data.topic_id);
+  const children = Array.isArray(data.child_ids) && data.child_ids.map(descriptionTermId);
+  if (!id || !children || children.includes('')) return { success: false, error: 'Проверьте выбранную тему и подтемы.' };
+  const db = options.dbRequest || supabaseRestRequest;
+  try {
+    const removed = await db('rpc/delete_common_glossary_topic', {}, { ...options, method: 'POST',
+      body: { p_topic_id: id, p_child_ids: children } });
+    return removed === true ? { success: true } : { success: false, error: 'Тема уже удалена.' };
+  } catch (error) {
+    if (/22023/.test(error.message)) return { success: false, error: 'Состав подтем изменился. Откройте тему заново и проверьте список.' };
+    if (/PGRST202|42883/.test(error.message)) return { success: false, error: 'Для удаления тем нужно обновить базу глоссария.' };
+    throw error;
+  }
+}
+
+async function deleteCommonGlossaryTermDirect(data, user, options) {
+  const accessError = requireGlossaryDeletion(user);
+  if (accessError) return accessError;
+  const id = descriptionTermId(data.term_id);
+  if (!id) return { success: false, error: 'Термин не найден.' };
+  const db = options.dbRequest || supabaseRestRequest;
+  const rows = await db('glossary_terms', { term_id: `eq.${id}`, novel_id: 'is.null', select: 'term_id' },
+    { ...options, method: 'DELETE' });
+  return rows[0]?.term_id ? { success: true } : { success: false, error: 'Термин не найден.' };
+}
+
+async function saveCommonGlossaryTermDirect(data, user, options) {
+  const accessError = requireSitePermission(user, 'manage_common_glossary');
+  if (accessError) return accessError;
+  const term = String(data.term ?? '').trim();
+  const definition = String(data.definition ?? '').trim();
+  const altNames = String(data.alt_names ?? '').trim();
+  const originalText = String(data.original_text ?? '').trim().normalize('NFC');
+  const originalLanguage = String(data.original_language ?? '').trim().normalize('NFC');
+  const id = descriptionTermId(data.term_id);
+  if (!term || term.length > 160 || !definition || definition.length > 3000 || altNames.length > 300) {
+    return { success: false, error: 'Проверьте название, пояснение и варианты написания' };
+  }
+  if (originalText.length > 300 || originalLanguage.length > 80) {
+    return { success: false, error: 'Оригинальное написание или название языка слишком длинное' };
+  }
+  if (data.term_id != null && data.term_id !== '' && !id) return { success: false, error: 'Термин не найден' };
+  const db = options.dbRequest || supabaseRestRequest;
+  const body = { term, definition, alt_names: altNames };
+  const original = {
+    ...(Object.hasOwn(data, 'original_text') && { original_text: originalText || null }),
+    ...(Object.hasOwn(data, 'original_language') && { original_language: originalLanguage || null })
+  };
+  if (Object.hasOwn(data, 'topic_ids')) {
+    const topicIds = Array.isArray(data.topic_ids) ? data.topic_ids.map(descriptionTermId) : null;
+    if (!topicIds || topicIds.includes('')) return { success: false, error: 'Проверьте выбранные темы' };
+    try {
+      const rows = await db('rpc/save_common_glossary_entry', {}, { ...options, method: 'POST',
+        body: { p_term_id: id || null, p_fields: { ...body, ...original }, p_topic_ids: [...new Set(topicIds)] } });
+      return rows[0]?.term_id ? { success: true, term_id: rows[0].term_id } : { success: false, error: 'Термин не найден' };
+    } catch (error) {
+      if (glossaryTopicsMissing(error)) return { success: false, error: 'Темы станут доступны после обновления базы.' };
+      if (/22023|23503/.test(error.message)) return { success: false, error: 'Одна из выбранных тем больше недоступна.' };
+      throw error;
+    }
+  }
+  const save = fields => id
+    ? db('glossary_terms', { term_id: `eq.${id}`, novel_id: 'is.null' }, { ...options, method: 'PATCH', body: fields })
+    : db('glossary_terms', {}, { ...options, method: 'POST', body: { ...fields, novel_id: null, is_spoiler: false } });
+  let rows;
+  try {
+    rows = await save({ ...body, ...original });
+  } catch (error) {
+    if (!glossaryOriginalFieldsMissing(error)) throw error;
+    if (originalText || originalLanguage) return { success: false, error: 'Оригинальное написание и язык можно будет сохранить после обновления базы.' };
+    rows = await save(body);
+  }
+  return rows[0]?.term_id ? { success: true, term_id: rows[0].term_id } : { success: false, error: 'Термин не удалось сохранить' };
+}
+
 async function getTrashDirect(user, options = {}) {
   if (!hasSitePermission(user, 'view_trash')) {
     return { success: false, error: 'Нет прав на просмотр корзины' };
@@ -1143,7 +1314,7 @@ async function getNovelPermissionsDirect(params, user, options = {}) {
   const db = options.dbRequest || supabaseRestRequest;
   const rows = await db('novel_permissions', {
     novel_id: `eq.${novelId}`,
-    select: 'permission,granted_at,user_id,users(username,email,avatar_url)',
+    select: 'permission,granted_at,user_id,users(username,avatar_url)',
     order: 'granted_at.desc'
   }, options);
   return {
@@ -1153,7 +1324,6 @@ async function getNovelPermissionsDirect(params, user, options = {}) {
       permission: row.permission,
       granted_at: row.granted_at,
       username: row.users?.username || 'Неизвестный пользователь',
-      email: row.users?.email || '',
       avatar_url: row.users?.avatar_url || ''
     }))
   };
@@ -1164,19 +1334,18 @@ async function searchUserForPermissionDirect(params, user, options = {}) {
   if (authError) return authError;
   const novelId = Number(params.novelId ?? params.novel_id);
   if (!Number.isSafeInteger(novelId) || novelId < 1) return { success: false, error: 'Не выбрана новелла' };
-  const novel = await getNovelIncludingDeletedDirect(novelId, options);
+  const novel = await getNovelIncludingDeletedDirect(novelId, options, 'novel_id,creator_id,is_deleted,access_type');
   const canManage = canManageNovelDirect(novel, user);
   if (!novel || novel.is_deleted || (!canActOnNovel(user, 'grant_novel_permissions', canManage) && !canActOnNovel(user, 'revoke_novel_permissions', canManage))) {
     return { success: false, error: 'Нет прав на управление доступом' };
   }
-  const input = String(params.query || '').trim().slice(0, 254);
-  const exactEmail = input.includes('@');
-  const query = exactEmail ? input.toLowerCase() : input.replace(/[,%_*()"\\]/g, '');
-  if (query.length < 2) return { success: true, users: [] };
+  const input = String(params.query || '').trim().slice(0, 100);
+  if (input.length < 2) return { success: true, users: [] };
+  const query = input.replace(/[,%_*()"\\]/g, '');
   const db = options.dbRequest || supabaseRestRequest;
   const rows = await db('users', {
-    ...(exactEmail ? { email: `eq.${query.toLowerCase()}` } : { username: `ilike.*${query}*` }),
-    select: 'user_id,username',
+    username: query === input ? `ilike.*${query}*` : `eq.${input}`,
+    select: 'user_id,username,avatar_url',
     order: 'username.asc',
     limit: 10
   }, options);
@@ -1185,7 +1354,7 @@ async function searchUserForPermissionDirect(params, user, options = {}) {
     users: rows.map(row => ({
       user_id: row.user_id,
       username: row.username,
-      exact_email: exactEmail
+      avatar_url: row.avatar_url || ''
     }))
   };
 }
@@ -1305,10 +1474,14 @@ const SITE_PERMISSIONS = Object.freeze({
   open_author_series_editor: ['Авторы', 'Открывать редактор серий', 'author_series'],
   edit_author_series: ['Авторы', 'Сохранять серии автора', 'admin'],
   submit_author: ['Заявки и теги', 'Подавать заявки на авторов', 'signed-in'],
+  submit_tag: ['Заявки и теги', 'Предлагать теги', 'signed-in'],
   view_submissions: ['Заявки и теги', 'Видеть заявки', 'admin'],
+  review_tag_submissions: ['Заявки и теги', 'Рассматривать заявки на теги', 'admin'],
   create_tag: ['Заявки и теги', 'Создавать теги', 'admin'],
   edit_tag: ['Заявки и теги', 'Редактировать теги', 'admin'],
   delete_tag: ['Заявки и теги', 'Скрывать теги', 'admin'],
+  manage_common_glossary: ['Глоссарий', 'Создавать и редактировать статьи и темы', 'admin'],
+  delete_common_glossary: ['Глоссарий', 'Удалять статьи и темы (при наличии права редактирования)', 'admin'],
   view_nonpublic_novels: ['Новеллы', 'Видеть все закрытые новеллы и новеллы по ссылке', 'admin'],
   read_novel: ['Новеллы', 'Читать доступные новеллы', 'project'],
   create_novel: ['Новеллы', 'Создавать новеллы', 'creator'],
@@ -1357,6 +1530,10 @@ function hasSitePermission(user, key, fallback = defaultSitePermission(user, key
 
 function requireSitePermission(user, key) {
   return hasSitePermission(user, key) ? null : { success: false, error: 'Доступ запрещён' };
+}
+
+function requireGlossaryDeletion(user) {
+  return requireSitePermission(user, 'manage_common_glossary') || requireSitePermission(user, 'delete_common_glossary');
 }
 
 function permissionOverridesSchemaMissing(error) {
@@ -3163,7 +3340,7 @@ async function createGoogleDocumentInFolderDirect(title, parentFolderId, options
 function buildNovelDescriptionDocument(novel, author, contentsDocumentId) {
   const coverUrl = Array.isArray(novel.cover_urls) ? novel.cover_urls[0] : '';
   const title = String(novel.title || 'Без названия');
-  const description = String(novel.description || 'Описание пока не добавлено.');
+  const description = novelDescriptionText(novel.description) || 'Описание пока не добавлено.';
   const lines = [
     title,
     '',
@@ -3455,11 +3632,11 @@ export async function createNovelDirect(data, user, options = {}) {
   }
 }
 
-async function getNovelIncludingDeletedDirect(novelId, options = {}) {
+async function getNovelIncludingDeletedDirect(novelId, options = {}, select = '*,novel_authors(authors(name))') {
   const db = options.dbRequest || supabaseRestRequest;
   const rows = await db('novels', {
     novel_id: `eq.${Number(novelId)}`,
-    select: '*,novel_authors(authors(name))',
+    select,
     limit: 1
   }, options);
   return rows[0] || null;
@@ -3474,6 +3651,45 @@ function canManageNovelDirect(novel, user) {
 
 function canActOnNovel(user, key, eligible) {
   return Boolean(eligible && hasSitePermission(user, key, true));
+}
+
+async function hasPublicNovelDuplicateDirect(title, author, user, novelId, options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  const authors = author ? await db('authors', { name: `eq.${author}`, select: 'author_id', limit: 1 }, options) : [];
+  return findNovelDuplicateDirect(title, authors[0]?.author_id, 'public', user, novelId, options);
+}
+
+const PUBLIC_NOVEL_DUPLICATE_MESSAGE = 'Публичная новелла с таким названием и автором уже существует. Оставьте проект закрытым или обратитесь к администрации.';
+const NOVEL_ACCESS_TYPES = new Set(['public', 'private', 'link_only']);
+
+export async function setNovelVisibilityDirect(data, user, options = {}) {
+  const authError = requireSignedInUser(user);
+  if (authError) return authError;
+  const novelId = Number(data.novel_id ?? data.novelId);
+  if (!Number.isSafeInteger(novelId) || novelId < 1) return { success: false, error: 'Не передан ID новеллы' };
+  const accessType = data.access_type;
+  if (!NOVEL_ACCESS_TYPES.has(accessType)) return { success: false, error: 'Неизвестный тип доступа' };
+  const current = await getNovelIncludingDeletedDirect(novelId, options);
+  if (!current || current.is_deleted) return { success: false, error: 'Новелла не найдена' };
+  if (!hasSitePermission(user, 'change_novel_visibility', canManageNovelDirect(current, user)) ||
+      !await canEditNovelDirect(current, user, options, 'edit_novel')) {
+    return { success: false, error: 'У вас нет прав менять видимость новеллы' };
+  }
+  if ((current.access_type ?? 'public') === accessType) return { success: true, access_type: accessType };
+
+  const author = current.novel_authors?.[0]?.authors?.name || '';
+  if (accessType === 'public' && await hasPublicNovelDuplicateDirect(current.title, author, user, novelId, options)) {
+    return { success: false, error: PUBLIC_NOVEL_DUPLICATE_MESSAGE };
+  }
+
+  const db = options.dbRequest || supabaseRestRequest;
+  const [updated] = await db('novels', { novel_id: `eq.${novelId}`, select: 'access_type' }, {
+    ...options,
+    method: 'PATCH',
+    body: { access_type: accessType, updated_at: new Date().toISOString() }
+  });
+  if (!updated) return { success: false, error: 'Новелла не найдена' };
+  return { success: true, access_type: accessType };
 }
 
 export async function updateNovelDirect(data, user, options = {}) {
@@ -3493,13 +3709,10 @@ export async function updateNovelDirect(data, user, options = {}) {
   if (accessType !== (current.access_type ?? 'public') && !hasSitePermission(user, 'change_novel_visibility', canManageNovelDirect(current, user))) {
     return { success: false, error: 'У вас нет прав менять видимость новеллы' };
   }
-  if (!['public', 'private', 'link_only'].includes(accessType)) return { success: false, error: 'Неизвестный тип доступа' };
+  if (!NOVEL_ACCESS_TYPES.has(accessType)) return { success: false, error: 'Неизвестный тип доступа' };
   const author = data.author !== undefined ? String(data.author || '').trim() : current.novel_authors?.[0]?.authors?.name || '';
-  if (accessType === 'public') {
-    const authors = author ? await db('authors', { name: `eq.${author}`, select: 'author_id', limit: 1 }, options) : [];
-    if (await findNovelDuplicateDirect(title, authors[0]?.author_id, 'public', user, novelId, options)) {
-      return { success: false, error: 'Публичная новелла с таким названием и автором уже существует. Оставьте проект закрытым или обратитесь к администрации.' };
-    }
+  if (accessType === 'public' && await hasPublicNovelDuplicateDirect(title, author, user, novelId, options)) {
+    return { success: false, error: PUBLIC_NOVEL_DUPLICATE_MESSAGE };
   }
   const currentCoverUrl = Array.isArray(current.cover_urls) ? current.cover_urls[0] || '' : '';
   const hasNewCover = Boolean(data.cover_base64) || (
@@ -3526,7 +3739,7 @@ export async function updateNovelDirect(data, user, options = {}) {
       orientation: String(data.orientation || ''),
       original_word_count: Number(data.original_word_count || 0),
       original_chapter_count: Number(data.original_chapter_count || 0),
-      access_type: accessType,
+      ...(data.access_type != null && { access_type: accessType }),
       additional_links: String(data.additional_links || ''),
       cover_urls: newCover ? (newCover.url ? [newCover.url] : []) : (current.cover_urls || []),
       cover_file_ids: newCover ? (newCover.file_id ? [newCover.file_id] : []) : (current.cover_file_ids || []),
@@ -4214,22 +4427,95 @@ export async function setGlobalLimitsDirect(data, user, options = {}) {
   return { success: true, message: 'Глобальные лимиты сохранены' };
 }
 
+function normalizeTagName(value) {
+  return typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
+}
+
+function literalTagFilter(name) {
+  return `ilike.${name.replace(/[\\%_*]/g, '\\$&')}`;
+}
+
+async function findTagByName(name, options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  const rows = await db('tags', { name: literalTagFilter(name), select: 'tag_id,name,is_active', limit: 1 }, options);
+  return rows[0];
+}
+
+async function insertTag(name, description, options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  const created = await db('tags', {}, { ...options, method: 'POST', body: { name, description, is_active: true } });
+  return created[0];
+}
+
 export async function addTagDirect(data, user, options = {}) {
   const accessError = requireSitePermission(user, 'create_tag');
   if (accessError) return accessError;
-  const db = options.dbRequest || supabaseRestRequest;
-  const name = String(data.name || '').trim();
+  const name = normalizeTagName(data.name);
   const description = String(data.description || '').trim();
-  if (!name) return { success: false, error: 'Введите название тега' };
-  const existing = await db('tags', { name: `ilike.${name}`, select: 'tag_id,is_active', limit: 1 }, options);
-  if (existing.length) return { success: false, error: `Тег «${name}» уже существует` };
-  const created = await db('tags', {}, {
+  if (!name || name.length > 80) return { success: false, error: 'Введите название тега до 80 символов' };
+  if (await findTagByName(name, options)) return { success: false, error: `Тег «${name}» уже существует` };
+  const created = await insertTag(name, description, options);
+  if (!created?.tag_id) return { success: false, error: 'Не удалось создать тег' };
+  return { success: true, tag_id: created.tag_id, name: created.name || name };
+}
+
+export async function createTagSubmissionDirect(data, user, options = {}) {
+  const accessError = requireSitePermission(user, 'submit_tag');
+  if (accessError) return accessError;
+  const name = normalizeTagName(data.name);
+  if (!name || name.length > 80) return { success: false, error: 'Введите название тега до 80 символов' };
+  const db = options.dbRequest || supabaseRestRequest;
+  if (await findTagByName(name, options)) return { success: false, error: `Тег «${name}» уже существует` };
+  const duplicates = await db('submissions', {
+    submission_type: 'eq.tag', status: 'eq.pending', created_by: `eq.${user.user_id}`,
+    title: literalTagFilter(name), select: 'submission_id', limit: 1
+  }, options);
+  if (duplicates.length) return { success: true, submission_id: duplicates[0].submission_id };
+  const rows = await db('submissions', {}, {
     ...options,
     method: 'POST',
-    body: { name, description, is_active: true }
+    body: { submission_type: 'tag', title: name, body: '', payload: {}, status: 'pending', created_by: user.user_id }
   });
-  if (!created[0]?.tag_id) return { success: false, error: 'Не удалось создать тег' };
-  return { success: true, tag_id: created[0].tag_id };
+  if (!rows[0]?.submission_id) return { success: false, error: 'Не удалось отправить заявку' };
+  return { success: true, submission_id: rows[0].submission_id };
+}
+
+export async function reviewTagSubmissionDirect(data, user, options = {}) {
+  const accessError = requireSitePermission(user, 'review_tag_submissions') || requireSitePermission(user, 'view_submissions');
+  if (accessError) return accessError;
+  const id = String(data.submission_id ?? '');
+  const decision = data.decision;
+  if (!/^[1-9]\d{0,18}$/.test(id) || !['approved', 'rejected'].includes(decision)) {
+    return { success: false, error: 'Некорректное решение по заявке' };
+  }
+  const db = options.dbRequest || supabaseRestRequest;
+  const query = { submission_id: `eq.${id}`, submission_type: 'eq.tag', status: 'eq.pending' };
+  const [submission] = await db('submissions', { ...query, select: 'title', limit: 1 }, options);
+  if (!submission) return { success: false, error: 'Заявка уже обработана или не найдена' };
+  let tag;
+  if (decision === 'approved') {
+    const name = normalizeTagName(submission.title);
+    if (!name || name.length > 80) return { success: false, error: 'Название тега некорректно' };
+    tag = await findTagByName(name, options);
+    if (tag?.is_active === false) return { success: false, error: 'Тег уже существует и скрыт' };
+    if (!tag) {
+      try {
+        tag = await insertTag(name, '', options);
+      } catch (error) {
+        tag = await findTagByName(name, options);
+        if (!tag || tag.is_active === false) throw error;
+      }
+    }
+    if (!tag?.tag_id) return { success: false, error: 'Не удалось создать тег' };
+  }
+  const now = new Date().toISOString();
+  const updated = await db('submissions', query, {
+    ...options, method: 'PATCH', body: {
+      status: decision, reviewed_by: user.user_id, reviewed_at: now, updated_at: now,
+      ...(tag && { result_entity_type: 'tag', result_entity_id: String(tag.tag_id) })
+    }
+  });
+  return updated.length ? { success: true } : { success: false, error: 'Заявка уже обработана' };
 }
 
 export async function updateTagDirect(data, user, options = {}) {
@@ -4465,6 +4751,7 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   if (action === 'saveTranslationPlan') return saveTranslationPlan(data, user, options.dbRequest || supabaseRestRequest, options);
   if (action === 'createNovel') return createNovelDirect(data, user, options);
   if (action === 'updateNovel') return updateNovelDirect(data, user, options);
+  if (action === 'setNovelVisibility') return setNovelVisibilityDirect(data, user, options);
   if (action === 'deleteNovel') return deleteNovelDirect(data, user, options);
   if (action === 'restoreNovel') return restoreNovelDirect(data, user, options);
   if (action === 'restoreFromTrash') return restoreFromTrashDirect(data, user, options);
@@ -4474,6 +4761,12 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   if (action === 'grantPermission') return grantPermissionDirect(data, user, options);
   if (action === 'revokePermission') return revokePermissionDirect(data, user, options);
   if (action === 'createAuthorSubmission') return createAuthorSubmissionDirect(data, user, options);
+  if (action === 'createTagSubmission') return createTagSubmissionDirect(data, user, options);
+  if (action === 'reviewTagSubmission') return reviewTagSubmissionDirect(data, user, options);
+  if (action === 'saveCommonGlossaryTerm') return saveCommonGlossaryTermDirect(data, user, options);
+  if (action === 'saveCommonGlossaryTopic') return saveCommonGlossaryTopicDirect(data, user, options);
+  if (action === 'deleteCommonGlossaryTopic') return deleteCommonGlossaryTopicDirect(data, user, options);
+  if (action === 'deleteCommonGlossaryTerm') return deleteCommonGlossaryTermDirect(data, user, options);
   if (action === 'setAuthorPinyin') return setAuthorPinyinDirect(data, user, options);
   if (action === 'updateAuthorProfile') return updateAuthorProfileDirect(data, user, options);
   if (action === 'saveAuthorSeries') return saveAuthorSeriesDirect(data, user, options);
@@ -4926,6 +5219,8 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
     return getSubmissionsDirect(params, user, options);
   }
 
+  if (action === 'getCommonGlossary') return getCommonGlossaryDirect(params, options);
+
   if (action === 'getDashboardData') {
     const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getDashboardDataDirect(user, options, String(params.stats_only) === 'true');
@@ -5113,6 +5408,8 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
 }
 
 export function getMutationLockKey(action, data = {}) {
+  if (action === 'reviewTagSubmission' && data.submission_id) return `tag-submission:${data.submission_id}`;
+  if (action === 'addTag' && data.name) return `tag:${normalizeTagName(data.name).toLowerCase()}`;
   if (action === 'saveTranslationPlan' && data.novel_id) return `translation-plan:${data.novel_id}`;
   if (action === 'registerWithEmail' && data.email) {
     const emailHash = crypto.createHash('sha256')
@@ -5138,6 +5435,7 @@ export function getMutationLockKey(action, data = {}) {
     'uploadAvatar',
     'deleteAvatar',
     'createAuthorSubmission',
+    'createTagSubmission',
     'updateUserRole',
     'blockUser',
     'unblockUser',
@@ -5145,7 +5443,6 @@ export function getMutationLockKey(action, data = {}) {
     'setRoleTheme',
     'setNovelDetailsLayout',
     'setGlobalLimits',
-    'addTag',
     'updateTag',
     'deleteTag'
   ].includes(action) && data.session_token) {
@@ -5168,7 +5465,7 @@ export function getMutationLockKey(action, data = {}) {
   if (action === 'deleteChaptersBulk' && data.novel_id) {
     return `novel:${data.novel_id}:chapters`;
   }
-  if (['updateNovel', 'deleteNovel', 'restoreNovel', 'permanentDeleteNovel'].includes(action) && (data.novel_id || data.novelId)) {
+  if (['updateNovel', 'setNovelVisibility', 'deleteNovel', 'restoreNovel', 'permanentDeleteNovel'].includes(action) && (data.novel_id || data.novelId)) {
     return `novel:${data.novel_id || data.novelId}`;
   }
   if (['permanentDeleteChapter'].includes(action) && (data.chapter_id || data.chapterId)) {

@@ -6,7 +6,7 @@
 console.log('📦 novels.js загружен');
 
 function renderUiIcon(name) {
-    return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261123chapter-wrap#icon-${name}"></use></svg>`;
+    return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261124rich-editor#icon-${name}"></use></svg>`;
 }
 
 function renderNovelProgress(novel, chapters, canEdit) {
@@ -130,6 +130,409 @@ async function renderNovelDetailsPage(novelId) {
     // No showLoading(false) needed
 }
 
+const GLOSSARY_LANGUAGE_MARKS = new Map([
+    ['китайский', 'кит.'], ['японский', 'яп.'], ['корейский', 'кор.'],
+    ['английский', 'англ.'], ['русский', 'рус.'], ['французский', 'фр.'],
+    ['немецкий', 'нем.'], ['испанский', 'исп.'], ['итальянский', 'итал.'],
+    ['латинский', 'лат.'], ['греческий', 'греч.'], ['санскрит', 'санскр.']
+]);
+const GLOSSARY_LANGUAGE_NAMES = new Map([...GLOSSARY_LANGUAGE_MARKS].map(([name, mark]) => [mark, name]));
+
+function glossaryLanguageKey(value) {
+    const key = glossarySearchKey(value);
+    return GLOSSARY_LANGUAGE_NAMES.get(key) || key;
+}
+
+function glossaryLanguageLabel(key) {
+    return key ? key[0].toLocaleUpperCase('ru') + key.slice(1) : 'Язык не указан';
+}
+
+function renderGlossaryTermHeading(term) {
+    const language = String(term.original_language ?? '').trim();
+    const mark = GLOSSARY_LANGUAGE_MARKS.get(language.toLocaleLowerCase('ru')) ?? language;
+    const original = String(term.original_text ?? '').trim();
+    const title = escapeHtml(term.term);
+    const attribution = [mark, original].filter(Boolean).join(' ');
+    return title + (attribution
+        ? ` <span class="glossary-term-original">(<bdi>${escapeHtml(attribution)}</bdi>)</span>`
+        : '');
+}
+
+function glossarySearchKey(value) {
+    return String(value ?? '').normalize('NFC').trim().toLocaleLowerCase('ru').replaceAll('ё', 'е');
+}
+
+function glossaryTermMatches(term, query) {
+    return [term.term, term.original_text, term.alt_names].some(value => glossarySearchKey(value).includes(query));
+}
+
+function glossaryMatchRank(term, query) {
+    const aliases = String(term.alt_names ?? '').split(/[,;\n，；、]+/);
+    const names = [term.term, term.original_text, ...aliases].map(glossarySearchKey);
+    if (names.includes(query)) return 0;
+    if (names.some(name => name.startsWith(query))) return 1;
+    if (glossaryTermMatches(term, query)) return 2;
+    return glossarySearchKey(term.definition).includes(query) ? 3 : -1;
+}
+
+function glossaryTopicTree(topics) {
+    const byId = new Map();
+    const children = new Map();
+    for (const topic of [...topics].sort((a, b) => a.title.localeCompare(b.title, 'ru'))) {
+        const id = String(topic.topic_id);
+        const parent = String(topic.parent_topic_id ?? '');
+        byId.set(id, topic);
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(topic);
+    }
+    return { byId, children };
+}
+
+function glossaryTopicTermIds(topicId, tree) {
+    return new Set([topicId, ...(tree.children.get(topicId) || []).map(topic => String(topic.topic_id))]);
+}
+
+function glossaryAlphabetLetter(value) {
+    const first = Array.from(value.trim())[0].toLocaleUpperCase('ru');
+    return /^[0-9]$/.test(first) ? '0–9' : first;
+}
+
+function glossaryLanguageLabels(terms) {
+    const labels = new Map();
+    for (const term of terms) {
+        const key = glossaryLanguageKey(term.original_language);
+        labels.set(key, glossaryLanguageLabel(key));
+    }
+    return labels;
+}
+
+function glossaryLanguageOptions(select, terms) {
+    const current = select.value;
+    const labels = glossaryLanguageLabels(terms);
+    const options = [...labels].sort(([, a], [, b]) => a.localeCompare(b, 'ru'));
+    select.innerHTML = '<option value="">Все языки</option>' + options.map(([key, label]) =>
+        `<option value="language:${catalogAttribute(key)}">${escapeHtml(label)}</option>`).join('');
+    if ([...select.options].some(option => option.value === current)) select.value = current;
+    return labels;
+}
+
+function glossaryTermCount(count) {
+    return `${count} ${getNounEnding(count, 'термин', 'термина', 'терминов')}`;
+}
+
+function renderGlossaryTopicLink(topic, count, children) {
+    return `<li>
+        <a href="?page=glossary&amp;topic=${encodeURIComponent(topic.topic_id)}" onclick="handleLinkClick(event)">
+            <span class="glossary-topic-symbol">${renderUiIcon(topic.parent_topic_id ? 'bookmark' : 'library')}</span>
+            <small class="glossary-topic-count">${glossaryTermCount(count)}</small>
+            <strong>${escapeHtml(topic.title)}</strong>
+            ${topic.description || children.length ? `<small class="glossary-topic-summary">${escapeHtml(topic.description || children.map(child => child.title).join(' · '))}</small>` : ''}
+        </a>
+    </li>`;
+}
+
+function glossaryHref(params = {}) {
+    return '?' + new URLSearchParams({ page: 'glossary', ...params });
+}
+
+function renderGlossaryArticle(term, tree, { preview = false, detail = false, featured = false, fromIndex = false } = {}) {
+    const topics = (term.topic_ids || []).map(id => tree.byId.get(String(id))).filter(Boolean);
+    const aliases = String(term.alt_names || '').split(/[,;\n，；、]+/).map(name => name.trim()).filter(Boolean);
+    const title = escapeHtml(term.term);
+    const language = term.original_language && glossaryLanguageLabel(glossaryLanguageKey(term.original_language));
+    const heading = detail ? 'h1' : 'h3';
+    const href = glossaryHref({ ...(fromIndex ? { view: 'index' } : {}), term: term.term_id });
+    return `<article class="glossary-article">
+        <div class="glossary-article-heading"><${heading}>${preview || detail ? title : `<a href="${catalogAttribute(href)}" onclick="handleLinkClick(event)">${title}</a>`}</${heading}>
+            ${language ? `<span class="glossary-language-badge">${escapeHtml(language)}</span>` : ''}</div>
+        ${term.original_text ? `<div class="glossary-origin"><bdi>${escapeHtml(term.original_text)}</bdi></div>` : ''}
+        ${term.definition ? `<p class="glossary-definition">${escapeHtml(term.definition)}</p>` : ''}
+        ${!featured && aliases.length ? `<p class="glossary-alias-line"><strong>Другие названия</strong> ${escapeHtml(aliases.join(', '))}</p>` : ''}
+        ${!featured && topics.length ? `<div class="glossary-article-topics">${topics.map(topic => {
+            const parent = tree.byId.get(String(topic.parent_topic_id));
+            const path = escapeHtml([parent?.title, topic.title].filter(Boolean).join(' › '));
+            return preview ? `<span>${path}</span>` : `<a href="?page=glossary&amp;topic=${encodeURIComponent(topic.topic_id)}" onclick="handleLinkClick(event)">${path}</a>`;
+        }).join('')}</div>` : ''}
+    </article>`;
+}
+
+function renderGlossaryEmptyState(forAdmin = false) {
+    const heading = forAdmin ? 'h4' : 'h2';
+    return `<div class="common-glossary-empty" data-glossary-empty hidden>
+        ${renderUiIcon('dictionary')}
+        <${heading}>Глоссарий пока пуст</${heading}>
+        <p>${forAdmin ? 'Начните с названия и пояснения. Оригинал и темы можно добавить позже.' : 'Здесь появятся пояснения к словам и понятиям из переводов.'}</p>
+        ${forAdmin ? '<div data-glossary-first-action></div>' : ''}
+    </div>`;
+}
+
+function renderGlossaryLoading({ label = 'Загрузка глоссария', workspace = false } = {}) {
+    return `<div class="glossary-loading${workspace ? ' glossary-loading-workspace' : ''}" data-glossary-loading role="status" hidden>
+        ${workspace ? renderUiIcon('dictionary') : ''}
+        <span class="${workspace ? 'glossary-loading-label' : 'visually-hidden'}">${escapeHtml(label)}</span>
+        <span class="glossary-loading-track" aria-hidden="true"></span>
+    </div>`;
+}
+
+function glossarySearchField(label) {
+    return `<div class="common-glossary-search">${renderUiIcon('search')}
+        <label class="visually-hidden" for="common-glossary-query">${escapeHtml(label)}</label>
+        <input id="common-glossary-query" type="search" class="form-input" placeholder="Поиск" autocomplete="off">
+        <button type="button" data-glossary-clear aria-label="Очистить поиск" hidden>${renderUiIcon('close')}</button>
+    </div>`;
+}
+
+function glossaryLanguageField() {
+    return `<label class="glossary-select" data-glossary-language-control hidden>
+        <span class="visually-hidden">Язык оригинала</span><select class="form-select" data-glossary-language></select>
+        ${renderUiIcon('chevron-down')}</label>`;
+}
+
+function setupGlossaryFilters(page, terms, params, onChange) {
+    const search = page.querySelector('#common-glossary-query');
+    const clear = page.querySelector('[data-glossary-clear]');
+    const language = page.querySelector('[data-glossary-language]');
+    const labels = glossaryLanguageOptions(language, terms);
+    language.parentElement.hidden = labels.size < 2;
+    if ([...language.options].some(option => option.value === params.lang)) language.value = params.lang;
+    search.value = params.q || '';
+    function filter(editing = false) {
+        const query = glossarySearchKey(search.value);
+        const scoped = terms.filter(term => !language.value || language.value === `language:${glossaryLanguageKey(term.original_language)}`);
+        const matches = query ? scoped.map(term => ({ term, rank: glossaryMatchRank(term, query) }))
+            .filter(item => item.rank >= 0).sort((a, b) => a.rank - b.rank).map(item => item.term) : scoped;
+        clear.hidden = !search.value;
+        onChange(matches, query, editing);
+    }
+    function rememberFilters() {
+        const url = new URL(location.href);
+        for (const [key, value] of [['q', search.value.trim()], ['lang', language.value]]) {
+            if (value) url.searchParams.set(key, value);
+            else url.searchParams.delete(key);
+        }
+        history.replaceState({ ...history.state, ...readPageRoute(url.searchParams) }, '', url);
+    }
+    search.addEventListener('input', () => filter(true));
+    search.addEventListener('change', rememberFilters);
+    clear.addEventListener('click', () => {
+        search.value = '';
+        rememberFilters();
+        filter(true);
+        search.focus();
+    });
+    language.addEventListener('change', () => { rememberFilters(); filter(true); });
+    filter();
+}
+
+function renderGlossaryDirectory(page, terms, tree, membership, params) {
+    const index = params.view === 'index';
+    const roots = tree.children.get('') || [];
+    page.innerHTML = `<div class="glossary-directory-head">
+        ${getBreadcrumbs('glossary', { index })}
+        ${glossarySearchField('Найти термин или иероглиф')}
+    </div>
+    <div class="glossary-feature" data-feature hidden>
+        <div data-example></div>
+        <button type="button" class="glossary-text-button" data-another aria-label="Показать другой термин" title="Показать другой термин">${renderUiIcon('redo')}</button>
+    </div>
+    <div class="glossary-directory-title"><h1 class="glossary-section-heading"></h1>
+        ${index ? '' : '<a href="?page=glossary&amp;view=index" onclick="handleLinkClick(event)">Все термины</a>'}
+        ${glossaryLanguageField()}
+    </div>
+    <p class="common-glossary-status" role="status"></p>
+    <div class="common-glossary-content"><nav class="common-glossary-index" aria-label="Переход по буквам" hidden></nav>
+        <div class="common-glossary-results" data-glossary-list></div></div>`;
+    const list = page.querySelector('[data-glossary-list]');
+    const feature = page.querySelector('[data-feature]');
+    const status = page.querySelector('[role="status"]');
+    const heading = page.querySelector('h1');
+    const alphabet = page.querySelector('.common-glossary-index');
+    const content = page.querySelector('.common-glossary-content');
+    const renderArticles = entries => `<div class="glossary-articles">${entries.map(term => renderGlossaryArticle(term, tree, { fromIndex: index })).join('')}</div>`;
+    if (!index && terms.length) {
+        let current = terms.findIndex(term => String(term.term_id) === history.state?.glossaryFeatureId);
+        if (current < 0) current = Math.floor(Math.random() * terms.length);
+        function showExample() {
+            feature.querySelector('[data-example]').innerHTML = renderGlossaryArticle(terms[current], tree, { featured: true });
+            history.replaceState({ ...history.state, glossaryFeatureId: String(terms[current].term_id) }, '');
+        }
+        const another = feature.querySelector('[data-another]');
+        another.hidden = terms.length < 2;
+        another.addEventListener('click', () => {
+            current = (current + 1 + Math.floor(Math.random() * (terms.length - 1))) % terms.length;
+            showExample();
+        });
+        showExample();
+    }
+    setupGlossaryFilters(page, terms, params, (matches, query) => {
+        const language = page.querySelector('[data-glossary-language]');
+        const directory = !index && !query && !language.value;
+        language.parentElement.hidden = directory || language.options.length <= 2;
+        feature.hidden = !directory || !terms.length;
+        alphabet.hidden = true;
+        content.classList.remove('has-alphabet');
+        heading.textContent = directory ? 'Тематический указатель' : query ? 'Результаты поиска' : 'Алфавитный указатель';
+        status.textContent = '';
+        if (directory) {
+            list.innerHTML = roots.length ? `<ul class="common-glossary-topic-list">${roots.map(topic => {
+                const id = String(topic.topic_id);
+                const children = tree.children.get(id) || [];
+                return renderGlossaryTopicLink(topic, membership.get(id)?.size || 0, children);
+            }).join('')}</ul>` : '<p class="common-glossary-status">Темы пока не заполнены. Все статьи доступны в алфавитном указателе.</p>';
+            return;
+        }
+        if (query || !matches.length) {
+            status.textContent = matches.length ? glossaryTermCount(matches.length) : 'Ничего не найдено.';
+            list.innerHTML = renderArticles(matches);
+            return;
+        }
+        const groups = new Map();
+        for (const term of matches) {
+            const letter = glossaryAlphabetLetter(term.term);
+            if (!groups.has(letter)) groups.set(letter, []);
+            groups.get(letter).push(term);
+        }
+        alphabet.hidden = groups.size < 2;
+        content.classList.toggle('has-alphabet', !alphabet.hidden);
+        alphabet.innerHTML = [...groups.keys()].map((letter, i) => `<button type="button" data-letter="${i}">${escapeHtml(letter)}</button>`).join('');
+        list.innerHTML = [...groups].map(([letter, group], i) => `<section class="common-glossary-letter">
+            <h2 id="glossary-letter-${i}" tabindex="-1">${escapeHtml(letter)}</h2>${renderArticles(group)}</section>`).join('');
+    });
+    alphabet.addEventListener('click', event => {
+        const button = event.target.closest('[data-letter]');
+        if (button) list.querySelector('#glossary-letter-' + button.dataset.letter)?.focus();
+    });
+}
+
+function renderGlossaryReadingRoom(page, terms, tree, membership, params) {
+    const entry = params.term && terms.find(term => String(term.term_id) === String(params.term));
+    const requestedTopic = tree.byId.get(String(params.topic));
+    const entryTopics = (entry?.topic_ids || []).map(id => tree.byId.get(String(id))).filter(Boolean);
+    let topic = requestedTopic;
+    if (entry && !membership.get(String(topic?.topic_id))?.has(String(entry.term_id))) {
+        topic = params.view === 'index' ? null : entryTopics.find(item => item.parent_topic_id) || entryTopics[0];
+    }
+    const id = String(topic?.topic_id);
+    const parent = tree.byId.get(String(topic?.parent_topic_id));
+    const children = tree.children.get(id) || [];
+    const scoped = topic ? terms.filter(term => membership.get(id)?.has(String(term.term_id))) : terms;
+    const missing = params.term && !entry ? 'Термин не найден' : params.topic && !requestedTopic && !entry ? 'Тема не найдена' : '';
+    let active = missing ? null : entry || scoped[0];
+    const context = topic?.title || 'Все термины';
+    page.innerHTML = `<div class="glossary-directory-head"><div data-reading-crumbs></div>
+            <div${scoped.length ? '' : ' hidden'}>${glossarySearchField('Найти термин в оглавлении')}</div></div>
+        <div class="glossary-reading-room">
+            <div class="glossary-reading-pane" data-article></div>
+            <nav class="glossary-outline" aria-label="Оглавление">
+                ${topic ? `<h2>${escapeHtml(topic.title)}</h2>` : ''}
+                ${topic?.description ? `<p class="glossary-outline-description">${escapeHtml(topic.description)}</p>` : ''}
+                ${children.length ? `<h3>Подтемы</h3><ul class="glossary-subtopic-links">${children.map(child => `<li><a href="${catalogAttribute(glossaryHref({topic: child.topic_id}))}" onclick="handleLinkClick(event)">${escapeHtml(child.title)}</a></li>`).join('')}</ul>` : ''}
+                ${glossaryLanguageField()}
+                <p class="common-glossary-status" role="status"></p><ul class="glossary-term-links"></ul>
+            </nav>
+        </div>`;
+    const pane = page.querySelector('[data-article]');
+    const room = page.querySelector('.glossary-reading-room');
+    const links = page.querySelector('.glossary-term-links');
+    let articleOpen;
+    function readingHref(term) {
+        const q = page.querySelector('#common-glossary-query').value.trim();
+        const lang = page.querySelector('[data-glossary-language]').value;
+        return glossaryHref({ ...(topic ? { topic: id } : { view: term ? 'index' : 'contents' }),
+            ...(term && { term: term.term_id }), ...(q && { q }), ...(lang && { lang }) });
+    }
+    function showArticle(explicit) {
+        articleOpen = Boolean(explicit || missing);
+        room.dataset.mobileView = articleOpen ? 'article' : 'contents';
+        const title = active?.term || missing || context;
+        const index = !topic && ['index', 'contents'].includes(new URLSearchParams(location.search).get('view'));
+        setPageTitle(articleOpen ? title : context);
+        page.querySelector('[data-reading-crumbs]').innerHTML = getBreadcrumbs('glossary', { topic, parent, index, entryTitle: explicit || missing ? title : '' });
+        pane.innerHTML = active ? renderGlossaryArticle(active, tree, { detail: true }) :
+            `<h1>${escapeHtml(missing || context)}</h1><p>${missing ? 'Проверьте ссылку или вернитесь к темам.' : 'В этой теме пока нет терминов.'}</p>
+            <a href="?page=glossary" onclick="handleLinkClick(event)">К тематическому указателю</a>`;
+        if (active) pane.insertAdjacentHTML('beforeend', `<a class="glossary-contents-return" href="${catalogAttribute(readingHref())}" onclick="handleLinkClick(event)">К оглавлению</a>`);
+    }
+    showArticle(Boolean(params.term));
+    setupGlossaryFilters(page, scoped, params, (matches, query, editing) => {
+        if (editing) room.dataset.mobileView = query || !articleOpen ? 'contents' : 'article';
+        const back = pane.querySelector('.glossary-contents-return');
+        if (back) back.href = readingHref();
+        links.innerHTML = matches.map(term => `<li><a href="${catalogAttribute(readingHref(term))}" data-open-term="${catalogAttribute(term.term_id)}"
+            ${term === active ? 'aria-current="page"' : ''}>${escapeHtml(term.term)}</a></li>`).join('');
+        const status = page.querySelector('.common-glossary-status');
+        status.textContent = !scoped.length ? 'Здесь пока нет терминов.' : !matches.length ? 'Ничего не найдено.' : '';
+        if (query && !matches.length && topic) {
+            status.insertAdjacentHTML('beforeend', ` <a href="${catalogAttribute(glossaryHref({ view: 'index', q: query }))}" onclick="handleLinkClick(event)">Искать во всём глоссарии</a>`);
+        }
+    });
+    links.addEventListener('click', event => {
+        const link = event.target.closest('a[data-open-term]');
+        if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        active = scoped.find(term => String(term.term_id) === link.dataset.openTerm);
+        if (!active) return;
+        if (articleOpen && room.dataset.mobileView === 'contents' && matchMedia('(max-width: 700px)').matches) {
+            const contents = new URL(readingHref(), location.href);
+            history.pushState(readPageRoute(contents.searchParams), '', contents);
+        }
+        if (location.href !== link.href) history.pushState(readPageRoute(new URL(link.href).searchParams), '', link.href);
+        links.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        link.setAttribute('aria-current', 'page');
+        showArticle(true);
+        const heading = pane.querySelector('h1');
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView({ block: 'nearest' });
+    });
+}
+
+async function renderCommonGlossaryPage(params = {}) {
+    const container = document.getElementById('page-content-container');
+    if (!container) return;
+    container.innerHTML = `<section class="page-content common-glossary-page">
+        ${getBreadcrumbs('glossary')}<div class="glossary-results-area">${renderGlossaryLoading({ workspace: true })}</div>
+        <p class="common-glossary-status" role="status"></p>
+        <button type="button" class="btn btn-secondary btn-sm" data-glossary-retry hidden>Повторить</button>
+        ${renderGlossaryEmptyState()}</section>`;
+    const page = container.querySelector('.common-glossary-page');
+    const loading = page.querySelector('[data-glossary-loading]');
+    const retry = page.querySelector('[data-glossary-retry]');
+    const status = page.querySelector('.common-glossary-status');
+    async function load() {
+        retry.hidden = true;
+        status.textContent = '';
+        loading.hidden = false;
+        try {
+            const response = await apiRequest('getCommonGlossary', { include_topics: true });
+            if (!response.success) throw new Error(response.error);
+            const terms = response.terms.filter(term => term?.term?.trim()).sort((a, b) => a.term.localeCompare(b.term, 'ru'));
+            const tree = glossaryTopicTree(response.topics || []);
+            const membership = new Map();
+            for (const term of terms) {
+                for (const key of term.topic_ids || []) {
+                    const topic = tree.byId.get(String(key));
+                    if (!topic) continue;
+                    for (const id of [topic.topic_id, topic.parent_topic_id].filter(Boolean).map(String)) {
+                        if (!membership.has(id)) membership.set(id, new Set());
+                        membership.get(id).add(String(term.term_id));
+                    }
+                }
+            }
+            if (params.topic || params.term || params.view === 'contents') renderGlossaryReadingRoom(page, terms, tree, membership, params);
+            else if (terms.length || tree.byId.size) renderGlossaryDirectory(page, terms, tree, membership, params);
+            else page.querySelector('[data-glossary-empty]').hidden = false;
+        } catch {
+            status.textContent = 'Не удалось открыть глоссарий.';
+            retry.hidden = false;
+        } finally {
+            loading.hidden = true;
+        }
+    }
+    retry.addEventListener('click', load);
+    await load();
+}
+
 async function renderNovelGlossaryPage(novelId) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
@@ -161,6 +564,7 @@ async function renderNovelGlossaryPage(novelId) {
                         <h2>${escapeHtml(novel.title)}</h2>
                     </div>
                 </div>
+                <a class="novel-glossary-common" href="?page=glossary" onclick="handleLinkClick(event)">Общий глоссарий</a>
                 <div class="empty-state novel-glossary-empty">
                     ${renderUiIcon('book')}
                     <h3>Терминов пока нет</h3>
@@ -659,6 +1063,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     // АВТОМАТИЧЕСКОЕ ПЕРЕКЛЮЧЕНИЕ НА ОПИСАНИЕ ПРИ ПОЯВЛЕНИИ САЙДБАРА
     if (!editionPreview) setupAutoTabSwitching();
     setupFixedMobilePanels();
+    setupDescriptionGlossaryLinks(container);
 
     if (STATE.currentUser && STATE.currentUser.user_id != null) {
         loadAndDisplayReadingProgress(novel.novel_id);
@@ -884,25 +1289,139 @@ function switchDescriptionTab(tabName) {
     document.getElementById(`float-${tabName}`).classList.add('active');
 }
 
-function formatDescription(text) {
-    if (!text) return '<p>Нет описания</p>';
-    return text.split('\n').filter(p => p.trim() !== '').map(p => `<p>${escapeHtml(p)}</p>`).join('');
-}
-
 function renderCollapsibleNovelDescription(description, id) {
-    const text = (description || '').trim() || 'Описание пока не добавлено.';
-    const fullDescription = formatDescription(text);
+    const { novelDescriptionText, renderNovelDescription } = window.NovelDescription;
+    const text = novelDescriptionText(description);
+    const fullDescription = renderNovelDescription(description) || '<p>Описание пока не добавлено.</p>';
     const previewLimit = 480;
     if (text.length <= previewLimit) return fullDescription;
 
-    const preview = text.slice(0, previewLimit).replace(/\s+\S*$/, '').trimEnd();
+    const previewLength = text.slice(0, previewLimit).replace(/\s+\S*$/, '').trimEnd().length || previewLimit;
     return `
-        <div data-description-preview>${formatDescription(`${preview}…`)}</div>
+        <div data-description-preview>${renderNovelDescription(description, previewLength)}</div>
         <div id="${id}" hidden>${fullDescription}</div>
         <button type="button" class="novel-description-toggle" aria-expanded="false" aria-controls="${id}" onclick="toggleNovelDescription(this)">
             <span>Читать далее</span>${renderUiIcon('chevron-down')}
         </button>
     `;
+}
+
+function openGlossaryFlyout(panel, anchor, onClose, alignEnd = false) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const viewport = window.visualViewport;
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(position) : null;
+    const owner = document.getElementById('page-content-container');
+    const removalObserver = owner ? new MutationObserver(() => {
+        if (!panel.isConnected || !anchor.isConnected || anchor.closest('[hidden]')) close();
+    }) : null;
+
+    function close(restoreFocus = false) {
+        if (signal.aborted) return;
+        controller.abort();
+        observer?.disconnect();
+        removalObserver?.disconnect();
+        if (typeof panel.hidePopover === 'function' && panel.matches(':popover-open')) panel.hidePopover();
+        panel.hidden = true;
+        anchor.setAttribute('aria-expanded', 'false');
+        onClose(restoreFocus);
+    }
+
+    function position() {
+        if (!panel.isConnected || !anchor.isConnected || !anchor.getClientRects().length) return close();
+        const left = (viewport?.offsetLeft ?? 0) + 8;
+        const top = (viewport?.offsetTop ?? 0) + 8;
+        const right = left + (viewport?.width ?? (document.documentElement.clientWidth || innerWidth)) - 16;
+        const bottom = top + (viewport?.height ?? innerHeight) - 16;
+        const rect = anchor.getBoundingClientRect();
+        if (rect.bottom < top || rect.top > bottom || rect.right < left || rect.left > right) return close();
+        const above = Math.max(0, rect.top - top - 6);
+        const below = Math.max(0, bottom - rect.bottom - 6);
+        panel.style.maxWidth = `${Math.max(0, right - left)}px`;
+        panel.style.maxHeight = `${Math.max(above, below)}px`;
+        const { width, height } = panel.getBoundingClientRect();
+        const x = alignEnd ? rect.right - width : rect.left;
+        panel.style.left = `${Math.max(left, Math.min(x, right - width))}px`;
+        const y = height > below && above > below ? rect.top - height - 6 : rect.bottom + 6;
+        panel.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+    }
+
+    panel.hidden = false;
+    if (typeof panel.showPopover === 'function') {
+        panel.setAttribute('popover', 'manual');
+        panel.showPopover();
+    }
+    anchor.setAttribute('aria-expanded', 'true');
+    observer?.observe(panel);
+    observer?.observe(anchor);
+    removalObserver?.observe(owner, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    window.addEventListener('scroll', event => {
+        if (!(event.target instanceof Node) || !panel.contains(event.target)) position();
+    }, { capture: true, passive: true, signal });
+    window.addEventListener('resize', position, { signal });
+    window.addEventListener('popstate', () => close(), { signal });
+    viewport?.addEventListener('resize', position, { signal });
+    viewport?.addEventListener('scroll', position, { signal });
+    document.addEventListener('pointerdown', event => {
+        if (!panel.contains(event.target) && !anchor.contains(event.target)) close();
+    }, { capture: true, signal });
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+    }, { capture: true, signal });
+    position();
+    return signal.aborted ? null : close;
+}
+
+function setupDescriptionGlossaryLinks(container) {
+    let activeButton;
+    let dismiss;
+    container.addEventListener('click', async event => {
+        const button = event.target.closest('button[data-glossary-term]');
+        if (!button || !container.contains(button)) return;
+        if (activeButton === button) return dismiss(true);
+        dismiss?.();
+        const panel = document.createElement('div');
+        panel.className = 'glossary-flyout description-glossary-popup';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-labelledby', 'description-glossary-title');
+        panel.hidden = true;
+        panel.innerHTML = `<div class="description-glossary-heading">
+            <h2 id="description-glossary-title"></h2>
+            <button type="button" class="btn btn-ghost btn-sm" aria-label="Закрыть пояснение">${renderUiIcon('close')}</button>
+        </div>
+        ${renderGlossaryLoading({ label: 'Загрузка пояснения' })}
+        <p data-glossary-definition role="status"></p>`;
+        const title = panel.querySelector('h2');
+        const definition = panel.querySelector('[data-glossary-definition]');
+        const loading = panel.querySelector('[data-glossary-loading]');
+        const closeButton = panel.querySelector('button');
+        title.textContent = button.textContent;
+        loading.hidden = false;
+        activeButton = button;
+        container.appendChild(panel);
+        dismiss = openGlossaryFlyout(panel, button, restoreFocus => {
+            panel.remove();
+            activeButton = null;
+            if (restoreFocus && button.isConnected) button.focus({ preventScroll: true });
+        });
+        if (!dismiss) return;
+        closeButton.addEventListener('click', () => dismiss(true));
+        closeButton.focus({ preventScroll: true });
+        try {
+            const response = await apiRequest('getCommonGlossary', { term_id: button.dataset.glossaryTerm });
+            if (!response.success) throw new Error(response.error);
+            const term = response.terms[0];
+            if (term?.term) title.innerHTML = renderGlossaryTermHeading(term);
+            definition.textContent = term?.definition || 'Для этого термина пока нет пояснения.';
+        } catch {
+            definition.textContent = 'Не удалось загрузить пояснение.';
+        } finally {
+            loading.hidden = true;
+        }
+    });
 }
 
 function toggleNovelDescription(button) {
@@ -992,346 +1511,14 @@ function setupResponsiveSidebar() {
     });
 }
 
-async function renderNovelFormPage(novelId = null) {
-    const container = document.getElementById('page-content-container');
-    if (!container) return;
-    
-    const isEdit = !!novelId;
-    let novelData = null;
-    const currentYear = new Date().getFullYear();
-    
-    if (isEdit) {
-        showLoading(true, { title: 'Загрузка данных для редактирования...' });
-        try {
-            // ✨ ИСПРАВЛЕНИЕ: Используем правильное имя API-действия 'getNovel'
-            const response = await apiRequest('getNovel', { id: novelId }, true);
-            if (response.success && response.novel) {
-                novelData = response.novel;
-                if (!canOpenNovelEditor(novelData)) {
-                    showToast('У вас нет доступа к редактору этой новеллы', 'warning');
-                    navigateTo('novel-details', { id: novelId });
-                    return;
-                }
-            } else {
-                throw new Error(response.error || 'Не удалось загрузить данные новеллы.');
-            }
-        } catch (error) {
-            showToast(error.message, 'error');
-            showLoading(false);
-            goBackInHistory(); // Возвращаемся назад при ошибке
-            return;
-        } finally {
-            showLoading(false);
-        }
-    }
-    const canManage = isEdit && (novelData.can_manage_access ?? checkUserPermission('edit', novelData));
-    const canEditCard = !isEdit || (novelData.can_edit ?? checkUserPermission('edit', novelData));
-    const canChangeVisibility = !isEdit || (novelData.can_change_visibility ?? canManage);
-    const teamPermissions = isEdit && {
-        canView: novelData.can_view_novel_permissions ?? canManage,
-        canGrant: novelData.can_grant_novel_permissions ?? canManage,
-        canRevoke: novelData.can_revoke_novel_permissions ?? canManage
-    };
-    const hasTeamSettings = teamPermissions && (teamPermissions.canView || teamPermissions.canGrant || teamPermissions.canRevoke);
-    const permissionsHtml = hasTeamSettings ? renderNovelPermissions(novelData.novel_id, teamPermissions) : '';
-    const canDeleteNovel = isEdit && (novelData.can_delete_novel ?? canManage);
-    
-    const pageType = isEdit ? 'edit-novel' : 'add-novel';
-    // ✨ ИСПРАВЛЕНИЕ: Передаем ID и название в хлебные крошки
-    const breadcrumbs = getBreadcrumbs(pageType, { 
-        id: novelId, 
-        title: novelData ? novelData.title : 'Новелла' 
-    });
-    
-    container.innerHTML = `
-        <div class="page-content">
-            ${breadcrumbs}
-            <div class="novel-form-page">
-                <h1>${isEdit ? (canEditCard ? '✏️ Редактирование новеллы' : 'Настройки новеллы') : '➕ Добавить новеллу'}</h1>
-                
-                ${canEditCard ? `<form
-                    id="novel-form"
-                    class="novel-form"
-                    autocomplete="off"
-                >
-                    <input type="hidden" name="novel_id" value="${novelId || ''}">
-                    
-                    <fieldset class="form-section">
-                        <legend>Основная информация</legend>
-                        
-                        <div class="form-group">
-                            <label for="novel-title">Название *</label>
-                            <input type="text" id="novel-title" name="title" class="form-input" required
-                                   value="${novelData ? escapeHtml(novelData.title) : ''}" placeholder="Введите название новеллы">
-                        </div>
-
-                        <div class="form-group">
-                            <label for="alt-title-input">Альтернативные названия</label>
-                            <div class="input-group">
-                                <input type="text" id="alt-title-input" class="form-input"
-                                        placeholder="Введите название и нажмите '+'">
-                                <button type="button" class="btn btn-secondary" onclick="addAltTitleTag()" style="border-radius: 0 var(--radius-md) var(--radius-md) 0;">+</button>
-                            </div>
-                            <div id="alt-titles-container" class="tags-container" style="margin-top: 0.75rem;"></div>
-                            <input type="hidden" id="novel-alt-titles" name="alt_titles" value="${novelData ? escapeHtml(novelData.alt_titles || '') : ''}">
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="novel-author-search">Автор *</label>
-
-                            <input
-                                type="text"
-                                id="novel-author-search"
-                                class="form-input"
-                                required
-                                value="${novelData ? escapeHtml(novelData.author || '') : ''}"
-                                placeholder="Имя автора"
-                                autocomplete="off"
-                                autocapitalize="off"
-                                spellcheck="false"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                data-bwignore="true"
-                            >
-
-                            <input
-                                type="hidden"
-                                id="novel-author-value"
-                                name="author"
-                                value="${novelData ? escapeHtml(novelData.author || '') : ''}"
-                            >
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="novel-description">Описание</label>
-                            <textarea id="novel-description" name="description" class="form-textarea" rows="8"
-                                      placeholder="Краткое описание сюжета...">${novelData ? escapeHtml(novelData.description || '') : ''}</textarea>
-                            <small class="form-help">Рекомендуемая длина - до 3000 символов</small>
-                        </div>
-                    </fieldset>
-                    
-                    <fieldset class="form-section">
-                        <legend>Классификация и статистика</legend>
-                        
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="original-language">Язык оригинала</label>
-                                <select id="original-language" name="language" class="form-select">
-                                    <option value="">Выберите...</option>
-                                    ${STATE.config.LANGUAGES ? STATE.config.LANGUAGES.map(lang => 
-                                        `<option value="${lang}" ${novelData && novelData.language === lang ? 'selected' : ''}>${lang}</option>`
-                                    ).join('') : ''}
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label for="novel-year">Год</label>
-                                <input
-                                    type="number"
-                                    id="novel-year"
-                                    name="year"
-                                    class="form-input"
-                                    value="${isEdit ? escapeHtml(novelData?.year || '') : currentYear}"
-                                    min="1"
-                                    step="1"
-                                    inputmode="numeric"
-                                    autocomplete="off"
-                                >
-                            </div>
-                        </div>
-                        
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="original-chapter-count">Глав в оригинале</label>
-                                <input type="number" id="original-chapter-count" name="original_chapter_count" class="form-input"
-                                       placeholder="0" value="${novelData ? escapeHtml(novelData.original_chapter_count || '') : ''}" min="0">
-                            </div>
-                            <div class="form-group">
-                                <label for="original-word-count">Слова в оригинале</label>
-                                <input type="number" id="original-word-count" name="original_word_count" class="form-input"
-                                       placeholder="0" value="${novelData ? escapeHtml(novelData.original_word_count || '') : ''}" min="0">
-                            </div>
-                        </div>
-                        
-                        <div class="form-row">
-                            <div class="form-group">
-                                <label for="original-status">Статус оригинала</label>
-                                <select id="original-status" name="original_status" class="form-select">
-                                    <option value="">Выберите...</option>
-                                    ${STATE.config.STATUS_OPTIONS ? STATE.config.STATUS_OPTIONS.map(status => 
-                                        `<option value="${status}" ${novelData && novelData.original_status === status ? 'selected' : ''}>${status}</option>`
-                                    ).join('') : ''}
-                                </select>
-                            </div>
-                             <div class="form-group">
-                                <label for="translation-status">Статус перевода</label>
-                                <select id="translation-status" name="translation_status" class="form-select">
-                                    <option value="">Выберите...</option>
-                                    ${STATE.config.STATUS_OPTIONS ? STATE.config.STATUS_OPTIONS.map(status => 
-                                        `<option value="${status}" ${novelData && novelData.translation_status === status ? 'selected' : ''}>${status}</option>`
-                                    ).join('') : ''}
-                                </select>
-                            </div>
-                        </div>
-
-                         <div class="form-row">
-                            <div class="form-group">
-                                <label for="era">Эра</label>
-                                <select id="era" name="era" class="form-select">
-                                    <option value="">Выберите...</option>
-                                    ${STATE.config.ERAS ? STATE.config.ERAS.map(era => 
-                                        `<option value="${era}" ${novelData && novelData.era === era ? 'selected' : ''}>${era}</option>`
-                                    ).join('') : ''}
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label for="perspective">Перспектива</label>
-                                <select id="perspective" name="perspective" class="form-select">
-                                    <option value="">Выберите...</option>
-                                    ${STATE.config.PERSPECTIVES ? STATE.config.PERSPECTIVES.map(p => 
-                                        `<option value="${p}" ${novelData && novelData.perspective === p ? 'selected' : ''}>${p}</option>`
-                                    ).join('') : ''}
-                                </select>
-                            </div>
-                             <div class="form-group">
-                                <label for="orientation">Тип отношений</label>
-                                <select id="orientation" name="orientation" class="form-select">
-                                    <option value="">Выберите...</option>
-                                    ${STATE.config.ORIENTATIONS ? STATE.config.ORIENTATIONS.map(o => 
-                                        `<option value="${o}" ${novelData && novelData.orientation === o ? 'selected' : ''}>${o}</option>`
-                                    ).join('') : ''}
-                                </select>
-                            </div>
-                        </div>
-                    </fieldset>
-                    
-                    <fieldset class="form-section">
-                        <legend>Теги и метки</legend>
-                        
-                        <div class="form-group">
-                            <label>Теги</label>
-                            <input type="text" id="tags-input" class="form-input" 
-                                   placeholder="Начните вводить тег..."
-                                   list="tags-datalist"
-                                   autocomplete="off">
-                            <datalist id="tags-datalist">
-                                ${STATE.tags.map(t => 
-                                    `<option value="${escapeHtml(t.name)}">`
-                                ).join('')}
-                            </datalist>
-                            <div id="tags-container" class="tags-container">
-                                ${novelData && novelData.tags ? novelData.tags.map(t => 
-                                    `<span class="selected-tag" data-value="${escapeHtml(t.name)}">
-                                        ${escapeHtml(t.name)} 
-                                        <button type="button" onclick="removeTag(this)">×</button>
-                                    </span>`
-                                ).join('') : ''}
-                            </div>
-                            <small class="form-help">Нажмите Enter для добавления</small>
-                        </div>
-                    </fieldset>
-
-                    <fieldset class="form-section">
-                        <legend>Обложка и ссылки</legend>
-                        <div class="form-group">
-                            <label>Обложка</label>
-                            <div class="cover-input">
-                                <label class="form-radio">
-                                    <input type="radio" name="cover-type" value="url" checked>
-                                    URL изображения
-                                </label>
-                                <label class="form-radio">
-                                    <input type="radio" name="cover-type" value="file">
-                                    Загрузить файл
-                                </label>
-                            </div>
-                            <input type="url" id="cover-url" name="cover_url"
-                                   class="form-input" 
-                                   placeholder="https://example.com/cover.jpg"
-                                   value="${novelData && novelData.cover_url ? escapeHtml(novelData.cover_url) : ''}">
-                            <input type="file" id="cover-file" accept="image/*" 
-                                   class="form-input hidden">
-                            <small class="form-help">💡 Поддерживаемые форматы: JPG, PNG, GIF, WebP (макс 10 МБ)</small>
-                            
-                            <!-- ПРЕДПРОСМОТР -->
-                            <div id="cover-preview-container" class="cover-preview hidden">
-                                <div class="preview-header">
-                                    <span id="cover-preview-filename">Предпросмотр</span>
-                                    <button type="button" id="remove-preview" class="btn-icon" title="Удалить">❌</button>
-                                </div>
-                                <img id="cover-preview-image" alt="Предпросмотр обложки">
-                            </div>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="novel-links">Дополнительные ссылки</label>
-                            <textarea id="novel-links" name="additional_links" 
-                                      class="form-textarea" rows="2"
-                                      placeholder="Ссылки на каналы, сайты и т.д.">${novelData && novelData.additional_links ? escapeHtml(novelData.additional_links) : ''}</textarea>
-                        </div>
-                    </fieldset>
-
-                    ${canChangeVisibility || hasTeamSettings ? `<fieldset class="form-section">
-                        <legend>Настройки доступа</legend>
-                        ${canChangeVisibility ? `<div class="form-group">
-                            <label for="access-type">Тип доступа</label>
-                            <select id="access-type" name="access_type" class="form-select">
-                                <option value="public" ${!novelData || novelData.access_type === 'public' ? 'selected' : ''}>
-                                    Публичный (все видят)
-                                </option>
-                                <option value="link_only" ${novelData && novelData.access_type === 'link_only' ? 'selected' : ''}>
-                                    По ссылке
-                                </option>
-                                <option value="private" ${novelData && novelData.access_type === 'private' ? 'selected' : ''}>
-                                    Приватный (только я)
-                                </option>
-                            </select>
-                            <small class="form-help">Публичные новеллы отображаются в каталоге</small>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-checkbox">
-                                <input type="checkbox" id="is-personal-novel" name="is_personal"
-                                    ${novelData && novelData.is_personal ? 'checked' : ''}>
-                                Создать как личную новеллу
-                            </label>
-                            <small class="form-help">
-                                Новелла будет создана в вашей личной папке Google Drive и будет видна только вам.
-                            </small>
-                        </div>` : ''}
-                        ${permissionsHtml}
-                    </fieldset>` : ''}
-                    
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-primary btn-lg">
-                            ${isEdit ? '💾 Сохранить изменения' : '➕ Создать новеллу'}
-                        </button>
-                        <button type="button" class="btn btn-secondary" onclick="goBackInHistory()">
-                            ❌ Отмена
-                        </button>
-                    </div>
-                </form>` : permissionsHtml}
-                ${canDeleteNovel ? `<div class="novel-editor-delete">
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="handleDeleteNovel(${Number(novelData.novel_id)})">
-                        ${renderUiIcon('trash')} Переместить в корзину
-                    </button>
-                </div>` : ''}
-            </div>
-        </div>
-    `;
-    
-    if (canEditCard) {
-        setupNovelForm();
-        setupCoverPreview();
-        setupAuthorAutocomplete();
-        setupAltTitlesInput();
-    }
-    if (hasTeamSettings) setupNovelPermissions(novelData.novel_id);
-}
-
 function setupNovelForm() {
     const form = document.getElementById('novel-form');
-    if (form) {
-        form.addEventListener('submit', handleNovelSubmit);
-    }
+    if (!form) return;
+    form.addEventListener('submit', handleNovelSubmit);
+    form.addEventListener('input', event => {
+        const error = event.target.nextElementSibling;
+        if (error?.id === 'novel-editor-field-error') clearNovelEditorError(error);
+    });
 
     form.addEventListener('keydown', (e) => {
         // Если нажат Enter и активный элемент - не textarea
@@ -1342,9 +1529,6 @@ function setupNovelForm() {
             }
         }
     });
-    
-    // Настройка тегов с автодополнением
-    setupTagsInput('tags-input', 'tags-container', STATE.tags);
 }
 
 function fileToBase64(file, maxWidth = 800, quality = 0.8) {
@@ -1402,171 +1586,6 @@ function fileToBase64(file, maxWidth = 800, quality = 0.8) {
     });
 }
 
-function setupCoverPreview() {
-    const coverUrlInput = document.getElementById('cover-url');
-    const coverFileInput = document.getElementById('cover-file');
-    const coverTypeRadios = document.querySelectorAll('input[name="cover-type"]');
-    const removePreviewBtn = document.getElementById('remove-preview');
-
-    // Флаг для отслеживания активной загрузки
-    let currentPreviewAttempt = 0;
-
-    // Переключение типа обложки
-    coverTypeRadios.forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            if (e.target.value === 'url') {
-                coverUrlInput.classList.remove('hidden');
-                coverFileInput.classList.add('hidden');
-            } else {
-                coverUrlInput.classList.add('hidden');
-                coverFileInput.classList.remove('hidden');
-            }
-            hideCoverPreview();
-            currentPreviewAttempt++; // Отменяем предыдущие попытки
-        });
-    });
-
-    // Предпросмотр URL
-    if (coverUrlInput) {
-        coverUrlInput.addEventListener('input', debounce((e) => {
-            const url = e.target.value.trim();
-            
-            // Проверяем, что URL валидный и полный
-            if (!url) {
-                hideCoverPreview();
-                return;
-            }
-            
-            // Базовая проверка валидности URL
-            if (!isValidImageUrl(url)) {
-                hideCoverPreview();
-                return;
-            }
-            
-            // Увеличиваем счетчик попыток
-            currentPreviewAttempt++;
-            const thisAttempt = currentPreviewAttempt;
-            
-            showCoverPreview(url, 'url', '', thisAttempt, currentPreviewAttempt);
-        }, 800)); // Увеличим задержку до 800мс
-    }
-
-    // Предпросмотр файла
-    if (coverFileInput) {
-        coverFileInput.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (file) {
-                if (!file.type.startsWith('image/')) {
-                    showToast('Пожалуйста, выберите изображение', 'error');
-                    hideCoverPreview();
-                    return;
-                }
-                
-                if (file.size > 10 * 1024 * 1024) {
-                    showToast('Файл слишком большой (макс 10MB)', 'error');
-                    hideCoverPreview();
-                    e.target.value = '';
-                    return;
-                }
-
-                try {
-                    const base64 = await fileToBase64(file);
-                    currentPreviewAttempt++;
-                    showCoverPreview(base64, 'file', file.name, currentPreviewAttempt, currentPreviewAttempt);
-                    showToast(`Выбран файл: ${file.name}`, 'info');
-                } catch (error) {
-                    showToast('Ошибка загрузки изображения', 'error');
-                    hideCoverPreview();
-                }
-            } else {
-                hideCoverPreview();
-            }
-        });
-    }
-
-    // Удаление предпросмотра
-    if (removePreviewBtn) {
-        removePreviewBtn.addEventListener('click', () => {
-            hideCoverPreview();
-            if (coverUrlInput) coverUrlInput.value = '';
-            if (coverFileInput) coverFileInput.value = '';
-            currentPreviewAttempt++; // Отменяем текущую попытку
-        });
-    }
-}
-
-function isValidImageUrl(url) {
-    try {
-        const urlObj = new URL(url);
-        // Проверяем протокол
-        if (!['http:', 'https:'].includes(urlObj.protocol)) {
-            return false;
-        }
-        // Опционально: проверка расширения файла
-        const pathname = urlObj.pathname.toLowerCase();
-        const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.svg'];
-        const hasImageExtension = imageExtensions.some(ext => pathname.endsWith(ext));
-        
-        // Разрешаем URL без расширения (могут быть динамические изображения)
-        return true;
-    } catch (e) {
-        return false;
-    }
-}
-
-function showCoverPreview(src, type, filename = '', attemptId, currentAttemptId) {
-    const previewContainer = document.getElementById('cover-preview-container');
-    const previewImage = document.getElementById('cover-preview-image');
-    const previewFilename = document.getElementById('cover-preview-filename');
-
-    if (!previewContainer || !previewImage) return;
-
-    // Очищаем старые обработчики
-    previewImage.onerror = null;
-    previewImage.onload = null;
-
-    previewImage.onerror = () => {
-        // Проверяем, что эта попытка еще актуальна
-        if (attemptId !== currentAttemptId) {
-            return; // Игнорируем устаревшие попытки
-        }
-        
-        // Показываем ошибку только для URL (не для файлов)
-        if (type === 'url') {
-            hideCoverPreview();
-            // Показываем тост только если пользователь уже закончил вводить
-            // (не показываем для промежуточных состояний)
-            showToast('Не удалось загрузить изображение по URL', 'warning', 3000);
-        }
-    };
-
-    previewImage.onload = () => {
-        // Проверяем, что эта попытка еще актуальна
-        if (attemptId !== currentAttemptId) {
-            return; // Игнорируем устаревшие попытки
-        }
-        
-        previewContainer.classList.remove('hidden');
-        if (previewFilename) {
-            previewFilename.textContent = filename || (type === 'url' ? 'Обложка по URL' : 'Обложка');
-        }
-    };
-
-    previewImage.src = src;
-}
-
-function hideCoverPreview() {
-    const previewContainer = document.getElementById('cover-preview-container');
-    const previewImage = document.getElementById('cover-preview-image');
-    
-    if (previewContainer) previewContainer.classList.add('hidden');
-    if (previewImage) {
-        previewImage.onerror = null;
-        previewImage.onload = null;
-        previewImage.src = '';
-    }
-}
-
 function debounce(func, wait) {
     let timeout;
     return function executedFunction(...args) {
@@ -1581,6 +1600,8 @@ function debounce(func, wait) {
 
 async function handleNovelSubmit(e) {
     e.preventDefault();
+    const form = e.currentTarget;
+    if (!validateNovelEditorForm(form)) return;
 
     if (STATE.isSubmittingNovel) {
         showToast('Подождите, идёт отправка...', 'warning');
@@ -1588,15 +1609,21 @@ async function handleNovelSubmit(e) {
     }
 
     STATE.isSubmittingNovel = true;
-    showLoading(true, { title: 'Сохранение новеллы', description: 'Обработка данных...', progress: true });
+    showLoading(true, {
+        variant: 'novel-editor',
+        title: 'Сохраняем новеллу',
+        description: 'Подготавливаем данные…',
+        progress: true
+    });
 
-    const form = e.target;
     const novelData = {};
     const formData = new FormData(form);
+    formData.delete('novel-permission-role');
+    if (formData.get('novel_id')) formData.delete('access_type');
     formData.forEach((value, key) => { novelData[key] = value; });
 
     novelData.is_personal = form.querySelector('#is-personal-novel')?.checked || false;
-    novelData.tags = Array.from(document.getElementById('tags-container').querySelectorAll('.selected-tag')).map(tag => tag.dataset.value);
+    novelData.tags = Array.from(form.querySelectorAll('#tags-container input:checked'), tag => tag.value);
 
     const coverType = document.querySelector('input[name="cover-type"]:checked')?.value;
     const coverFile = document.getElementById('cover-file');
@@ -1655,52 +1682,6 @@ async function handleNovelSubmit(e) {
         showLoading(false); // Прячем оверлей загрузки
     }
     // `finally` блок больше не нужен, т.к. мы уходим на перезагрузку.
-}
-
-function setupTagsInput(inputId, containerId, availableItems = []) {
-    const input = document.getElementById(inputId);
-    const container = document.getElementById(containerId);
-
-    if (!input || !container) {
-        return; // Просто выходим, если элементы не найдены
-    }
-
-    // Используем 'keydown'
-    input.addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') {
-            e.preventDefault(); // Предотвращаем стандартное поведение Enter
-            const value = this.value.trim();
-            if (value) {
-                addTag(value, container); // Добавляем плашку
-                this.value = '';         // Очищаем поле
-            }
-        }
-    });
-}
-
-function addTag(value, container) {
-    // Проверяем на дубликат
-    const existing = Array.from(container.querySelectorAll('.selected-tag'))
-        .find(tag => tag.dataset.value === value);
-    
-    if (existing) {
-        showToast('Уже добавлено', 'warning');
-        return;
-    }
-    
-    const tag = document.createElement('span');
-    tag.className = 'selected-tag';
-    tag.dataset.value = value;
-    tag.innerHTML = `
-        ${escapeHtml(value)} 
-        <button type="button" onclick="removeTag(this)" class="remove-tag-btn">×</button>
-    `;
-    
-    container.appendChild(tag);
-}
-
-function removeTag(button) {
-    button.parentElement.remove();
 }
 
 async function checkNovelExists(title, author, excludeId = null) {
@@ -1791,7 +1772,7 @@ function handleDeleteNovel(novelId) {
 
 async function deleteNovel(novelId, permanent = false) {
     const loadingTitle = permanent ? 'Полное удаление...' : 'Перемещение в корзину...';
-    showLoading(true, { title: loadingTitle });
+    showLoading(true, { title: loadingTitle, variant: document.querySelector('.novel-editor-page') ? 'novel-editor' : undefined });
     
     try {
         const response = await apiPostRequest('deleteNovel', { 
@@ -1827,27 +1808,45 @@ function handleErrorNovelClick(novelId) {
     );
 }
 
+const NOVEL_PERMISSION_ROLES = [
+    { value: 'read', label: 'Читатель', description: 'Чтение новеллы и глав.', icon: 'book-open' },
+    { value: 'edit', label: 'Редактор', description: 'Работа с новеллой и главами.', icon: 'edit' },
+    { value: 'translate', label: 'Переводчик', description: 'Работа с новеллой и главами.', icon: 'file-text' }
+];
+
 function renderNovelPermissions(novelId, { canView, canGrant, canRevoke }) {
     const revokeBySearch = canRevoke && !canView;
     return `
-        <details class="novel-permissions" data-novel-id="${Number(novelId)}" data-can-revoke="${canRevoke}">
-            <summary>Доступ пользователей</summary>
-            <div class="novel-permissions-body">
-                ${canGrant || revokeBySearch ? `<div class="add-permission-form">
+        <section class="novel-permissions" aria-labelledby="novel-permissions-title" data-novel-id="${Number(novelId)}" data-can-revoke="${canRevoke}">
+            <h2 id="novel-permissions-title">Персональный доступ</h2>
+            ${canGrant || revokeBySearch ? `<div class="add-permission-form">
+                <div class="form-group">
+                    <label for="novel-permission-user">Пользователь</label>
                     <div class="novel-permission-search">
-                        <input type="search" id="novel-permission-user" class="form-input" aria-label="Поиск пользователя" placeholder="Имя или почта" autocomplete="off">
+                        <span class="novel-permission-search-marker">${renderUiIcon('search')}${renderUiIcon('check')}</span>
+                        <input type="search" id="novel-permission-user" class="form-input" placeholder="Ник"
+                            autocomplete="off" spellcheck="false" maxlength="100">
+                        <button type="button" class="novel-permission-clear" aria-label="Очистить поиск" hidden>
+                            ${renderUiIcon('close')}
+                        </button>
                     </div>
-                    ${canGrant ? `<select id="permission-level-select" class="form-select" aria-label="Уровень доступа">
-                        <option value="read">Читатель</option>
-                        <option value="edit">Редактор</option>
-                        <option value="translate">Переводчик</option>
-                    </select>
-                    <button type="button" class="btn btn-primary" onclick="grantUserPermission(${Number(novelId)})">Выдать доступ</button>` : ''}
+                </div>
+                ${canGrant ? `<fieldset class="novel-permission-roles">
+                    <legend>Роль в проекте</legend>
+                    ${renderNovelAccessOptions('novel-permission-role', NOVEL_PERMISSION_ROLES, 'read')}
+                </fieldset>` : ''}
+                <div class="novel-permission-controls">
+                    ${canGrant ? `<button type="button" class="btn novel-permission-grant" onclick="grantUserPermission(${Number(novelId)})" disabled>
+                        ${renderUiIcon('shield')} Выдать доступ
+                    </button>` : ''}
                     ${revokeBySearch ? `<button type="button" class="btn btn-secondary" data-revoke-selected>Отозвать доступ</button>` : ''}
-                </div>` : ''}
-                ${canView ? '<div id="permissions-list" aria-live="polite"></div>' : ''}
-            </div>
-        </details>`;
+                </div>
+            </div>` : ''}
+            ${canView ? `<div class="novel-permission-grants">
+                <h3>Кому выдан доступ</h3>
+                <div id="permissions-list" class="novel-permission-list" aria-live="polite"></div>
+            </div>` : ''}
+        </section>`;
 }
 
 function setupNovelPermissions(novelId) {
@@ -1865,95 +1864,179 @@ function setupNovelPermissions(novelId) {
     const list = panel.querySelector('#permissions-list');
     if (!list) return;
     let requested = false;
-    panel.addEventListener('toggle', async () => {
-        if (!panel.open || requested) return;
+    return async () => {
+        if (requested) return;
         requested = true;
         list.textContent = 'Загружаем доступы…';
         requested = await loadNovelPermissions(novelId);
-    });
+    };
 }
 
 function setupUserSearchAutocomplete(searchInput, novelId) {
     const searchField = searchInput.parentElement;
+    const clear = searchField.querySelector('.novel-permission-clear');
+    const grant = searchField.closest('.add-permission-form').querySelector('.novel-permission-grant');
 
     let autocompleteList = null;
     let debounceTimer = null;
+    let searchRevision = 0;
+
+    const dismiss = () => {
+        autocompleteList?.remove();
+        autocompleteList = null;
+    };
+
+    const openResults = () => {
+        dismiss();
+        autocompleteList = document.createElement('div');
+        autocompleteList.className = 'autocomplete-list';
+        searchField.appendChild(autocompleteList);
+        return autocompleteList;
+    };
+
+    const showSearchMessage = message => {
+        const list = openResults();
+        const status = document.createElement('p');
+        status.className = 'novel-permission-search-empty';
+        status.textContent = message;
+        status.setAttribute('role', 'status');
+        list.appendChild(status);
+        return list;
+    };
+
+    function resetSearch() {
+        searchRevision++;
+        dismiss();
+        clearTimeout(debounceTimer);
+        searchField.classList.remove('is-searching');
+    }
 
     searchInput.addEventListener('input', function() {
         const query = this.value.trim();
+        resetSearch();
+        const revision = searchRevision;
         delete this.dataset.userId;
 
-        if (autocompleteList) {
-            autocompleteList.remove();
-            autocompleteList = null;
-        }
-        if (debounceTimer) clearTimeout(debounceTimer);
+        clear.hidden = !this.value;
+        if (grant) grant.disabled = query.length < 2;
         if (query.length < 2) return;
 
+        showSearchMessage('Ищем по нику…');
+        searchField.classList.add('is-searching');
+
+        const isCurrentSearch = () => revision === searchRevision && searchField.contains(document.activeElement);
         debounceTimer = setTimeout(async () => {
             try {
-                // Используем API для поиска пользователей
                 const response = await apiRequest('searchUserForPermission', { query, novelId });
-                if (searchInput.value.trim() !== query || !searchField.contains(document.activeElement)) return;
-                if (!response.success || response.users.length === 0) return;
+                if (!isCurrentSearch()) return;
+                if (!response.success) throw new Error(response.error);
 
-                autocompleteList = document.createElement('div');
-                autocompleteList.className = 'autocomplete-list'; // Используем тот же класс
+                if (response.users.length === 0) {
+                    showSearchMessage('Такой ник не найден.');
+                    return;
+                }
 
+                const list = openResults();
+                const highlightQuery = query.toLocaleLowerCase('ru');
                 response.users.forEach(user => {
                     const item = document.createElement('button');
                     item.type = 'button';
                     item.className = 'autocomplete-item';
-                    item.innerHTML = `
-                        <div class="autocomplete-title">${highlightMatch(user.username, query)}</div>
-                        ${user.email ? `<div class="autocomplete-author">${highlightMatch(user.email, query)}</div>` : ''}
-                    `;
+                    item.innerHTML = `${renderNovelPermissionAvatar(user.username, user.avatar_url)}
+                        <span class="autocomplete-title">${highlightMatch(user.username, highlightQuery)}</span>`;
                     item.addEventListener('click', () => {
-                        searchInput.value = user.email || user.username; // Подставляем email или имя
+                        searchInput.value = user.username;
                         searchInput.dataset.userId = user.user_id;
-                        if (autocompleteList) autocompleteList.remove();
-                        autocompleteList = null;
+                        searchInput.focus();
+                        dismiss();
                     });
-                    autocompleteList.appendChild(item);
+                    list.appendChild(item);
                 });
 
-                searchInput.parentElement.appendChild(autocompleteList); // Добавляем список
-
             } catch (error) {
+                if (!isCurrentSearch()) return;
                 console.error('Ошибка автодополнения пользователей:', error);
+                const list = showSearchMessage('Подсказки временно недоступны.');
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'btn btn-ghost novel-permission-search-retry';
+                retry.textContent = 'Повторить поиск';
+                retry.addEventListener('click', () => {
+                    searchInput.focus();
+                    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+                list.appendChild(retry);
+            } finally {
+                if (revision === searchRevision) searchField.classList.remove('is-searching');
             }
-        }, 300);
+        }, 140);
+    });
+
+    clear.addEventListener('click', () => {
+        searchInput.focus();
+        searchInput.value = '';
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
     searchField.addEventListener('focusout', event => {
-        if (!searchField.contains(event.relatedTarget) && autocompleteList) {
-            autocompleteList.remove();
-            autocompleteList = null;
+        if (!searchField.contains(event.relatedTarget)) resetSearch();
+    });
+
+    searchField.addEventListener('keydown', event => {
+        if (!autocompleteList) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            searchInput.focus();
+            resetSearch();
+            return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            const items = Array.from(autocompleteList.querySelectorAll('button'));
+            if (!items.length) return;
+            const index = items.indexOf(event.target);
+            const next = event.key === 'ArrowDown' ? Math.min(index + 1, items.length - 1) : index - 1;
+            event.preventDefault();
+            (items[next] || searchInput).focus();
         }
     });
 }
 
+function renderNovelPermissionAvatar(username, avatarUrl) {
+    const initial = Array.from(username.trim().toUpperCase())[0] || '·';
+    let image = '';
+    if (avatarUrl) {
+        try {
+            const url = new URL(avatarUrl);
+            if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
+                image = `<img src="${catalogAttribute(url.href)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"
+                    onload="this.classList.add('is-loaded')">`;
+            }
+        } catch {
+            // Некорректная ссылка оставляет буквенную заглушку.
+        }
+    }
+    return `<span class="novel-permission-avatar" aria-hidden="true">${image}<span>${escapeHtml(initial)}</span></span>`;
+}
+
 async function grantUserPermission(novelId) {
     const input = document.getElementById('novel-permission-user');
-    const permissionSelect = document.getElementById('permission-level-select');
     const query = input.value.trim();
-    const permission = permissionSelect.value;
+    const permission = document.querySelector('.novel-permission-roles input:checked').value;
 
     if (!query) {
-        showToast('Введите имя или email пользователя', 'warning');
+        showToast('Введите ник пользователя', 'warning');
         return;
     }
 
-    showLoading(true, { title: 'Поиск пользователя...' });
+    showLoading(true, { variant: 'novel-editor', title: 'Выдаём доступ' });
     try {
         let targetUserId = input.dataset.userId;
         if (!targetUserId) {
             const searchResponse = await apiRequest('searchUserForPermission', { query, novelId });
             if (!searchResponse.success) throw new Error(searchResponse.error);
             const normalized = query.toLowerCase();
-            const matches = searchResponse.users.filter(user =>
-                user.username.toLowerCase() === normalized || user.exact_email || user.email?.toLowerCase() === normalized);
-            if (matches.length !== 1) throw new Error('Выберите пользователя из подсказок или введите точное имя или адрес почты');
+            const matches = searchResponse.users.filter(user => user.username.toLowerCase() === normalized);
+            if (matches.length !== 1) throw new Error('Выберите пользователя из подсказок или введите точный ник');
             targetUserId = matches[0].user_id;
         }
 
@@ -1968,7 +2051,7 @@ async function grantUserPermission(novelId) {
         showToast('Доступ выдан', 'success');
         loadNovelPermissions(novelId);
         input.value = '';
-        delete input.dataset.userId;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
 
     } catch (error) {
         showToast('Ошибка: ' + error.message, 'error');
@@ -1986,16 +2069,21 @@ async function loadNovelPermissions(novelId) {
         if (!listContainer.isConnected) return false;
 
         if (response.permissions.length === 0) {
-            listContainer.innerHTML = '<p class="text-muted">Вы еще никому не выдали доступ.</p>';
+            listContainer.textContent = 'Пока никому не выдан доступ.';
             return true;
         }
 
-        listContainer.innerHTML = response.permissions.map(p => `
-            <div class="permission-item">
-                <span>${escapeHtml(p.username)} (${escapeHtml(p.email || 'нет email')}) · ${escapeHtml({ read: 'Читатель', edit: 'Редактор', translate: 'Переводчик' }[p.permission] || p.permission)}</span>
-                ${listContainer.closest('.novel-permissions').dataset.canRevoke === 'true' ? `<button type="button" class="btn btn-sm btn-secondary" onclick="revokeUserPermission(${Number(novelId)}, ${Number(p.user_id)})">Отозвать</button>` : ''}
-            </div>
-        `).join('');
+        const canRevoke = listContainer.closest('.novel-permissions').dataset.canRevoke === 'true';
+        listContainer.innerHTML = `<ul class="novel-permission-members">${response.permissions.map(p => `
+            <li class="novel-permission-member">
+                ${renderNovelPermissionAvatar(p.username, p.avatar_url)}
+                <span class="novel-permission-identity">
+                    <strong>${escapeHtml(p.username)}</strong>
+                </span>
+                <span class="novel-permission-role">${escapeHtml(NOVEL_PERMISSION_ROLES.find(role => role.value === p.permission)?.label || p.permission)}</span>
+                ${canRevoke ? `<button type="button" class="btn btn-ghost" onclick="revokeUserPermission(${Number(novelId)}, ${Number(p.user_id)})"
+                    aria-label="Отозвать доступ у ${catalogAttribute(p.username)}">Отозвать</button>` : ''}
+            </li>`).join('')}</ul>`;
         return true;
 
     } catch (error) {
@@ -2006,7 +2094,7 @@ async function loadNovelPermissions(novelId) {
 
 async function revokeUserPermission(novelId, userId) {
     showConfirmModal('Отозвать доступ?', 'Вы уверены?', async () => {
-        showLoading(true, { title: 'Отзыв доступа...' });
+        showLoading(true, { variant: 'novel-editor', title: 'Отзываем доступ' });
         try {
             const response = await apiPostRequest('revokePermission', { novelId, targetUserId: userId });
             if (!response.success) throw new Error(response.error);

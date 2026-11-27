@@ -23,6 +23,7 @@ import {
   markNotificationReadDirect,
   createNovelDirect,
   updateNovelDirect,
+  setNovelVisibilityDirect,
   createAuthorSubmissionDirect,
   deleteAvatarDirect,
   deleteNovelDirect,
@@ -38,6 +39,70 @@ import {
   setNovelDetailsLayoutDirect,
   setUserBlockedDirect
 } from './server.js';
+
+test('удаление в общем глоссарии проверяет права, область термина и подтверждённые подтемы', async () => {
+  const writes = [];
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    fetchImpl: async () => Response.json([{ expires_at: '2099-01-01', users: { user_id: 2, role: 'admin' } }]),
+    forwardAction: () => assert.fail('Действие должно обрабатываться локально'),
+    dbRequest: async (table, query, { method, body }) => {
+      writes.push({ table, query, method, body });
+      return table === 'glossary_terms' ? [{ term_id: 42 }] : true;
+    }
+  };
+  for (const [action, data] of [
+    ['deleteCommonGlossaryTerm', { term_id: 42 }],
+    ['deleteCommonGlossaryTopic', { topic_id: 8, child_ids: [9] }]
+  ]) {
+    assert.equal((await runMutationAction(action, data, options)).success, false);
+    assert.equal((await runMutationAction(action, { ...data, session_token: 'test' }, options)).success, true);
+  }
+  assert.deepEqual(writes, [
+    { table: 'glossary_terms', query: { term_id: 'eq.42', novel_id: 'is.null', select: 'term_id' }, method: 'DELETE', body: undefined },
+    { table: 'rpc/delete_common_glossary_topic', query: {}, method: 'POST', body: { p_topic_id: '8', p_child_ids: ['9'] } }
+  ]);
+});
+
+test('права редактора глоссария и удаления учитывают роль и персональные исключения за одно чтение сессии', async () => {
+  const accounts = [
+    { role: 'owner', permissions: {}, edit: true, remove: true },
+    { role: 'admin', permissions: {}, edit: true, remove: true },
+    { role: 'admin', permissions: { manage_common_glossary: false }, edit: false, remove: false },
+    { role: 'admin', permissions: { delete_common_glossary: false }, edit: true, remove: false },
+    { role: 'creator', permissions: { manage_common_glossary: true }, edit: true, remove: false },
+    { role: 'reader', permissions: { delete_common_glossary: true }, edit: false, remove: false },
+    { role: 'reader', permissions: { manage_common_glossary: true, delete_common_glossary: true }, edit: true, remove: true }
+  ];
+  for (const { role, permissions, edit, remove } of accounts) {
+    for (const [action, data, allowed] of [
+      ['saveCommonGlossaryTerm', { term: 'Ци', definition: 'Энергия' }, edit],
+      ['saveCommonGlossaryTopic', { title: 'Мир' }, edit],
+      ['deleteCommonGlossaryTerm', { term_id: 1 }, remove],
+      ['deleteCommonGlossaryTopic', { topic_id: 1, child_ids: [] }, remove]
+    ]) {
+      let reads = 0;
+      let writes = 0;
+      const result = await handleDirectMutation(action, { ...data, session_token: 'test' }, {
+        config: { configured: true, url: 'https://example.invalid', key: 'test' },
+        fetchImpl: async url => {
+          assert.match(url.pathname, /\/sessions$/);
+          assert.match(url.searchParams.get('select'), /user_permission_overrides\(permissions\)/);
+          reads++;
+          return Response.json([{ expires_at: '2099-01-01', users: { user_id: 12, role, user_permission_overrides: { permissions } } }]);
+        },
+        dbRequest: async table => {
+          writes++;
+          if (table === 'rpc/delete_common_glossary_topic') return true;
+          return table === 'glossary_terms' ? [{ term_id: 1 }] : [{ topic_id: 1 }];
+        }
+      });
+      assert.equal(result.success, allowed, `${action}, ${role}, ${JSON.stringify(permissions)}`);
+      assert.equal(reads, 1);
+      assert.equal(writes, Number(allowed));
+    }
+  }
+});
 
 test('обзор считает выпущенные главы за неделю отдельным запросом без ограничения ленты', async () => {
   const weekly = {};
@@ -2239,6 +2304,49 @@ test('персональные запреты на чтение и действ�
   assert.equal((await query('getNovel')).success, false);
 });
 
+test('персональные доступы ищут по нику и не раскрывают почту', async () => {
+  const user = {
+    user_id: 12, username: 'Редактор_12', email: 'private@example.invalid', avatar_url: 'https://images.example.invalid/avatar.png'
+  };
+  const lookups = [];
+  const options = {
+    config: { configured: true, url: 'https://test.supabase.co', key: 'test' },
+    fetchImpl: async url => {
+      const table = url.pathname.split('/').at(-1);
+      if (table === 'sessions') {
+        return Response.json([{ expires_at: new Date(Date.now() + 60000).toISOString(), users: { user_id: 5, role: 'creator' } }]);
+      }
+      if (table === 'novels') return Response.json([{ novel_id: 8, creator_id: 5, access_type: 'private' }]);
+      if (table === 'novel_permissions') {
+        assert.doesNotMatch(url.searchParams.get('select'), /email/);
+        return Response.json([{ user_id: user.user_id, permission: 'edit', users: user }]);
+      }
+      if (table === 'users') {
+        assert.equal(url.searchParams.has('email'), false);
+        assert.equal(url.searchParams.get('select'), 'user_id,username,avatar_url');
+        const query = url.searchParams.get('username');
+        lookups.push(query);
+        return Response.json(query.includes('Редактор') ? [user] : []);
+      }
+      return Response.json([]);
+    }
+  };
+  const query = (action, params = {}) => handleDirectQuery(action, { ...params, novelId: 8, session_token: 'test-session' }, options);
+
+  const list = await query('getNovelPermissions');
+  assert.equal(list.success, true);
+  assert.equal(list.permissions[0].username, user.username);
+  assert.equal(list.permissions[0].avatar_url, user.avatar_url);
+  assert.equal('email' in list.permissions[0], false);
+  for (const nick of ['Редактор', user.username]) {
+    assert.deepEqual(await query('searchUserForPermission', { query: nick }), {
+      success: true, users: [{ user_id: user.user_id, username: user.username, avatar_url: user.avatar_url }]
+    });
+  }
+  assert.deepEqual(await query('searchUserForPermission', { query: user.email }), { success: true, users: [] });
+  assert.deepEqual(lookups, ['ilike.*Редактор*', 'eq.Редактор_12', 'ilike.*private@example.invalid*']);
+});
+
 test('link-only новелла не открывается по числовому ID', async () => {
   const fetchImpl = async () => new Response(JSON.stringify([{
     novel_id: 8,
@@ -2375,8 +2483,35 @@ test('публичный дубль нельзя получить сменой �
     if (access === 'public') {
       assert.equal(writes.length, 0);
       assert.match(result.error, /обратитесь к администрации/);
-    } else assert.equal(writes[0].body.access_type, access || 'private');
+    } else assert.equal(writes[0].body.access_type, access);
   }
+});
+
+test('автосохранение видимости меняет только доступ и не публикует дубликат', async () => {
+  const user = { user_id: 9, role: 'creator' };
+  const novel = { novel_id: 7, title: 'Книга', creator_id: 9, access_type: 'private', novel_authors: [{ authors: { name: 'Автор' } }] };
+  const writes = [];
+  const options = {
+    dbRequest: async (table, query, request) => {
+      if (request.method) {
+        writes.push({ table, query, patch: request.body });
+        return [{ access_type: request.body.access_type }];
+      }
+      if (table === 'novels') return [novel];
+      if (table === 'authors') return [{ author_id: 3 }];
+      if (table === 'novel_authors') return [{ novel_id: 8 }];
+      throw new Error(`Unexpected table: ${table}`);
+    }
+  };
+  const setVisibility = (access_type, actor = user) => setNovelVisibilityDirect({ novel_id: 7, access_type, title: 'Не сохранять' }, actor, options);
+  assert.equal((await setVisibility('public')).success, false);
+  assert.equal((await setVisibility('link_only', { ...user, permission_overrides: { change_novel_visibility: false } })).success, false);
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await setVisibility('link_only'), { success: true, access_type: 'link_only' });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].table, 'novels');
+  assert.deepEqual(writes[0].query, { novel_id: 'eq.7', select: 'access_type' });
+  assert.deepEqual(Object.keys(writes[0].patch).sort(), ['access_type', 'updated_at']);
 });
 
 test('читатель не обходит запрет создания прямым запросом к серверу', async () => {

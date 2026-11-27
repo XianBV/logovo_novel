@@ -7,7 +7,7 @@ console.log('📦 navigation.js загружен');
 
 const PAGE_TITLES = new Map([
     ['home', 'Каталог'], ['catalog', 'Каталог'], ['novel-details', 'Новелла'],
-    ['novel-glossary', 'Глоссарий'], ['chapter-read', 'Чтение главы'], ['author', 'Автор'],
+    ['glossary', 'Общий глоссарий'], ['novel-glossary', 'Глоссарий'], ['chapter-read', 'Чтение главы'], ['author', 'Автор'],
     ['creator', 'Создатель'], ['profile', 'Профиль'], ['profile-settings', 'Настройки профиля'],
     ['add-novel', 'Добавление новеллы'], ['edit-novel', 'Редактирование новеллы'],
     ['add-chapter', 'Добавление главы'], ['edit-chapter', 'Редактирование главы'],
@@ -39,6 +39,10 @@ function goBackInHistory() {
 
 function isCatalogRoute(page) {
     return page === 'home' || page === 'catalog';
+}
+
+function isNovelEditorPage(page) {
+    return page === 'add-novel' || page === 'edit-novel';
 }
 
 function navigateTo(page, params = {}, options = {}) {
@@ -176,6 +180,7 @@ async function renderPageContent(page, params = {}, options = {}) {
     const isChapterEditorPage = chapterEditorPages.includes(page);
     document.body.classList.toggle('chapter-editor-page-open', isChapterEditorPage);
     document.body.classList.toggle('profile-page-open', page === 'profile');
+    document.body.classList.toggle('common-glossary-page-open', page === 'glossary');
 
     const mainHeader = document.getElementById('main-header');
     if (mainHeader) {
@@ -201,11 +206,15 @@ async function renderPageContent(page, params = {}, options = {}) {
         if (pageViewContainer) {
             pageViewContainer.style.display = 'block';
             if (page === 'admin') showAdminStartup(pageViewContainer);
+            else if (isNovelEditorPage(page)) showNovelEditorStartup(pageViewContainer);
             else pageViewContainer.innerHTML = renderBookLoadingMarkup();
         }
     }
     if (document.documentElement.dataset?.adminBoot !== undefined) {
         document.documentElement.removeAttribute('data-admin-boot');
+    }
+    if (document.documentElement.dataset?.novelEditorBoot !== undefined) {
+        document.documentElement.removeAttribute('data-novel-editor-boot');
     }
 
     const needsCatalogData = (
@@ -290,6 +299,10 @@ async function renderPageContent(page, params = {}, options = {}) {
                 
             case 'novel-details':
                 if (params.id) await renderNovelDetailsPage(params.id);
+                break;
+
+            case 'glossary':
+                await renderCommonGlossaryPage(params);
                 break;
 
             case 'novel-glossary':
@@ -448,6 +461,17 @@ function getBreadcrumbs(page, params = {}) {
             breadcrumbs += ` <span aria-hidden="true">›</span> <span class="novel-crumb" aria-current="page">${title}</span>`;
             break;
         }
+        case 'glossary': {
+            const { topic, parent, entryTitle, index } = params;
+            const divider = ' <span aria-hidden="true">›</span> ';
+            breadcrumbs = '<a href="?page=home" onclick="handleLinkClick(event)">Главная</a>';
+            if (topic || entryTitle || index) breadcrumbs += `${divider}<a href="?page=glossary" onclick="handleLinkClick(event)">Глоссарий</a>`;
+            if (index && entryTitle) breadcrumbs += `${divider}<a href="?page=glossary&amp;view=index" onclick="handleLinkClick(event)">Все термины</a>`;
+            if (parent) breadcrumbs += `${divider}<a href="?page=glossary&amp;topic=${encodeURIComponent(parent.topic_id)}" onclick="handleLinkClick(event)">${escapeHtml(parent.title)}</a>`;
+            if (topic && entryTitle) breadcrumbs += `${divider}<a href="?page=glossary&amp;topic=${encodeURIComponent(topic.topic_id)}" onclick="handleLinkClick(event)">${escapeHtml(topic.title)}</a>`;
+            breadcrumbs += `${divider}<span aria-current="page">${escapeHtml(entryTitle || topic?.title || (index ? 'Все термины' : 'Глоссарий'))}</span>`;
+            return `<nav class="breadcrumbs common-glossary-crumbs" aria-label="Хлебные крошки">${breadcrumbs}</nav>`;
+        }
         case 'novel-glossary':
             breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
             breadcrumbs += ' <span>›</span> <span>Глоссарий</span>';
@@ -482,7 +506,7 @@ function getBreadcrumbs(page, params = {}) {
             break;
         case 'edit-novel':
             // ✨ ИСПРАВЛЕНО:
-            breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${params.id}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
             breadcrumbs += ` <span>›</span> <span>Редактирование</span>`;
             break;
         case 'author': {

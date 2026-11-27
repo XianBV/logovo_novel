@@ -190,6 +190,8 @@ function restoreSortPreference() {
 
 async function initializeApp() {
     if (STATE.isInitialized) return;
+    const year = new Date().getFullYear();
+    document.getElementById('footer-year-range').textContent = year > 2025 ? `–${year}` : '';
     const telegramReturn = typeof captureTelegramReturn === 'function' ? captureTelegramReturn() : null;
     if (telegramReturn && await telegramReturn) return;
 
@@ -246,6 +248,8 @@ async function initializeApp() {
                     pageContainer.innerHTML = '';
                 } else if (page === 'admin') {
                     showAdminStartup(pageContainer);
+                } else if (isNovelEditorPage(page)) {
+                    if (!pageContainer.querySelector('.novel-editor-startup')) pageContainer.innerHTML = renderNovelEditorLoading();
                 } else {
                     // Для всех остальных страниц (детали, профиль и т.д.)
                     // показываем заглушку-книгу, как и раньше.

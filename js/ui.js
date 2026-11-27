@@ -202,6 +202,8 @@ function hideSection(id) {
 function showLoading(show, options = {}) {
     const overlay = document.getElementById('loading-overlay');
     if (!overlay) return;
+    const novelEditor = show && options.variant === 'novel-editor';
+    overlay.classList.toggle('novel-editor-loading-mode', novelEditor);
 
     // Показываем/скрываем сам оверлей (темный фон)
     overlay.style.display = show ? 'flex' : 'none';
@@ -227,8 +229,8 @@ function showLoading(show, options = {}) {
             // ПОКАЗЫВАЕМ СТАНДАРТНОЕ ОКНО
             overlay.classList.remove('custom-animation-mode'); // Убираем класс кастомной анимации
             overlay.innerHTML = `
-                <div class="loading-box">
-                    <div class="loading-spinner-large"></div>
+                <div class="loading-box"${novelEditor ? ' role="status" aria-live="polite"' : ''}>
+                    ${novelEditor ? `<span class="novel-editor-loader-icon" aria-hidden="true">${renderUiIcon('edit')}</span>` : '<div class="loading-spinner-large"></div>'}
                     <h3 id="loading-title">${options.title || 'Загрузка...'}</h3>
                     <p id="loading-description">${options.description || ''}</p>
                     ${options.progress ? `
@@ -236,8 +238,8 @@ function showLoading(show, options = {}) {
                             <div class="progress-bar">
                                 <div class="progress-fill" id="progress-fill" style="width: 0%;"></div>
                             </div>
-                            <span id="progress-text">0%</span>
-                        </div>` : ''}
+                            ${novelEditor ? '' : '<span id="progress-text">0%</span>'}
+                        </div>` : novelEditor ? '<div class="novel-editor-loading-track" aria-hidden="true"></div>' : ''}
                 </div>
             `;
             // Обновляем прогресс, если нужно

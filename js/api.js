@@ -24,6 +24,7 @@ const NORMAL_GET_ACTIONS = new Set([
     'getNextChapterNumber',
     'checkChapterNumber',
     'getTags',
+    'getCommonGlossary',
     'searchAuthors',
     'getAuthor',
     'getAuthorSeries',
