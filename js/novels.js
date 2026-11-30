@@ -682,7 +682,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     const tagsHtml = novel.tags?.map(t => `
         <span class="tag-badge clickable"
             data-description="${t.description ? escapeHtml(t.description) : ''}"
-            onclick="filterByTag('${escapeHtml(t.name)}')">
+            onclick="filterByTag(${inlineStringArgument(t.name)})">
             ${escapeHtml(t.name)}
         </span>
     `).join('') || '';

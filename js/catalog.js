@@ -201,6 +201,10 @@ function catalogAttribute(value) {
     return escapeHtml(String(value ?? '')).replaceAll('"', '&quot;');
 }
 
+function inlineStringArgument(value) {
+    return catalogAttribute(JSON.stringify(String(value ?? '')));
+}
+
 const NOVEL_LANGUAGE_CODES = new Map([
     ['Китайский', 'ZH'],
     ['Корейский', 'KO'],

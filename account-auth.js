@@ -75,6 +75,25 @@ function accountConfig(options) {
   return options.accountEmailConfig || getAccountEmailConfig(options.env || process.env);
 }
 
+function passwordResetSite(config, options) {
+  const surface = options.accountEmailSurface;
+  if (!surface) return config.siteUrl;
+  if (surface.hosted) {
+    return !surface.origin || surface.origin === config.siteUrl.origin ? config.siteUrl : null;
+  }
+
+  const localSites = ['127.0.0.1', 'localhost'].map(host => new URL(`http://${host}:${surface.port}`));
+  const localHost = localSites.some(site => site.host === surface.host);
+  const localSite = localSites.find(site => site.host === surface.host && (!surface.origin || site.origin === surface.origin));
+  if (localSite) return localSite;
+  try {
+    const demo = new URL((options.env || process.env).AUTH_DEMO_SITE_URL || '');
+    if (demo.protocol === 'https:' && !demo.username && !demo.password && !demo.search && !demo.hash &&
+        surface.origin === demo.origin && (surface.host === demo.host || localHost)) return demo;
+  } catch {}
+  return null;
+}
+
 const mailAvailabilityCache = new Map();
 function mailAvailabilityKey(config) {
   return `${config.relayUrl}:${accountTokenHash(config.relaySecret || '')}`;
@@ -150,8 +169,14 @@ export async function sendAccountEmail({ to, purpose, token, code, confirmationI
 
 export async function requestAccountEmail(purpose, email, options = {}) {
   const db = options.dbRequest;
-  const config = accountConfig(options);
+  let config = accountConfig(options);
   if (!config.configured) return { success: false, code: 'EMAIL_NOT_CONFIGURED', error: 'Письма ещё не подключены. Восстановление и подтверждение почты пока недоступны.' };
+  if (purpose === 'password_reset') {
+    const siteUrl = passwordResetSite(config, options);
+    if (!siteUrl) return { success: false, code: 'RESET_ORIGIN_UNAVAILABLE', error: 'Для этого адреса сайта восстановление пароля не настроено.' };
+    config = { ...config, siteUrl };
+    options = { ...options, accountEmailConfig: config };
+  }
   const address = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address.length > 254) return { success: false, error: 'Укажите корректный email' };
   const availability = await getAccountMailAvailability(options);

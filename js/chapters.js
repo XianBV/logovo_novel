@@ -654,10 +654,10 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     if (canEdit && STATE.isChapterEditMode) {
         // РЕЖИМ РЕДАКТИРОВАНИЯ: Показываем кнопки "Edit" и "Delete"
         actionsHtml = `
-            <button class="btn btn-sm btn-icon" title="Редактировать" onclick="event.stopPropagation(); navigateTo('edit-chapter', {novel: '${escapeHtml(chapterNovelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}'})">
+            <button class="btn btn-sm btn-icon" title="Редактировать" onclick="event.stopPropagation(); navigateTo('edit-chapter', {novel: ${inlineStringArgument(chapterNovelReference)}, chapter: ${inlineStringArgument(chapter.chapter_number)}})">
                 ${renderUiIcon('edit')}
             </button>
-            <button class="btn btn-sm btn-icon btn-danger" title="Удалить" onclick="event.stopPropagation(); handleDeleteChapter('${chapter.chapter_id}', '${escapeHtml(chapter.chapter_title)}')">
+            <button class="btn btn-sm btn-icon btn-danger" title="Удалить" onclick="event.stopPropagation(); handleDeleteChapter(${inlineStringArgument(chapter.chapter_id)}, ${inlineStringArgument(chapter.chapter_title)})">
                 ${renderUiIcon('trash')}
             </button>
         `;
@@ -802,7 +802,7 @@ async function renderChapterManagerPage(novelReference) {
                 <header class="chapter-manager-heading">
                     <h1 class="visually-hidden">Управление главами новеллы «${escapeHtml(novel.title)}»</h1>
                     <div class="chapter-manager-heading-actions">
-                        <button class="btn btn-secondary" onclick="navigateTo('novel-details', {id: '${escapeHtml(canonicalReference)}'})">
+                        <button class="btn btn-secondary" onclick="navigateTo('novel-details', {id: ${inlineStringArgument(canonicalReference)}})">
                             К новелле
                         </button>
                         ${canAdd ? `<button class="btn btn-primary" onclick="navigateTo('add-chapter', {novelId: '${novel.novel_id}', returnTo: 'manage-chapters'})">
@@ -866,14 +866,14 @@ function renderChapterManagerRows(chapters, novelReference, { canEdit, canDelete
                 <div class="chapter-manager-number">${escapeHtml(chapter.chapter_number)}</div>
                 <div class="chapter-manager-main">
                     <h2>
-                        ${canEdit ? `<button type="button" class="chapter-manager-title-link" onclick="navigateTo('edit-chapter', {novel: '${escapeHtml(novelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}', returnTo: 'manage-chapters'})">
+                        ${canEdit ? `<button type="button" class="chapter-manager-title-link" onclick="navigateTo('edit-chapter', {novel: ${inlineStringArgument(novelReference)}, chapter: ${inlineStringArgument(chapter.chapter_number)}, returnTo: 'manage-chapters'})">
                             ${title}
                         </button>` : title}
                     </h2>
                     <p>${escapeHtml(volumeLabel)} · ${formatNumber(chapter.word_count || 0)} слов · ${updatedAt}</p>
                 </div>
                 <div class="chapter-manager-row-actions">
-                    ${canEdit ? `<button class="btn btn-secondary btn-icon" title="Редактировать главу" aria-label="Редактировать главу" onclick="navigateTo('edit-chapter', {novel: '${escapeHtml(novelReference)}', chapter: '${escapeHtml(chapter.chapter_number)}', returnTo: 'manage-chapters'})">
+                    ${canEdit ? `<button class="btn btn-secondary btn-icon" title="Редактировать главу" aria-label="Редактировать главу" onclick="navigateTo('edit-chapter', {novel: ${inlineStringArgument(novelReference)}, chapter: ${inlineStringArgument(chapter.chapter_number)}, returnTo: 'manage-chapters'})">
                         ${renderUiIcon('edit')}
                     </button>` : ''}
                     ${canDelete ? `<button class="btn btn-danger btn-icon" title="Удалить главу" aria-label="Удалить главу" onclick="confirmManagedChapterDeletion(['${chapter.chapter_id}'], true)">

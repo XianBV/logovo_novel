@@ -379,16 +379,16 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
         if (Array.isArray(tags)) {
             if (tags.length > 0) {
                  tagsHtml = tags.map(t => `
-                    <div class="item" data-tag-name="${escapeHtml(t.name.toLowerCase())}">
+                    <div class="item" data-tag-name="${catalogAttribute(t.name.toLowerCase())}">
                         <div class="tag-content">
                             <span>${escapeHtml(t.name)}</span>
-                            ${t.description ? `<p class="item-description" data-full-description="${escapeHtml(t.description)}">${escapeHtml(t.description)}</p>` : ''}
+                            ${t.description ? `<p class="item-description" data-full-description="${catalogAttribute(t.description)}">${escapeHtml(t.description)}</p>` : ''}
                         </div>
                         <div class="table-actions">
-                            ${hasUserPermission('edit_tag') ? `<button class="btn btn-sm btn-icon btn-secondary" title="Редактировать" onclick="openEditTagModal('${t.id}', '${escapeHtml(t.name)}', this)">
+                            ${hasUserPermission('edit_tag') ? `<button class="btn btn-sm btn-icon btn-secondary" title="Редактировать" onclick="openEditTagModal(${inlineStringArgument(t.id)}, ${inlineStringArgument(t.name)}, this)">
                                 ✏️
                             </button>` : ''}
-                            ${hasUserPermission('delete_tag') ? `<button class="btn btn-sm btn-danger" title="Удалить" onclick="handleDeleteTag('${t.id}', '${escapeHtml(t.name)}')">
+                            ${hasUserPermission('delete_tag') ? `<button class="btn btn-sm btn-danger" title="Удалить" onclick="handleDeleteTag(${inlineStringArgument(t.id)}, ${inlineStringArgument(t.name)})">
                                 🗑️
                             </button>` : ''}
                         </div>
@@ -594,7 +594,7 @@ function openEditTagModal(tagId, tagName, buttonElement) {
 
             <div class="form-group">
                 <label for="edit-tag-name">Название *</label>
-                <input type="text" id="edit-tag-name" class="form-input" value="${escapeHtml(tagName)}" required>
+                <input type="text" id="edit-tag-name" class="form-input" value="${catalogAttribute(tagName)}" required>
             </div>
 
             <div class="form-group">

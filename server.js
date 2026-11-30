@@ -14,23 +14,8 @@ import { ACCOUNT_EMAIL_ACTIONS, accountPasswordMatches, dummyPasswordCheck, getA
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SCRIPT_URL = '';
-const PRIVATE_FILES = new Set([
-  '.env',
-  '.env.example',
-  'package.json',
-  'server.js',
-  'server.test.js',
-  'account-auth.js',
-  'account-links.js',
-  'translation-calendar.js',
-  'translation-calendar.test.js',
-  'account-links.test.js',
-  'account-auth.test.js',
-  'telegram-auth.js',
-  'telegram-auth.test.js',
-  'code.gs',
-  'Supabase.gs'
-]);
+const PUBLIC_ROOT_FILES = new Set(['index.html', 'style.css', 'script.js']);
+const PUBLIC_ASSET = /^(?:js|css|assets|vendor)\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:js|css|svg|png|jpe?g|gif|webp|ico|woff2?)$/i;
 const CLIENT_CONFIG = Object.freeze({
   languages: ['Китайский', 'Корейский', 'Японский', 'Английский', 'Русский', 'Другой'],
   eras: ['Современность', 'Будущее', 'Альтернативная история', 'Другое'],
@@ -5505,10 +5490,12 @@ export function createRequestCoordinator(ttlMs = 5 * 60 * 1000) {
   };
 
   return {
-    run({ mutationId, lockKey, task }) {
+    run({ mutationId, lockKey, task, canReplay }) {
       prune();
-      if (mutationId && mutations.has(mutationId)) {
-        return mutations.get(mutationId).promise;
+      const saved = mutationId && mutations.get(mutationId);
+      if (saved) {
+        if (!canReplay) return saved.promise;
+        return Promise.resolve(canReplay()).then(allowed => allowed ? saved.promise : runLocked(lockKey, task));
       }
 
       const promise = runLocked(lockKey, task);
@@ -5517,11 +5504,32 @@ export function createRequestCoordinator(ttlMs = 5 * 60 * 1000) {
           promise,
           expiresAt: Date.now() + ttlMs
         });
-        promise.catch(() => mutations.delete(mutationId));
+        promise.catch(() => {
+          if (mutations.get(mutationId)?.promise === promise) mutations.delete(mutationId);
+        });
       }
       return promise;
     }
   };
+}
+
+function runHttpMutation(coordinator, mutationAction, action, payload, requestOptions, options) {
+  const data = payload.data || {};
+  const nonce = typeof payload.mutation_id === 'string' ? payload.mutation_id.trim() : '';
+  const token = typeof data.session_token === 'string' ? data.session_token : '';
+  const canCache = nonce && nonce.length <= 128 && token && DIRECT_MUTATION_ACTIONS.has(action) &&
+    !ACCOUNT_EMAIL_ACTIONS.has(action) && !TELEGRAM_AUTH_ACTIONS.has(action) && !ACCOUNT_LINK_ACTIONS.has(action) &&
+    !['loginWithEmail', 'registerWithEmail', 'logout'].includes(action);
+  const mutationId = canCache ? crypto.createHash('sha256').update(JSON.stringify([action, nonce, data])).digest('hex') : null;
+  return coordinator.run({
+    mutationId,
+    lockKey: getMutationLockKey(action, data),
+    task: () => mutationAction(action, data, requestOptions),
+    canReplay: canCache ? async () => {
+      const user = await resolveSessionUser({ session_token: token }, options);
+      return user.user_id !== null && user.user_id !== undefined;
+    } : undefined
+  });
 }
 
 export function parseJsonp(text, callbackName) {
@@ -5620,9 +5628,23 @@ export async function runMutationAction(action, data = {}, options = {}) {
   }
 
   const isDirect = DIRECT_MUTATION_ACTIONS.has(action);
-  const result = isDirect
-    ? await directMutation(action, data, options)
-    : await forwardAction(action, data, options);
+  let result;
+  try {
+    result = isDirect
+      ? await directMutation(action, data, options)
+      : await forwardAction(action, data, options);
+  } catch (error) {
+    if (['createAuthorSubmission', 'createTagSubmission', 'submitGlossaryRequest'].includes(action)) {
+      const errors = {
+        SUBMISSION_DUPLICATE: 'У вас уже есть такая заявка на рассмотрении.',
+        SUBMISSION_HOURLY_LIMIT: 'Можно отправить до пяти заявок за час. Попробуйте позже.',
+        SUBMISSION_PENDING_LIMIT: 'У вас уже десять заявок на рассмотрении. Дождитесь решения по одной из них.'
+      };
+      const code = Object.keys(errors).find(key => error.message?.includes(key));
+      if (code) return { success: false, code, error: errors[code] };
+    }
+    throw error;
+  }
 
   if (
     !isDirect &&
@@ -5716,11 +5738,16 @@ const MIME_TYPES = {
 
 async function serveStatic(request, response) {
   const requestUrl = new URL(request.url, 'http://localhost');
-  let relativePath = decodeURIComponent(requestUrl.pathname);
+  let relativePath;
+  try {
+    relativePath = decodeURIComponent(requestUrl.pathname);
+  } catch {
+    return sendJson(response, 400, { success: false, error: 'Некорректный адрес' });
+  }
   if (relativePath === '/') relativePath = '/index.html';
   relativePath = relativePath.replace(/^\/+/, '');
 
-  if (PRIVATE_FILES.has(relativePath) || relativePath.startsWith('.') || relativePath.includes('..')) {
+  if (!PUBLIC_ROOT_FILES.has(relativePath) && !PUBLIC_ASSET.test(relativePath)) {
     sendJson(response, 404, { success: false, error: 'Файл не найден' });
     return;
   }
@@ -5735,8 +5762,8 @@ async function serveStatic(request, response) {
     const fileStats = await stat(filePath);
     if (!fileStats.isFile()) throw new Error('Not a file');
     let content = await readFile(filePath);
-    if (relativePath === 'js/config.js') {
-      content = Buffer.concat([content, Buffer.from(`\nif (['127.0.0.1', 'localhost'].includes(window.location.hostname)) {\n  window.LOVO_API_BASE ||= window.location.origin + '/api';\n}\n`)]);
+    if (relativePath.toLowerCase() === 'js/config.js') {
+      content = Buffer.concat([Buffer.from("window.LOVO_API_BASE = window.location.origin + '/api';\n"), content]);
     }
     response.writeHead(200, {
       'Content-Type': MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream',
@@ -5761,7 +5788,7 @@ function getEdgeCorsHeaders(request, options = {}) {
 
   return {
     'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-session-token',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Vary': 'Origin'
   };
@@ -5803,8 +5830,9 @@ export async function handleEdgeRequest(request, options = {}) {
   const directQuery = options.directQuery || handleDirectQuery;
   const forwardAction = options.forwardAction || forwardAppsScriptAction;
   const directMutation = options.directMutation || handleDirectMutation;
-  const mutationAction = options.mutationAction || ((action, data) => runMutationAction(action, data, {
+  const mutationAction = options.mutationAction || ((action, data, requestOptions) => runMutationAction(action, data, {
     ...options,
+    ...requestOptions,
     forwardAction,
     directMutation
   }));
@@ -5852,6 +5880,7 @@ export async function handleEdgeRequest(request, options = {}) {
   if (request.method === 'GET' && route === '/query') {
     try {
       const params = Object.fromEntries(requestUrl.searchParams.entries());
+      params.session_token = request.headers.get('x-session-token') || params.session_token;
       const result = await directQuery(params.action, params, options);
       return edgeJson(request, result.success === false ? 400 : 200, result, options);
     } catch (error) {
@@ -5868,12 +5897,9 @@ export async function handleEdgeRequest(request, options = {}) {
         return edgeJson(request, 400, { success: false, error: 'Не указано действие' }, options);
       }
 
-      const data = payload.data || {};
-      const result = await coordinator.run({
-        mutationId: String(payload.mutation_id || '').trim() || null,
-        lockKey: getMutationLockKey(action, data),
-        task: () => mutationAction(action, data)
-      });
+      const result = await runHttpMutation(coordinator, mutationAction, action, payload, {
+        accountEmailSurface: { hosted: true, origin: request.headers.get('origin') }
+      }, options);
       return edgeJson(request, 200, {
         ...(result && typeof result === 'object' ? result : { success: true, result }),
         server_duration_ms: Date.now() - startedAt
@@ -5893,20 +5919,26 @@ export async function handleEdgeRequest(request, options = {}) {
 export function createServer(options = {}) {
   const forwardAction = options.forwardAction || forwardAppsScriptAction;
   const directMutation = options.directMutation || handleDirectMutation;
-  const mutationAction = options.mutationAction || ((action, data) => runMutationAction(action, data, {
+  const mutationAction = options.mutationAction || ((action, data, requestOptions) => runMutationAction(action, data, {
     ...options,
+    ...requestOptions,
     forwardAction,
     directMutation
   }));
   const coordinator = options.coordinator || createRequestCoordinator();
 
   return http.createServer(async (request, response) => {
-    const requestUrl = new URL(request.url, 'http://localhost');
+    let requestUrl;
+    try {
+      requestUrl = new URL(request.url, 'http://localhost');
+    } catch {
+      return sendJson(response, 400, { success: false, error: 'Некорректный адрес' });
+    }
 
     if (request.method === 'OPTIONS') {
       response.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Session-Token',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'
       });
       response.end();
@@ -5981,6 +6013,7 @@ export function createServer(options = {}) {
     if (request.method === 'GET' && requestUrl.pathname === '/api/query') {
       try {
         const params = Object.fromEntries(requestUrl.searchParams.entries());
+        params.session_token = request.headers['x-session-token'] || params.session_token;
         const result = await handleDirectQuery(params.action, params);
         sendJson(response, result.success === false ? 400 : 200, result);
       } catch (error) {
@@ -5999,12 +6032,9 @@ export function createServer(options = {}) {
           return;
         }
 
-        const data = payload.data || {};
-        const result = await coordinator.run({
-          mutationId: String(payload.mutation_id || '').trim() || null,
-          lockKey: getMutationLockKey(action, data),
-          task: () => mutationAction(action, data)
-        });
+        const result = await runHttpMutation(coordinator, mutationAction, action, payload, {
+          accountEmailSurface: { origin: request.headers.origin, host: request.headers.host, port: request.socket.localPort }
+        }, options);
         sendJson(response, 200, {
           ...(result && typeof result === 'object' ? result : { success: true, result }),
           server_duration_ms: Date.now() - startedAt

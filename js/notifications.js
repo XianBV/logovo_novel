@@ -180,7 +180,7 @@ function renderNotificationList(items) {
 
     container.innerHTML = items.map(item => `
         <article class="notification-item${item.is_read ? '' : ' is-unread'}" data-notification-id="${item.notification_id}">
-            <button class="notification-main" type="button" onclick="openNotification(${item.notification_id}, '${escapeHtml(String(item.novel_reference))}', '${escapeHtml(String(item.chapter_number ?? ''))}')">
+            <button class="notification-main" type="button" onclick="openNotification(${item.notification_id}, ${inlineStringArgument(item.novel_reference)}, ${inlineStringArgument(item.chapter_number)})">
                 <span class="notification-item-icon">${renderUiIcon('book')}</span>
                 <span class="notification-item-copy">
                     <strong>${escapeHtml(item.title || 'Новая глава')}</strong>
