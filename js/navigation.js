@@ -523,12 +523,12 @@ function getBreadcrumbs(page, params = {}) {
             breadcrumbs += ` <span aria-hidden="true">›</span> <h1 aria-current="page">${page === 'novel-gallery' ? 'Галерея' : 'Глоссарий'}</h1>`;
             return `<nav class="breadcrumbs novel-glossary-crumbs" aria-label="Хлебные крошки">${breadcrumbs}</nav>`;
         case 'manage-chapters':
-            breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
             breadcrumbs += ' <span>›</span> <span>Управление главами</span>';
             break;
         case 'chapter-read':
             // ✨ ИСПРАВЛЕНО:
-            breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
             breadcrumbs += ` <span>›</span> <span>${escapeHtml(params.chapterTitle || 'Глава')}</span>`;
             break;
         case 'creator':
@@ -538,13 +538,13 @@ function getBreadcrumbs(page, params = {}) {
             breadcrumbs += ' <span>›</span> <span>Мой профиль</span>';
             break;
         case 'profile-settings': // ✨ NEW CASE ✨
-            breadcrumbs += ' <span>›</span> <a href="/?page=profile" onclick="handleLinkClick(event)">Мой профиль</a>';
+            breadcrumbs += ' <span>›</span> <a href="?page=profile" onclick="handleLinkClick(event)">Мой профиль</a>';
             breadcrumbs += ' <span>›</span> <span>Настройки</span>';
             break;
         case 'add-chapter':
         case 'edit-chapter':
             // ✨ ИСПРАВЛЕНО:
-            breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
             breadcrumbs += ` <span>›</span> <span>${page === 'add-chapter' ? 'Добавление главы' : 'Редактирование главы'}</span>`;
             break;
         case 'add-novel':
@@ -552,7 +552,7 @@ function getBreadcrumbs(page, params = {}) {
             break;
         case 'edit-novel':
             // ✨ ИСПРАВЛЕНО:
-            breadcrumbs += ` <span>›</span> <a href="/?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
             breadcrumbs += ` <span>›</span> <span>Редактирование</span>`;
             break;
         case 'author': {

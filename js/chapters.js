@@ -690,7 +690,7 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
             ` : ''}
             <div class="ch-num">${chapter.chapter_number}</div>
             <div class="ch-title">
-                <a href="/?page=chapter-read&novel=${encodeURIComponent(chapterNovelReference)}&chapter=${encodeURIComponent(chapter.chapter_number)}" onclick="handleLinkClick(event)">
+                <a href="?page=chapter-read&novel=${encodeURIComponent(chapterNovelReference)}&chapter=${encodeURIComponent(chapter.chapter_number)}" onclick="handleLinkClick(event)">
                     ${chapterName || 'Без названия'}
                 </a>
                 ${scheduleLabel ? `
@@ -1708,7 +1708,7 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
               chapter.prevChapterNumber !== undefined
                     ? `
                         <a
-                            href="/?page=chapter-read&novel=${encodeURIComponent(novelReference)}&chapter=${encodeURIComponent(chapter.prevChapterNumber)}"
+                            href="?page=chapter-read&novel=${encodeURIComponent(novelReference)}&chapter=${encodeURIComponent(chapter.prevChapterNumber)}"
                             onclick="handleLinkClick(event)"
                             class="btn btn-nav-prev"
                         >
@@ -1718,7 +1718,7 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
                     : '<span></span>'
             }
             
-            <a href="/?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn btn-nav-toc">
+            <a href="?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn btn-nav-toc">
                 Оглавление
             </a>
             
@@ -1727,7 +1727,7 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
                 chapter.nextChapterNumber !== undefined
                     ? `
                         <a
-                            href="/?page=chapter-read&novel=${encodeURIComponent(novelReference)}&chapter=${encodeURIComponent(chapter.nextChapterNumber)}"
+                            href="?page=chapter-read&novel=${encodeURIComponent(novelReference)}&chapter=${encodeURIComponent(chapter.nextChapterNumber)}"
                             onclick="handleLinkClick(event)"
                             class="btn btn-nav-next"
                         >

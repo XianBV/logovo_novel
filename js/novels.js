@@ -921,7 +921,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     // РАСШИРЕННАЯ ИНФОРМАЦИОННАЯ ТАБЛИЦА
     const infoTableHtml = `
         <div class="info-table">
-            ${novel.creator ? `<div><span>Создатель:</span> <span class="author-name"><a href="/?page=creator&id=${novel.creator.user_id}" onclick="handleLinkClick(event)">${escapeHtml(novel.creator.username)}</a></span></div>` : ''}
+            ${novel.creator ? `<div><span>Создатель:</span> <span class="author-name"><a href="?page=creator&id=${novel.creator.user_id}" onclick="handleLinkClick(event)">${escapeHtml(novel.creator.username)}</a></span></div>` : ''}
             ${renderNovelFacetRow('Язык оригинала', 'language', novel.language)}
             ${renderNovelFacetRow('Год', 'year', novel.year)}
             ${renderNovelFacetRow('Статус оригинала', 'originalStatus', novel.original_status)}
