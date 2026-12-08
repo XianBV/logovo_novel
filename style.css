@@ -7710,8 +7710,7 @@ body.shelf-menu-open {
    БЛОК 30: СТРАНИЦА АВТОРА (Дополнения)
    ========================================== */
 
-#app:has(> .main #page-content-container > .author-page) > .header { position: sticky; flex-shrink: 0; }
-.main:has(#page-content-container > .author-page) { margin-top: 0; padding-top: .3rem; }
+.main:has(#page-content-container > .author-page) { padding-top: .3rem; }
 .page-content.author-page { --author-content-inset: 1rem; padding-top: 0; padding-inline: var(--author-content-inset); }
 .author-topline { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2rem; margin-inline: calc(-1 * var(--author-content-inset)); }
 .author-topline .breadcrumbs { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

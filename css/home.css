@@ -1,6 +1,5 @@
 #app:has(.home-page) { --home-inset: 1.25rem; }
-#app:has(.home-page) > .main,
-#app:has(.home-page) > .header .header-content { padding-inline: var(--home-inset); }
+#app:has(.home-page) > .main { padding-inline: var(--home-inset); }
 .main:has(.home-page) { padding-top: clamp(.6rem, 1.5vw, 1.15rem); }
 .home-page { container-type: inline-size; }
 .home-page [hidden] { display: none; }
@@ -299,14 +298,6 @@
     .home-continue-results { grid-auto-columns: min(92cqi, 26rem); }
     .home-catalog { font-weight: 400; }
     .home-search { width: min(48%, 12rem); }
-    #app:has(.home-page) > .header,
-    #app:has(.home-page) > .header .header-content { min-height: 3.25rem; }
-    #app:has(.home-page) > .header .header-content { padding-block: .2rem; }
-    #app:has(.home-page) > .header :is(#theme-toggle, #notification-btn, #admin-btn):not(:hover, [aria-expanded="true"]) .ui-icon {
-        width: 1.1rem;
-        height: 1.1rem;
-        color: var(--text-secondary);
-    }
 }
 @media (max-width: 430px) {
     .home-search-hint span { display: none; }

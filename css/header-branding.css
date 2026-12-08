@@ -23,12 +23,14 @@
     gap: 2px; min-height: 44px; color: inherit; text-decoration: none;
 }
 #main-header .brand-link [data-brand-word="novels"] { margin-inline-start: 6px; }
+#main-header .logo:hover { transform: none; }
 #main-header .brand-link [data-admin-brand-label] { display: none; }
 #main-header.is-admin-workspace .brand-link .brand-word { display: none; }
 #main-header.is-admin-workspace .brand-link [data-admin-brand-label] { display: inline; }
 #main-header:not(.is-admin-workspace) {
     background: color-mix(in srgb, var(--bg-secondary, #e6e3ee) 93%, #74628b 7%) !important;
     border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent) !important;
+    transition-property: background-color, border-color, box-shadow !important;
 }
 #main-header:not(.is-admin-workspace) #profile-btn {
     width: 44px; height: 44px; min-width: 44px; padding: 0; border: 0;
@@ -37,7 +39,8 @@
 #main-header:not(.is-admin-workspace) #profile-btn :is(.header-avatar-image, .header-avatar-fallback) {
     width: 32px; height: 32px; border-radius: 50%; margin: 0; object-fit: cover;
 }
-#main-header .header-content { padding-inline-end: .95rem; }
+#main-header:not(.is-admin-workspace) .header-content { padding-inline: 1.25rem; }
+#main-header.is-admin-workspace .header-content { padding-inline-end: .95rem; }
 .header-avatar-fallback {
     display: inline-grid; place-items: center;
     width: 32px; height: 32px; border-radius: 50%;
@@ -45,8 +48,17 @@
 }
 .header-avatar-fallback svg { width: 17px; height: 17px; }
 [data-mode="dark"] .header-avatar-fallback { background: #c9b8e9; color: #242039; }
+@media (max-width: 640px) {
+    #main-header:not(.is-admin-workspace),
+    #main-header:not(.is-admin-workspace) .header-content { min-height: 3.25rem; }
+    #main-header:not(.is-admin-workspace) .header-content { padding: .2rem 1rem; }
+    #main-header:not(.is-admin-workspace) :is(#theme-toggle, #notification-btn, #admin-btn):not(:hover, [aria-expanded="true"]) .ui-icon {
+        width: 1.1rem;
+        height: 1.1rem;
+        color: var(--text-secondary);
+    }
+}
 @media (max-width: 600px) {
-    #main-header:not(.is-admin-workspace) .header-content { padding-inline-end: 0; }
     #main-header.is-admin-workspace .header-content { padding-inline-end: .45rem; }
     #main-header:not(.is-admin-workspace) .header-actions { gap: 0; }
     #main-header:not(.is-admin-workspace) :is(.theme-btn, .header-icon-btn, #admin-btn) {
