@@ -5,58 +5,6 @@
 
 console.log('📦 script.js загружен');
 
-const PRESENCE_HEARTBEAT_INTERVAL_MS = 4 * 60 * 1000;
-const PRESENCE_CHECK_INTERVAL_MS = 60 * 1000;
-let presenceTimerId = null;
-let presenceVisibilityBound = false;
-
-function getPresenceStorageKey() {
-    return `presence_last_sent_${STATE.currentUser?.user_id ?? 'guest'}`;
-}
-
-async function sendPresenceHeartbeat() {
-    if (!STATE.currentUser || document.visibilityState !== 'visible') return;
-
-    const storageKey = getPresenceStorageKey();
-    const now = Date.now();
-    const lastSentAt = Number(localStorage.getItem(storageKey) || 0);
-    if (now - lastSentAt < PRESENCE_HEARTBEAT_INTERVAL_MS) {
-        if (typeof updateProfilePresence === 'function') updateProfilePresence(true);
-        return;
-    }
-
-    localStorage.setItem(storageKey, String(now));
-    try {
-        const response = await apiPostRequest('touchPresence', {});
-        if (response?.success) {
-            STATE.currentUser.is_online = true;
-            if (typeof updateProfilePresence === 'function') updateProfilePresence(true);
-        }
-    } catch (error) {
-        if (localStorage.getItem(storageKey) === String(now)) {
-            localStorage.removeItem(storageKey);
-        }
-        console.warn('Не удалось обновить статус присутствия:', error);
-    }
-}
-
-function startPresenceTracking() {
-    if (presenceTimerId) clearInterval(presenceTimerId);
-    if (!STATE.currentUser) return;
-
-    void sendPresenceHeartbeat();
-    presenceTimerId = setInterval(() => {
-        void sendPresenceHeartbeat();
-    }, PRESENCE_CHECK_INTERVAL_MS);
-
-    if (!presenceVisibilityBound) {
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') void sendPresenceHeartbeat();
-        });
-        presenceVisibilityBound = true;
-    }
-}
-
 // Страницы каталога и редактора используют общий список новелл, теги и
 // конфигурацию. Остальным страницам достаточно данных текущей сессии.
 function getInitialDataScopeForPage(page) {
@@ -129,22 +77,28 @@ async function requestInitialData(scope) {
             if (!response.success) throw new Error(response.error);
             return response;
         } catch (error) {
-            const transient = /fetch failed|failed to fetch|networkerror|network request failed|сетевая ошибка|HTTP (502|503|504)\b/i.test(String(error.message));
+            const transient = [502, 503, 504].includes(error.status) ||
+                /fetch failed|failed to fetch|networkerror|network request failed|сетевая ошибка|HTTP (502|503|504)\b/i.test(String(error.message));
             if (attempt || !transient) throw error;
             await new Promise(resolve => setTimeout(resolve, 400));
         }
     }
 }
 
-function renderInitialDataError() {
+function renderInitialDataError(page, error) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
+    hideSection('search-section');
+    hideSection('novels-container');
     showSection('page-content-container');
-    container.innerHTML = `<div class="page-content startup-load-error" role="alert">
-        <h1>Не удалось загрузить сайт</h1>
-        <p>Проверьте соединение и повторите загрузку. Выходить из аккаунта не нужно.</p>
-        <button type="button" class="btn btn-secondary" onclick="window.location.reload()">Повторить загрузку</button>
-    </div>`;
+    const title = page === 'catalog' ? 'Не удалось загрузить каталог' : 'Не удалось загрузить страницу';
+    const novelId = page === 'chapter-read' ? new URLSearchParams(window.location.search).get('novel') : null;
+    renderReadingError(container, {
+        title,
+        description: error?.status >= 500 ? 'Сайт временно не смог загрузить данные. Попробуйте ещё раз чуть позже.' : 'Проверьте соединение и повторите загрузку.',
+        retry: () => window.location.reload(),
+        novelId
+    });
 }
 
 function restoreSortPreference() {
@@ -189,6 +143,7 @@ function restoreSortPreference() {
 }
 
 async function initializeApp() {
+    setupPageScrollbar();
     if (STATE.isInitialized) return;
     const year = new Date().getFullYear();
     document.getElementById('footer-year-range').textContent = year > 2025 ? `–${year}` : '';
@@ -232,8 +187,18 @@ async function initializeApp() {
     setPageTitle(PAGE_TITLES.get(page));
     if (page === 'admin') setAdminHeader(true);
 
+    const savedViewMode = localStorage.getItem('novel-view-mode');
+    STATE.viewMode = savedViewMode === 'list' ? 'list' : 'grid';
+    for (const [mode, id] of [['grid', 'grid-view'], ['list', 'list-view']]) {
+        const button = document.getElementById(id);
+        if (!button) continue;
+        const selected = STATE.viewMode === mode;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-pressed', String(selected));
+    }
+
     // Сразу показываем заглушку для текущей страницы
-    if (page === 'home' || page === 'catalog') {
+    if (isCatalogRoute(page)) {
         renderCatalogPage(true); // Скелет каталога
     } else {
             const pageContainer = document.getElementById('page-content-container');
@@ -250,6 +215,14 @@ async function initializeApp() {
                     showAdminStartup(pageContainer);
                 } else if (isNovelEditorPage(page)) {
                     if (!pageContainer.querySelector('.novel-editor-startup')) pageContainer.innerHTML = renderNovelEditorLoading();
+                } else if (page === 'novel-glossary' || page === 'novel-term-editor') {
+                    showNovelGlossaryLoading(pageContainer);
+                } else if (page === 'novel-gallery') {
+                    showNovelGlossaryLoading(pageContainer, 'Загрузка галереи');
+                } else if (page === 'novel-details') {
+                    showNovelDetailsSkeleton(pageContainer, params.id);
+                } else if (page === 'home') {
+                    showHomeSkeleton(pageContainer);
                 } else {
                     // Для всех остальных страниц (детали, профиль и т.д.)
                     // показываем заглушку-книгу, как и раньше.
@@ -267,7 +240,6 @@ async function initializeApp() {
         // --- ЭТАП 3: ФИНАЛЬНАЯ ОТРИСОВКА ---
         updateUserDisplay();
         setupSearchAutocomplete();
-        startPresenceTracking();
 
         try {
             const savedSort = localStorage.getItem('novel-sort-preference');
@@ -293,24 +265,7 @@ async function initializeApp() {
 
         updateSortButtonText();
 
-        const savedViewMode = localStorage.getItem('novel-view-mode');
-        if (savedViewMode && ['grid', 'list'].includes(savedViewMode)) { // Проверяем значение
-            STATE.viewMode = savedViewMode;
-        } else {
-            STATE.viewMode = 'grid'; // Значение по умолчанию
-        }
-
-        const gridBtn = document.getElementById('grid-view');
-        const listBtn = document.getElementById('list-view');
-        if (gridBtn && listBtn) {
-            gridBtn.classList.toggle('active', STATE.viewMode === 'grid');
-            listBtn.classList.toggle('active', STATE.viewMode === 'list');
-            gridBtn.setAttribute('aria-pressed', String(STATE.viewMode === 'grid'));
-            listBtn.setAttribute('aria-pressed', String(STATE.viewMode === 'list'));
-            console.log(`🖼️ Вид восстановлен: ${STATE.viewMode}`);
-        }
-
-        if (page === 'home' || page === 'catalog') {
+        if (isCatalogRoute(page)) {
             await renderCatalogPage(false, params, window.history.state?.catalogState);
         } else {
             await renderPage(page, params);
@@ -321,7 +276,7 @@ async function initializeApp() {
         
     } catch (error) {
         console.error('❌ Ошибка инициализации:', error);
-        renderInitialDataError();
+        renderInitialDataError(page, error);
     }
 }
 
@@ -380,13 +335,15 @@ function setupEventListeners() {
     // Логотип - на главную
     const logo = document.querySelector('.logo');
     if (logo) {
-        logo.addEventListener('click', () => {
+        logo.querySelector('.brand-link')?.addEventListener('click', (event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
             if (logo.closest('.is-admin-workspace')) {
                 const overview = document.querySelector('[data-admin-tab="stats"]');
                 if (overview) showAdminTab('stats', overview);
-            } else navigateTo('home', {}, { returnToCatalog: true });
+            } else navigateTo('home');
         });
-        logo.style.cursor = 'pointer';
+        if (typeof refreshHeaderBranding === 'function') refreshHeaderBranding();
     }
 
     // Обработчики для опций внутри попапа сортировки

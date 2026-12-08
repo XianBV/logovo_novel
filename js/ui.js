@@ -280,7 +280,7 @@ function getDisplayRoleName(role) {
     const theme = ROLE_THEMES[currentThemeName] || ROLE_THEMES['default'];
     
     // 3. Возвращаем перевод для конкретной роли
-    return theme[role] || role; 
+    return theme[role] || ROLE_THEMES.default[role] || role;
 }
 
 function showBubbleLoadingAnimation() {
@@ -455,6 +455,31 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
+function renderReadingError(container, { title, description, retry, novelId, illustrate = true }) {
+    const destination = novelId ? `?page=novel-details&amp;id=${encodeURIComponent(novelId)}` : '?page=catalog';
+    const backLink = `<a class="chapter-error-action" href="${destination}" onclick="handleLinkClick(event)">${renderUiIcon('arrow-left')} ${novelId ? 'К оглавлению' : 'В каталог'}</a>`;
+    const illustration = illustrate ? `<svg class="chapter-error-jellyfish" viewBox="0 0 144 110" width="144" height="110" aria-hidden="true" focusable="false">
+        <path class="chapter-error-current" d="M7 60c16-9 30-11 45-5s32 7 48 1 26-4 37 0M22 82c10-5 19-6 29-2m61-11c9-4 17-4 23-1"/>
+        <path class="chapter-error-bell" d="M41 53C37 27 53 14 75 14c22 0 39 16 39 37-10 4-15-3-23-1s-12 9-21 4c-7-4-10-2-16 1-5 3-9 1-13-2Z"/>
+        <path class="chapter-error-tentacles" d="M55 55c-7 14 5 16 2 26m14-26c-4 10 6 13 2 21s-3 11 1 19m14-44c-5 13 8 17 4 30m13-28c-4 9 3 13 3 19"/>
+        <circle cx="22" cy="41" r="3"/><circle cx="125" cy="33" r="2"/><circle cx="32" cy="70" r="1.5"/>
+    </svg>` : '';
+    container.innerHTML = `${novelId ? `<nav class="page-content reader-error-back" aria-label="Навигация по новелле">${backLink}</nav>` : ''}
+        <section class="page-content chapter-read-error${novelId ? ' has-back-link' : ''}" role="alert">
+        ${illustration}<h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p>
+        <div class="chapter-error-actions">
+            ${retry ? `<button type="button" class="chapter-error-action" data-retry-page>${renderUiIcon('refresh')} Повторить загрузку</button>` : ''}
+            ${novelId ? '' : backLink}
+        </div>
+    </section>`;
+    if (retry) container.querySelector('[data-retry-page]').addEventListener('click', retry);
+}
+
+function retryReadingPage() {
+    const { page, params } = readPageRoute(new URLSearchParams(window.location.search));
+    void renderPage(page, params);
+}
+
 function formatNumber(num) {
     if (!num) return '0';
     return new Intl.NumberFormat('ru-RU').format(num);
@@ -489,6 +514,56 @@ function formatDate(dateString) {
     });
 }
 
+function getAvatarFallbackStorageKey(user = STATE.currentUser) {
+    return user?.user_id == null ? '' : `profile_${user.user_id}_avatar_fallback`;
+}
+
+function getAvatarFallbackMode(user = STATE.currentUser) {
+    const key = getAvatarFallbackStorageKey(user);
+    if (!key) return 'silhouette';
+    try {
+        return localStorage.getItem(key) === 'silhouette' ? 'silhouette' : 'initials';
+    } catch {
+        return 'initials';
+    }
+}
+
+function renderAvatarFallbackStamp({
+    username = STATE.currentUser?.username || '',
+    mode = getAvatarFallbackMode(),
+    hidden = false
+} = {}) {
+    const words = String(username).match(/[\p{L}\p{N}]+/gu) || [];
+    const initials = words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+    const showSilhouette = mode === 'silhouette' || !initials;
+    const content = showSilhouette
+        ? '<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261206avatar-stamp#icon-avatar-silhouette"></use></svg>'
+        : initials;
+    return `<span class="header-avatar-fallback" data-avatar-fallback="${showSilhouette ? 'silhouette' : 'initials'}" aria-hidden="true"${hidden ? ' hidden' : ''}>${content}</span>`;
+}
+
+function renderHeaderAvatarFallback(button) {
+    button.innerHTML = renderAvatarFallbackStamp();
+}
+
+function updateHeaderProfileAvatar(button = document.getElementById('profile-btn')) {
+    if (!button) return;
+    const avatarUrl = STATE.currentUser?.avatar_url;
+    if (avatarUrl && avatarUrl !== 'null' && avatarUrl !== 'undefined') {
+        const currentImage = button.querySelector('img.header-avatar-image');
+        if (currentImage && currentImage.getAttribute('src') === avatarUrl) return;
+        const image = document.createElement('img');
+        image.alt = '';
+        image.className = 'header-avatar-image';
+        image.addEventListener('error', () => {
+            if (image.parentNode === button) renderHeaderAvatarFallback(button);
+        }, { once: true });
+        button.replaceChildren(image);
+        image.src = avatarUrl;
+    } else {
+        renderHeaderAvatarFallback(button);
+    }
+}
 function updateUserDisplay() {
     const loginBtn = document.getElementById('login-btn');
     const userInfoBlock = document.getElementById('user-info');
@@ -524,23 +599,7 @@ function updateUserDisplay() {
         document.documentElement.classList.toggle('is-admin', hasUserPermission('access_admin'));
         document.documentElement.classList.toggle('can-create', checkUserPermission('create'));
 
-        // ✨ Обновление аватара в ШАПКЕ ✨
-        const userAvatarHeader = document.querySelector('#user-info .user-icon'); 
-        if (userAvatarHeader) {
-            // Добавил дополнительную проверку на "null", чтобы избежать ошибок
-            if (STATE.currentUser.avatar_url && STATE.currentUser.avatar_url !== 'null') {
-                let avatarUrl = escapeHtml(STATE.currentUser.avatar_url);
-                if (avatarUrl.includes('drive.google.com/thumbnail')) {
-                    avatarUrl += '&t=' + new Date().getTime(); 
-                }
-                // Убрал лишний слэш перед $, теперь ссылка подставляется правильно!
-                // Также починил fallback: если картинка всё же не загрузится, вернется рожица (°ロ°) !
-                userAvatarHeader.innerHTML = `<img src="${avatarUrl}" alt="Аватар" class="header-avatar-image" onerror="this.onerror=null; this.parentElement.innerHTML='(°ロ°) !';">`; 
-            } else {
-                userAvatarHeader.innerHTML = '(°ロ°) !'; 
-            }
-        }
-        // ✨ Конец обновления аватара в шапке ✨
+        updateHeaderProfileAvatar();
         
     } else {
         // Неавторизован
@@ -549,7 +608,7 @@ function updateUserDisplay() {
         if (adminBtn) adminBtn.style.display = 'none';
 
         const userAvatarHeader = document.querySelector('#user-info .user-icon');
-        if (userAvatarHeader) userAvatarHeader.innerHTML = '(°ロ°) !'; // Возвращаем заглушку
+        if (userAvatarHeader) renderHeaderAvatarFallback(userAvatarHeader);
         
         // Убираем классы
         document.documentElement.classList.remove('is-admin', 'can-create');
@@ -565,7 +624,7 @@ function hasUserPermission(key, fallback = STATE.currentUser?.role === 'admin') 
     const user = STATE.currentUser;
     if (!user) return false;
     if (user.role === 'owner' || String(user.user_id) === '0') return true;
-    return user.permission_overrides?.[key] ?? fallback;
+    return user.permission_overrides?.[key] ?? user.permission_defaults?.[key] ?? fallback;
 }
 
 function checkUserPermission(action, novel) {

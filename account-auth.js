@@ -147,8 +147,14 @@ export async function sendAccountEmail({ to, purpose, token, code, confirmationI
   const text = code ? `Код подтверждения почты: ${code}\n\nВведите его в открытой форме сайта. Код действует 10 минут и используется один раз. Никому не сообщайте код. Если вы не запрашивали письмо, проигнорируйте его.`
     : `${reset ? 'Чтобы задать новый пароль' : 'Чтобы подтвердить почту'}, откройте ссылку:\n${link.href}\n\nСсылка действует ${reset ? '15 минут' : '24 часа'} и используется один раз. Если вы не запрашивали это письмо, проигнорируйте его.`;
   if (options.sendAccountEmail) return options.sendAccountEmail({ to, subject, text, link: code ? undefined : link.href, code, confirmationId, purpose });
+  const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const action = reset ? 'Задать новый пароль' : 'Подтвердить почту';
+  const content = code
+    ? `<p>Введите этот код в открытой форме сайта.</p><p style="font: bold 30px monospace;letter-spacing:4px">${escapeHtml(code)}</p><p>Код действует 10 минут. Используйте его один раз и никому не сообщайте.</p>`
+    : `<p><a style="display:inline-block;padding:12px 18px;background:#24574f;color:#fff;border-radius:6px;text-decoration:none" href="${escapeHtml(link.href)}">${action}</a></p><p>Ссылка действует ${reset ? '15 минут' : '24 часа'} и используется один раз.</p>`;
+  const html = `<div lang="ru" style="max-width:480px;margin:auto;padding:24px;color:#233338;font:16px/1.5 Arial,sans-serif"><div style="color:#526865;font:20px Georgia,serif">Логово новелл</div><h1 style="font-size:23px">${reset ? 'Восстановление пароля' : 'Подтверждение почты'}</h1>${content}<p style="border-top:1px solid #d6dedc;padding-top:14px;font-size:14px;color:#536361">Если вы не запрашивали это письмо, просто проигнорируйте его.</p></div>`;
   if (config.provider === 'apps-script') {
-    try { await callAccountRelay({ action: 'send', to, subject, text }, config, options); }
+    try { await callAccountRelay({ action: 'send', to, subject, text, html }, config, options); }
     catch (error) {
       if (error.code === 'quota') mailAvailabilityCache.set(mailAvailabilityKey(config), { until: Date.now() + 15000, result: { success: false, code: 'MAIL_DAILY_LIMIT', retry_after: 60, error: 'Дневной лимит писем закончился. Попробуйте позже.' } });
       throw error;
@@ -161,7 +167,7 @@ export async function sendAccountEmail({ to, purpose, token, code, confirmationI
     const response = await (options.emailFetchImpl || fetch)('https://api.resend.com/emails', {
       method: 'POST', signal: controller.signal,
       headers: { Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `account-${accountTokenHash(token || confirmationId)}` },
-      body: JSON.stringify({ from: config.from, to: [to], subject, text })
+      body: JSON.stringify({ from: config.from, to: [to], subject, text, html })
     });
     if (!response.ok) throw new Error('Сервис не принял письмо');
   } finally { clearTimeout(timer); }

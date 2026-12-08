@@ -1,16 +1,20 @@
 import http from 'node:http';
 import { Buffer } from 'node:buffer';
 import { readFile, stat } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
 import { pinyin } from './vendor/pinyin-pro-3.29.5.mjs';
 import { descriptionTermId, novelDescriptionText } from './js/novel-description.js';
 import { TELEGRAM_AUTH_ACTIONS, handleTelegramAuthAction } from './telegram-auth.js';
 import { ACCOUNT_LINK_ACTIONS, handleAccountLinkAction } from './account-links.js';
 import { readTranslationCalendar, saveTranslationPlan, getTranslationNovels } from './translation-calendar.js';
 import { ACCOUNT_EMAIL_ACTIONS, accountPasswordMatches, dummyPasswordCheck, getAccountEmailConfig, getAccountMailAvailability, handleAccountEmailAction, hashAccountPassword, isModernPasswordHash, passwordValidationError, requestAccountEmail } from './account-auth.js';
+
+import { readBrandStates, readPublicBrand, updateBrandSlot, getBrandPresets, updateBrandPair } from './header-branding.js';
+import { createLocalIncidentDb, INCIDENT_TABLE, makeIncident } from './runtime-incidents.js';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SCRIPT_URL = '';
@@ -52,8 +56,15 @@ const DIRECT_MUTATION_ACTIONS = new Set([
   'revokePermission',
   'createAuthorSubmission',
   'createTagSubmission',
+  'reviewSubmission',
   'reviewTagSubmission',
+  'submitGlossaryRequest',
+  'decideGlossaryRequest',
   'saveCommonGlossaryTerm',
+  'addNovelGlossaryTerm',
+  'updateNovelGlossaryTerm',
+  'deleteNovelGlossaryTerm',
+  'uploadNovelGalleryImage',
   'saveCommonGlossaryTopic',
   'deleteCommonGlossaryTopic',
   'deleteCommonGlossaryTerm',
@@ -61,6 +72,8 @@ const DIRECT_MUTATION_ACTIONS = new Set([
   'updateAuthorProfile',
   'saveAuthorSeries',
   'saveTranslationPlan',
+  'saveHomeEditorial',
+  'updateHeaderBranding',
   'setUserPermissionOverrides',
   'uploadAvatar',
   'deleteAvatar',
@@ -94,12 +107,16 @@ const DIRECT_MUTATION_ACTIONS = new Set([
 ]);
 const GOOGLE_DRIVE_ROOT_FOLDER_ID = '1QNtdwGiVZFS4FI9MS-scFv3x-KLeb7OK';
 const GOOGLE_DRIVE_USERS_FOLDER_ID = '1X1JHzUNGnf0hJIt0dUguGkhl_W_zO4u5';
-const USER_ONLINE_WINDOW_MS = 7 * 60 * 1000;
+const USER_ONLINE_WINDOW_MS = 15 * 60 * 1000;
+const USER_ACTIVITY_INTERVAL_MS = 10 * 60 * 1000;
 const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/documents'
 ];
 const googleOAuthStates = new Map();
+const DRIVE_TEST_GRANT_MS = 7 * 24 * 60 * 60 * 1000;
+const DRIVE_RENEWAL_NOTICE_MS = 24 * 60 * 60 * 1000;
+let googleOAuthAttempt = 0;
 let googleAccessTokenCache = { token: '', expiresAt: 0, refreshToken: '' };
 
 function loadLocalEnv() {
@@ -127,22 +144,21 @@ function loadLocalEnv() {
 
 loadLocalEnv();
 
-function setLocalEnvValue(key, value) {
+function setLocalEnvValues(values) {
   const envPath = path.join(ROOT_DIR, '.env');
   const current = existsSync(envPath) ? readFileSync(envPath, 'utf8') : '';
-  const lines = current.split(/\r?\n/);
-  const entry = `${key}=${String(value).replace(/\r?\n/g, '')}`;
-  let replaced = false;
-  const updated = lines.map(line => {
-    if (new RegExp(`^\\s*${key}\\s*=`).test(line)) {
-      replaced = true;
-      return entry;
-    }
-    return line;
-  });
-  if (!replaced) updated.push(entry);
-  writeFileSync(envPath, `${updated.join('\n').replace(/\n+$/, '')}\n`, 'utf8');
-  process.env[key] = String(value);
+  const updated = current.split(/\r?\n/).filter(line => !Object.hasOwn(values, line.split('=', 1)[0].trim()));
+  while (updated.at(-1) === '') updated.pop();
+  const entries = Object.entries(values).map(([key, value]) => `${key}=${String(value).replace(/[\r\n]/g, '')}`);
+  const tempPath = path.join(ROOT_DIR, `.env.${crypto.randomUUID()}.log`);
+  try {
+    writeFileSync(tempPath, `${[...updated, ...entries].join('\n')}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    renameSync(tempPath, envPath);
+  } catch (error) {
+    try { unlinkSync(tempPath); } catch {}
+    throw error;
+  }
+  Object.assign(process.env, values);
 }
 
 export function getGoogleConfig(env = process.env) {
@@ -150,6 +166,13 @@ export function getGoogleConfig(env = process.env) {
   const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
   const refreshToken = String(env.GOOGLE_REFRESH_TOKEN || '').trim();
+  const mode = ['personal', 'production'].includes(env.GOOGLE_DRIVE_OAUTH_MODE) ? env.GOOGLE_DRIVE_OAUTH_MODE : 'testing';
+  const tokenStamp = crypto.createHash('sha256').update(refreshToken).digest('hex');
+  const datesMatch = !env.GOOGLE_REFRESH_TOKEN_STAMP || env.GOOGLE_REFRESH_TOKEN_STAMP === tokenStamp;
+  const issuedAt = datesMatch ? Date.parse(env.GOOGLE_REFRESH_TOKEN_ISSUED_AT) : NaN;
+  const exactExpiry = datesMatch ? Date.parse(env.GOOGLE_REFRESH_TOKEN_EXPIRES_AT) : NaN;
+  const testExpiry = mode === 'testing' ? issuedAt + DRIVE_TEST_GRANT_MS : NaN;
+  const expiresAt = [exactExpiry, testExpiry].filter(Number.isFinite).sort((a, b) => a - b)[0] ?? null;
   return {
     clientId,
     clientSecret,
@@ -160,7 +183,10 @@ export function getGoogleConfig(env = process.env) {
     ).trim(),
     rootFolderId: String(env.GOOGLE_DRIVE_ROOT_FOLDER_ID || GOOGLE_DRIVE_ROOT_FOLDER_ID).trim(),
     credentialsConfigured: Boolean(clientId && clientSecret),
-    connected: Boolean(clientId && clientSecret && refreshToken)
+    connected: Boolean(clientId && clientSecret && refreshToken),
+    oauthMode: mode,
+    expiresAt,
+    estimatedExpiry: expiresAt !== null && expiresAt !== exactExpiry
   };
 }
 
@@ -169,16 +195,21 @@ async function exchangeGoogleToken(form, options = {}) {
   const response = await fetchImpl('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(form)
+    body: new URLSearchParams(form),
+    signal: options.googleSignal
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (payload.error === 'invalid_grant') {
       const error = new Error('Google Диск требует повторного подключения. Владельцу сайта нужно заново разрешить доступ к Диску.');
       error.code = 'GOOGLE_REAUTH_REQUIRED';
+      error.upstreamStatus = response.status;
       throw error;
     }
-    throw new Error(payload.error_description || payload.error || `Google OAuth: HTTP ${response.status}`);
+    const error = new Error(payload.error_description || payload.error || `Google OAuth: HTTP ${response.status}`);
+    error.code = 'GOOGLE_TOKEN_FAILED';
+    error.upstreamStatus = response.status;
+    throw error;
   }
   return payload;
 }
@@ -229,8 +260,12 @@ async function googleJsonRequest(url, options = {}) {
     body: options.body === undefined ? undefined : JSON.stringify(options.body)
   });
   const payload = await response.json().catch(() => ({}));
+  if (response.status === 404 && options.allowNotFound) return null;
   if (!response.ok) {
-    throw new Error(payload.error?.message || `Google API: HTTP ${response.status}`);
+    const error = new Error(payload.error?.message || `Google API: HTTP ${response.status}`);
+    error.code = 'GOOGLE_API_FAILED';
+    error.upstreamStatus = response.status;
+    throw error;
   }
   return payload;
 }
@@ -834,7 +869,8 @@ export async function checkGoogleDriveConnection(options = {}) {
   url.searchParams.set('fields', 'id,name,mimeType,trashed');
   url.searchParams.set('supportsAllDrives', 'true');
   const response = await fetchImpl(url, {
-    headers: { Authorization: `Bearer ${accessToken}` }
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: options.googleSignal
   });
   const folder = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(folder.error?.message || `Google Drive: HTTP ${response.status}`);
@@ -851,13 +887,13 @@ export async function checkGoogleDriveConnection(options = {}) {
   };
 }
 
-function createGoogleAuthorizationUrl() {
-  const config = getGoogleConfig();
+function createGoogleAuthorizationUrl(config, returnOrigin) {
   if (!config.credentialsConfigured) {
     throw new Error('Сначала заполните GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET в .env');
   }
   const state = crypto.randomBytes(24).toString('hex');
-  googleOAuthStates.set(state, Date.now() + 10 * 60 * 1000);
+  googleOAuthStates.clear();
+  googleOAuthStates.set(state, { expiresAt: Date.now() + 10 * 60 * 1000, returnOrigin, number: ++googleOAuthAttempt });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: config.clientId,
@@ -874,9 +910,9 @@ function createGoogleAuthorizationUrl() {
 
 async function completeGoogleAuthorization(requestUrl, options = {}) {
   const state = String(requestUrl.searchParams.get('state') || '');
-  const expiresAt = googleOAuthStates.get(state);
+  const attempt = googleOAuthStates.get(state);
   googleOAuthStates.delete(state);
-  if (!state || !expiresAt || expiresAt < Date.now()) {
+  if (!attempt || attempt.expiresAt < Date.now()) {
     throw new Error('Ссылка подключения устарела. Начните подключение заново.');
   }
   if (requestUrl.searchParams.get('error')) {
@@ -897,8 +933,68 @@ async function completeGoogleAuthorization(requestUrl, options = {}) {
   if (!tokens.refresh_token) {
     throw new Error('Google не выдал долгоживущий токен. Повторите подключение с подтверждением доступа.');
   }
-  setLocalEnvValue('GOOGLE_REFRESH_TOKEN', tokens.refresh_token);
-  return { success: true };
+  if (!GOOGLE_OAUTH_SCOPES.every(scope => String(tokens.scope || '').split(/\s+/).includes(scope))) {
+    throw new Error('Подтвердите запрошенные разрешения для Диска и Документов. Предыдущее подключение сохранено.');
+  }
+  const issuedAt = Date.now();
+  const newConfig = { ...config, refreshToken: tokens.refresh_token, connected: true };
+  const drive = await checkGoogleDriveConnection({ ...options, googleConfig: newConfig });
+  if (!drive.connected) throw new Error('Не удалось проверить доступ к папке библиотеки.');
+  if (attempt.number !== googleOAuthAttempt) throw new Error('Открыто более новое окно подключения.');
+  const ttl = Number(tokens.refresh_token_expires_in);
+  const expiry = new Date(issuedAt + ttl * 1000);
+  const save = options.saveGoogleAuthorization || setLocalEnvValues;
+  await save({
+    GOOGLE_REFRESH_TOKEN: tokens.refresh_token,
+    GOOGLE_REFRESH_TOKEN_ISSUED_AT: new Date(issuedAt).toISOString(),
+    GOOGLE_REFRESH_TOKEN_EXPIRES_AT: ttl > 0 && Number.isFinite(expiry.getTime()) ? expiry.toISOString() : '',
+    GOOGLE_REFRESH_TOKEN_STAMP: crypto.createHash('sha256').update(tokens.refresh_token).digest('hex')
+  });
+  return attempt.returnOrigin;
+}
+
+async function getAdminDriveConnection(params, options) {
+  const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+  const accessError = requireSitePermission(user, 'view_admin_errors');
+  if (accessError) return accessError;
+  const canManage = !requireAdministrator(user, true);
+  const config = options.googleConfig || getGoogleConfig();
+  let state = 'not-connected';
+  if (config.connected) {
+    try {
+      const connection = await checkGoogleDriveConnection({ ...options, googleConfig: config, googleSignal: AbortSignal.timeout(10000) });
+      state = connection.connected ? 'connected' : 'unavailable';
+    } catch (error) {
+      state = error.code === DRIVE_RECONNECT_CODE ? 'reconnect' : 'unavailable';
+    }
+  }
+  return { success: true, state, mode: config.oauthMode, expiresAt: config.expiresAt ?? null, canManage,
+    estimatedExpiry: Boolean(config.estimatedExpiry), canReconnect: Boolean(canManage && config.credentialsConfigured &&
+      options.localOAuthOrigin && matchesLocalOAuthCallback(config, options.localOAuthOrigin)) };
+}
+
+function isLoopbackHost(hostname) {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(hostname);
+}
+
+function matchesLocalOAuthCallback(config, origin) {
+  try {
+    const callback = new URL(config.redirectUri);
+    return callback.protocol === 'http:' && isLoopbackHost(callback.hostname) && callback.port === new URL(origin).port &&
+      callback.pathname === '/api/google/oauth/callback' && !callback.search && !callback.hash && !callback.username && !callback.password;
+  } catch {
+    return false;
+  }
+}
+
+function getLocalOAuthOrigin(request) {
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) return null;
+  try {
+    const url = new URL(`http://${request.headers.host}`);
+    return isLoopbackHost(url.hostname) && Number(url.port || 80) === request.socket.localPort ? url.origin : null;
+  } catch {
+    return null;
+  }
 }
 
 function sleep(ms) {
@@ -988,12 +1084,15 @@ export async function supabaseRestRequest(table, query = {}, options = {}) {
       const response = await fetchImpl(url, {
         method,
         headers,
-        ...(controller ? { signal: controller.signal } : {}),
+        ...(controller ? { signal: controller.signal } : { signal: options.signal }),
         body: options.body === undefined ? undefined : JSON.stringify(options.body)
       });
       if (!response.ok) {
         const detail = await response.text();
-        throw new Error(`Ошибка Supabase: HTTP ${response.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`);
+        const error = new Error(`Ошибка Supabase: HTTP ${response.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`);
+        error.code = 'DATABASE_REQUEST_FAILED';
+        error.upstreamStatus = response.status;
+        throw error;
       }
       if (options.countOnly) {
         const total = response.headers.get('content-range')?.split('/').at(-1) || '';
@@ -1006,7 +1105,11 @@ export async function supabaseRestRequest(table, query = {}, options = {}) {
       const networkFailure = controller?.signal.aborted ||
         /fetch failed|failed to fetch|networkerror|ECONNRESET|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|EAI_AGAIN/i.test(`${error.message} ${error.cause?.code || ''}`);
       if (!readOnly || !networkFailure) throw error;
-      if (attempt) throw new Error('База данных временно недоступна. Повторите загрузку.', { cause: error });
+      if (attempt) {
+        const unavailable = new Error('База данных временно недоступна. Повторите загрузку.', { cause: error });
+        unavailable.code = 'DATABASE_UNAVAILABLE';
+        throw unavailable;
+      }
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -1029,7 +1132,7 @@ export async function resolveSessionUser(params = {}, options = {}) {
 
   const query = {
     token: `eq.${params.session_token}`,
-    select: 'expires_at,users(user_id,username,email,role,avatar_url,telegram_id,is_banned,bio,created_at)',
+    select: `expires_at,users(user_id,username,email,role,avatar_url,telegram_id,is_banned,bio,created_at${options.recordActivity ? ',last_active' : ''})`,
     limit: 1
   };
   let rows;
@@ -1062,6 +1165,17 @@ export async function resolveSessionUser(params = {}, options = {}) {
     }
   }
 
+  if (options.recordActivity && Object.hasOwn(sessionUser, 'last_active')) {
+    const lastActive = Date.parse(sessionUser.last_active);
+    if (!Number.isFinite(lastActive) || Date.now() - lastActive >= USER_ACTIVITY_INTERVAL_MS) {
+      try {
+        await touchPresenceDirect(sessionUser, options);
+      } catch (error) {
+        console.warn('Не удалось обновить статус присутствия:', error.message);
+      }
+    }
+  }
+
   const features = ['personal_novels', 'community_novels'];
   const permissionOverrides = readUserPermissionOverrides(sessionUser);
   if (hasSitePermission({ ...sessionUser, permission_overrides: permissionOverrides }, 'access_admin')) {
@@ -1077,6 +1191,7 @@ export async function resolveSessionUser(params = {}, options = {}) {
     created_at: sessionUser.created_at || null,
     auth_type: sessionUser.telegram_id ? 'telegram' : 'email',
     ...((options.withPermissions || options.withAuthorPermissions) && { permission_overrides: permissionOverrides }),
+    ...moderatorSessionPermissions(sessionUser),
     features
   };
 }
@@ -1102,7 +1217,7 @@ function glossaryTopicsMissing(error) {
   return /42P01|42883|PGRST20[025]/.test(error.message) && /glossary_topics|glossary_term_topics|save_common_glossary_(entry|topic)/.test(error.message);
 }
 
-async function getCommonGlossaryDirect(params, options) {
+async function getCommonGlossaryDirect(params, options, matches = null) {
   const db = options.dbRequest || supabaseRestRequest;
   const baseColumns = 'term_id,term,definition,alt_names';
   let select = `${baseColumns},original_text,original_language`;
@@ -1128,7 +1243,7 @@ async function getCommonGlossaryDirect(params, options) {
   const limit = 200;
   for (let offset = 0; ; offset += limit) {
     const page = await read({ order: 'term.asc,term_id.asc', limit, offset });
-    terms.push(...page);
+    terms.push(...(matches ? page.filter(matches) : page));
     if (page.length < limit) break;
   }
   if (!wantsTopics) return { success: true, terms };
@@ -1208,6 +1323,97 @@ async function deleteCommonGlossaryTermDirect(data, user, options) {
   return rows[0]?.term_id ? { success: true } : { success: false, error: 'Термин не найден.' };
 }
 
+function glossaryNameKey(value) {
+  return String(value ?? '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('ru').replaceAll('ё','е');
+}
+
+const glossarySubmissionFilter = { submission_type: 'eq.other', 'payload->>kind': 'eq.glossary' };
+
+async function submissionReviewDirect(action, data, user, options) {
+  const auth = requireSignedInUser(user);
+  if (auth) return auth;
+  const id = descriptionTermId(data.submission_id);
+  if (!id) return { success: false, error: 'Некорректная заявка' };
+  const db = options.dbRequest || supabaseRestRequest;
+  const [row] = await db('submissions', { submission_id: `eq.${id}`, limit: 1,
+    select: 'submission_type,created_by,title,body,status,payload,result_entity_id,result_entity_type,review_comment' }, options);
+  const missing = { success: false, error: 'Заявка недоступна' };
+  if (!row || (row.submission_type === 'other' && row.payload?.kind === 'glossary')) return missing;
+  const owner = String(row.created_by) === String(user.user_id);
+  const permission = { author: 'review_author_submissions', tag: 'review_tag_submissions' }[row.submission_type] || 'review_other_submissions';
+  const moderator = hasSitePermission(user,'view_submissions') && hasSitePermission(user,permission);
+  if (!owner && !moderator) return missing;
+  const messages = row.payload?.messages || [];
+  const canReply = owner && messages.at(-1)?.action === 'question';
+  if (action === 'getSubmission') return { success: true, request: { title: row.title, body: row.body, status: row.status,
+    type: row.submission_type, aliases: row.payload?.aliases || [], messages, moderator, can_reply: canReply,
+    author_id: row.result_entity_type === 'author' ? row.result_entity_id : null, comment: row.review_comment } };
+  const decision = data.decision;
+  if (!(decision === 'reply' ? canReply : moderator && (decision === 'question' ||
+      (row.submission_type === 'author' && ['approved','rejected'].includes(decision))))) return missing;
+  const message = String(data.message || '').trim();
+  if (message.length > 2000 || (['reply','question'].includes(decision) && !message)) return { success:false,error:'Введите сообщение до 2000 символов' };
+  if (row.status !== 'pending' || messages.length !== data.revision) return { success:false,error:'Заявка изменилась. Обновите страницу.' };
+  const ok = await db('rpc/review_submission', {}, { ...options,method:'POST',body:{
+    p_id:id,p_actor:user.user_id,p_type:row.submission_type,p_revision:data.revision,p_action:decision,p_text:message } });
+  return ok === true ? { success:true } : { success:false,error:'Заявка изменилась. Обновите страницу.' };
+}
+
+async function glossaryRequestDirect(action, data, user, options) {
+  const auth = requireSignedInUser(user);
+  if (auth) return auth;
+  const db = options.dbRequest || supabaseRestRequest;
+  const moderator = hasSitePermission(user, 'view_submissions') && hasSitePermission(user, 'review_glossary_submissions');
+  const id = String(data.request_id || '');
+  if (action === 'getGlossaryRequests' && !id) {
+    const requests = await db('submissions', { ...glossarySubmissionFilter, created_by: `eq.${user.user_id}`,
+      select: 'request_id:payload->>request_id,title,status,latest:payload->messages->-1->>action,updated_at', order: 'updated_at.desc' }, options);
+    return { success: true, requests };
+  }
+  if (!NOVEL_GLOSSARY_TERM_ID.test(id)) return { success: false, error: 'Некорректный номер заявки' };
+  if (action === 'submitGlossaryRequest') {
+    const accessError = requireSitePermission(user, 'submit_glossary');
+    if (accessError) return accessError;
+    const term = String(data.term || '').trim();
+    const definition = String(data.definition || '').trim();
+    const language = String(data.original_language || '').trim();
+    if (!term || term.length > 160 || !definition || definition.length > 3000 || language.length > 80) {
+      return { success: false, error: 'Проверьте название, пояснение и язык' };
+    }
+    const success = await db('rpc/submit_glossary_request', {}, { ...options, method: 'POST',
+      body: { p_id: id, p_actor: user.user_id, p_term: term, p_definition: definition, p_language: language } });
+    return success === true ? { success: true, request_id: id } : { success: false, error: 'Не удалось отправить заявку' };
+  }
+  const [row] = await db('submissions', { ...glossarySubmissionFilter, 'payload->>request_id': `eq.${id}`,
+    ...(!moderator && { created_by: `eq.${user.user_id}` }), select: 'created_by,title,body,payload,status,result_entity_id', limit: 1 }, options);
+  if (!row) return { success: false, error: 'Заявка недоступна' };
+  const messages = row.payload.messages || [];
+  const owner = String(row.created_by) === String(user.user_id);
+  if (action === 'getGlossaryRequests') return { success: true, request: {
+    title: row.title, definition: row.body, language: row.payload.original_language, status: row.status,
+    term_id: row.result_entity_id, messages, can_review: moderator, can_reply: owner && messages.at(-1)?.action === 'question'
+  } };
+  const decision = data.decision;
+  const message = String(data.message || '').trim();
+  const definition = String(data.definition || '').trim();
+  if (!['reply','question','approved','rejected'].includes(decision) ||
+      (decision === 'reply' ? !owner : !moderator)) return { success: false, error: 'Недостаточно прав' };
+  if (row.status !== 'pending' || data.revision !== messages.length) return { success: false, error: 'Заявка изменилась. Откройте её ещё раз.' };
+  if ((!message && decision !== 'approved') || message.length > 2000 || definition.length > 3000) return { success: false, error: 'Проверьте текст сообщения' };
+  const existing = descriptionTermId(data.term_id);
+  if (decision === 'approved' && !existing) {
+    const key = glossaryNameKey(row.title);
+    const { terms } = await getCommonGlossaryDirect({}, options, entry => glossaryNameKey(entry.term) === key);
+    const confirmed = new Set((Array.isArray(data.confirmed_duplicate_ids) ? data.confirmed_duplicate_ids : []).map(String));
+    if (terms.some(entry => !confirmed.has(String(entry.term_id)))) return { success: false, duplicates: terms, error: 'Найдены статьи с таким названием' };
+  }
+  const saved = await db('rpc/decide_glossary_request', {}, { ...options, method: 'POST', body: {
+    p_id: id, p_actor: user.user_id, p_revision: data.revision, p_action: decision, p_message: message,
+    p_existing: existing || null, p_definition: definition || null
+  } });
+  return saved === true ? { success: true } : { success: false, error: 'Заявка изменилась. Откройте её ещё раз.' };
+}
+
 async function saveCommonGlossaryTermDirect(data, user, options) {
   const accessError = requireSitePermission(user, 'manage_common_glossary');
   if (accessError) return accessError;
@@ -1224,6 +1430,16 @@ async function saveCommonGlossaryTermDirect(data, user, options) {
     return { success: false, error: 'Оригинальное написание или название языка слишком длинное' };
   }
   if (data.term_id != null && data.term_id !== '' && !id) return { success: false, error: 'Термин не найден' };
+  if (!id) {
+    const name = glossaryNameKey(term);
+    const original = glossaryNameKey(originalText);
+    const confirmed = new Set(Array.isArray(data.confirmed_duplicate_ids) ? data.confirmed_duplicate_ids.map(String) : []);
+    const { terms } = await getCommonGlossaryDirect({}, options, entry =>
+      glossaryNameKey(entry.term) === name || (original && glossaryNameKey(entry.original_text) === original));
+    if (terms.some(entry => !confirmed.has(String(entry.term_id)))) {
+      return { success: false, error: 'В общем глоссарии есть похожие статьи.', duplicates: terms };
+    }
+  }
   const db = options.dbRequest || supabaseRestRequest;
   const body = { term, definition, alt_names: altNames };
   const original = {
@@ -1355,14 +1571,19 @@ async function getUserPublicProfileDirect(params, currentUser, options = {}) {
   }, options);
   const profile = profileRows[0];
   if (!profile) return { success: false, error: 'Пользователь не найден' };
-  const lastActiveAt = profile.last_active ? new Date(profile.last_active) : null;
-  const isOnline = Boolean(
-    lastActiveAt &&
-    !Number.isNaN(lastActiveAt.getTime()) &&
-    Date.now() - lastActiveAt.getTime() <= USER_ONLINE_WINDOW_MS
-  );
-
   const hasCurrentUser = currentUser?.user_id !== null && currentUser?.user_id !== undefined;
+  const activityAge = Date.now() - Date.parse(profile.last_active);
+  const canSeePresence = hasCurrentUser && Number.isFinite(activityAge) && activityAge >= 0;
+  const isOnline = canSeePresence && activityAge <= USER_ONLINE_WINDOW_MS;
+  let lastSeenPeriod = null;
+  if (canSeePresence && !isOnline) {
+    const ageHours = activityAge / 3_600_000;
+    if (ageHours < 1) lastSeenPeriod = 'recent';
+    else if (ageHours < 24) lastSeenPeriod = 'hours';
+    else if (ageHours < 7 * 24) lastSeenPeriod = 'days';
+    else lastSeenPeriod = 'older';
+  }
+
   const seesEverything = hasCurrentUser && (
     String(currentUser.user_id) === '0' ||
     String(currentUser.user_id) === String(profileUserId) ||
@@ -1373,7 +1594,7 @@ async function getUserPublicProfileDirect(params, currentUser, options = {}) {
     db('novels', {
       creator_id: `eq.${profileUserId}`,
       is_deleted: 'eq.false',
-      select: 'novel_id,title,cover_urls,language,translation_status,access_type,novel_authors(authors(name))',
+      select: 'novel_id,slug,title,cover_urls,language,translation_status,access_type,novel_authors(authors(name))',
       order: 'updated_at.desc'
     }, options),
     hasCurrentUser && !seesEverything
@@ -1393,6 +1614,7 @@ async function getUserPublicProfileDirect(params, currentUser, options = {}) {
     return novel.access_type === 'private' && permittedIds.has(id);
   }).map(novel => ({
     novel_id: novel.novel_id,
+    slug: novel.slug,
     title: novel.title,
     cover_url: Array.isArray(novel.cover_urls) ? novel.cover_urls[0] || null : null,
     language: novel.language,
@@ -1408,7 +1630,8 @@ async function getUserPublicProfileDirect(params, currentUser, options = {}) {
       avatar_url: profile.avatar_url,
       bio: profile.bio,
       created_at: profile.created_at,
-      is_online: isOnline
+      is_online: isOnline,
+      ...(lastSeenPeriod && { last_seen_period: lastSeenPeriod })
     },
     novels: visible,
     novels_count: visible.length
@@ -1443,7 +1666,7 @@ function requireAdministrator(user, ownerOnly = false) {
 }
 
 const SITE_PERMISSIONS = Object.freeze({
-  access_admin: ['Админ-панель', 'Открывать админ-панель', 'admin'],
+  access_admin: ['Админ-панель', 'Открывать админ-панель', 'moderator'],
   view_admin_overview: ['Админ-панель', 'Видеть обзор', 'admin'],
   view_admin_errors: ['Админ-панель', 'Видеть ошибки', 'admin'],
   view_admin_statistics: ['Админ-панель', 'Видеть полную статистику', 'admin'],
@@ -1460,8 +1683,12 @@ const SITE_PERMISSIONS = Object.freeze({
   edit_author_series: ['Авторы', 'Сохранять серии автора', 'admin'],
   submit_author: ['Заявки и теги', 'Подавать заявки на авторов', 'signed-in'],
   submit_tag: ['Заявки и теги', 'Предлагать теги', 'signed-in'],
-  view_submissions: ['Заявки и теги', 'Видеть заявки', 'admin'],
-  review_tag_submissions: ['Заявки и теги', 'Рассматривать заявки на теги', 'admin'],
+  submit_glossary: ['Заявки и теги', 'Предлагать термины общего глоссария', 'signed-in'],
+  view_submissions: ['Заявки и теги', 'Видеть заявки', 'moderator'],
+  review_author_submissions: ['Заявки и теги', 'Рассматривать заявки на авторов', 'moderator'],
+  review_other_submissions: ['Заявки и теги', 'Уточнять заявки на новеллы и другие предложения', 'moderator'],
+  review_tag_submissions: ['Заявки и теги', 'Рассматривать заявки на теги', 'moderator'],
+  review_glossary_submissions: ['Заявки и теги', 'Рассматривать заявки на термины общего глоссария', 'moderator'],
   create_tag: ['Заявки и теги', 'Создавать теги', 'admin'],
   edit_tag: ['Заявки и теги', 'Редактировать теги', 'admin'],
   delete_tag: ['Заявки и теги', 'Скрывать теги', 'admin'],
@@ -1491,6 +1718,8 @@ const SITE_PERMISSIONS = Object.freeze({
   permanently_delete_novel: ['Корзина', 'Окончательно удалять новеллы', 'project'],
   permanently_delete_chapter: ['Корзина', 'Окончательно удалять главы', 'project'],
   empty_trash: ['Корзина', 'Очищать общую корзину', 'admin'],
+  view_site_branding: ['Логотип сайта', 'Просматривать варианты и расписание', 'owner'],
+  manage_site_branding: ['Логотип сайта', 'Загружать, редактировать и включать варианты', 'owner'],
   view_site_settings: ['Настройки', 'Читать настройки сайта', 'admin'],
   change_role_theme: ['Настройки', 'Менять тему названий ролей', 'admin'],
   change_novel_layout: ['Настройки', 'Менять компоновку страницы новеллы', 'admin'],
@@ -1505,7 +1734,16 @@ function defaultSitePermission(user, key) {
   if (requireSignedInUser(user)) return false;
   if (preset === 'signed-in') return true;
   if (preset === 'creator') return user.role === 'creator' || !requireAdministrator(user);
+  if (key === 'review_glossary_submissions' && user.role !== 'moderator') return hasSitePermission(user, 'manage_common_glossary');
+  if (preset === 'moderator') return user.role === 'moderator' || !requireAdministrator(user);
   return preset === 'admin' && !requireAdministrator(user);
+}
+
+function moderatorSessionPermissions(user) {
+  if (user.role !== 'moderator') return {};
+  return { permission_defaults: Object.fromEntries(Object.entries(SITE_PERMISSIONS)
+    .filter(([, [, , preset]]) => preset === 'moderator')
+    .map(([key]) => [key, true])) };
 }
 
 function hasSitePermission(user, key, fallback = defaultSitePermission(user, key)) {
@@ -1654,7 +1892,7 @@ async function getDashboardDataDirect(user, options = {}, statsOnly = false) {
     count('chapters', 'chapter_id', { is_deleted: 'eq.true' }),
     statsOnly ? [] : db('novels', { is_deleted: 'eq.false', select: 'novel_id,title,slug,access_type,created_at', created_at: `gte.${since}`, order: 'created_at.desc,novel_id.desc', limit: 10, ...(!canSeeNonpublic && { access_type: 'eq.public' }) }, options),
     statsOnly ? [] : db('chapters', { is_deleted: 'eq.false', select: 'chapter_id,chapter_title,chapter_number,created_at,novel:novels!inner(title,is_deleted)', 'novel.is_deleted': 'eq.false', created_at: `gte.${since}`, order: 'created_at.desc,chapter_id.desc', limit: 10, ...(!canSeeNonpublic && { 'novel.access_type': 'eq.public' }) }, options),
-    statsOnly || !hasSitePermission(user, 'view_admin_errors') ? { items: [] } : getAdminErrorsDirect({}, user, options, 5),
+    statsOnly || !hasSitePermission(user, 'view_admin_errors') ? { items: [] } : getAdminErrorsDirect({}, user, options, 5, false),
     weeklyCounts
   ]);
   return {
@@ -1676,7 +1914,7 @@ async function getDashboardDataDirect(user, options = {}, statsOnly = false) {
   };
 }
 
-async function getAdminErrorsDirect(params, user, options = {}, pageSize = 20) {
+async function getAdminErrorsDirect(params, user, options = {}, pageSize = 20, includeReadingIncidents = true) {
   const accessError = requireSitePermission(user, 'view_admin_errors');
   if (accessError) return accessError;
   const offset = Number(params.offset || 0);
@@ -1688,7 +1926,74 @@ async function getAdminErrorsDirect(params, user, options = {}, pageSize = 20) {
     select: 'novel_id,title,created_at', order: 'created_at.desc.nullslast,novel_id.desc',
     limit: pageSize + 1, offset
   }, options);
-  return { success: true, items: rows.slice(0, pageSize), hasMore: rows.length > pageSize };
+  const incidents = offset === 0 && includeReadingIncidents ? await readRuntimeIncidents(options) : [];
+  return { success: true, items: rows.slice(0, pageSize), hasMore: rows.length > pageSize, incidents };
+}
+
+const DRIVE_RECONNECT_CODE = 'GOOGLE_REAUTH_REQUIRED';
+const INCIDENT_SOURCES = new Map([
+  [DRIVE_RECONNECT_CODE, 'google'], ['GOOGLE_TOKEN_FAILED', 'google'], ['GOOGLE_API_FAILED', 'google'],
+  ['CHAPTER_FILE_MISSING', 'database'],
+  ['DATABASE_REQUEST_FAILED', 'database'], ['DATABASE_UNAVAILABLE', 'database']
+]);
+const HANDLED_FAILURE = Symbol('handled server failure');
+
+function failedOperation(error, message = error.message) {
+  const result = { success: false, error: message };
+  Object.defineProperty(result, HANDLED_FAILURE, { value: error });
+  return result;
+}
+
+async function readRuntimeIncidents(options) {
+  const db = options.incidentDbRequest || options.dbRequest || supabaseRestRequest;
+  try {
+    return await db(INCIDENT_TABLE, { select: '*', order: 'detected_at.desc', limit: 30 }, options);
+  } catch {
+    return null;
+  }
+}
+
+async function saveRuntimeIncident(incident, options) {
+  const db = options.incidentDbRequest || supabaseRestRequest;
+  try {
+    await db(INCIDENT_TABLE, { on_conflict: 'id' }, {
+      ...options,
+      method: 'POST',
+      signal: AbortSignal.timeout(1500),
+      prefer: 'resolution=ignore-duplicates,return=minimal',
+      body: incident
+    });
+  } catch {
+    // In hosted environments the platform log remains available if Postgres is offline.
+    console.warn('Не удалось сохранить отчёт о сбое', JSON.stringify(incident));
+  }
+}
+
+async function recordApiFailure(operation, error, options) {
+  const source = INCIDENT_SOURCES.get(error?.code) || 'api';
+  const isChapter = operation === 'getChapter';
+  const unavailableChapter = isChapter && [DRIVE_RECONNECT_CODE, 'CHAPTER_FILE_MISSING'].includes(error?.code);
+  const status = unavailableChapter ? 503 : 502;
+  const incident = makeIncident({ operation: /^[a-zA-Z][a-zA-Z0-9-]{1,47}$/.test(operation || '') ? operation : 'api',
+    code: source === 'api' ? 'UNEXPECTED_FAILURE' : error.code, source, status, error, subject: error?.incidentSubject });
+  await saveRuntimeIncident(incident, options);
+  return { status, payload: {
+    success: false,
+    error: unavailableChapter ? 'Текст главы временно недоступен.' : isChapter ? 'Не удалось загрузить главу.' : 'Сайт временно не смог выполнить запрос. Попробуйте ещё раз.',
+    code: unavailableChapter ? 'CHAPTER_TEXT_UNAVAILABLE' : 'TEMPORARY_FAILURE',
+    incident_id: incident.id
+  } };
+}
+
+const BROWSER_INCIDENT_PAGES = new Set(['home', 'catalog', 'novel-details', 'chapter-read', 'glossary', 'novel-glossary',
+  'novel-gallery', 'author', 'creator', 'profile', 'profile-settings', 'admin', 'add-novel', 'edit-novel', 'add-chapter',
+  'edit-chapter', 'manage-chapters', 'translation-calendar', 'submission', 'glossary-request', 'novel-term-editor', 'other']);
+const BROWSER_INCIDENT_CODES = new Set(['RENDER_FAILED', 'NETWORK_FAILED', 'REQUEST_TIMED_OUT', 'INVALID_RESPONSE']);
+
+async function recordBrowserFailure(data, options) {
+  if (!BROWSER_INCIDENT_PAGES.has(data?.page) || !BROWSER_INCIDENT_CODES.has(data?.code)) return false;
+  await saveRuntimeIncident(makeIncident({ operation: data.page, code: data.code, source: 'browser', status: 0 }), options);
+  return true;
 }
 
 async function getAdminPublicationCalendarDirect(params, user, options = {}) {
@@ -1881,6 +2186,88 @@ async function getReadingListsDirect(user, options = {}) {
   return { success: true, lists };
 }
 
+async function getHomeReadingDirect(user, options = {}) {
+  const authError = requireSignedInUser(user);
+  if (authError) return authError;
+
+  const db = options.dbRequest || supabaseRestRequest;
+  const userFilter = { user_id: `eq.${user.user_id}` };
+  const canReadChapters = hasSitePermission(user, 'read_chapter', true);
+  const [shelves, progress] = await Promise.all([
+    db('reading_lists', { ...userFilter, select: 'novel_id,list_type' }, options),
+    canReadChapters ? db('reading_progress', {
+      ...userFilter, last_chapter_id: 'not.is.null',
+      select: 'novel_id,last_chapter_id,updated_at',
+      order: 'updated_at.desc.nullslast,novel_id.asc', limit: 20
+    }, options) : []
+  ]);
+  const chapterIds = [...new Set(progress.map(row => String(row.last_chapter_id)))]
+    .filter(id => /^\d+$/.test(id));
+  const chapters = chapterIds.length ? await db('chapters', {
+    chapter_id: `in.(${chapterIds.join(',')})`,
+    is_deleted: 'eq.false',
+    or: `(publish_at.is.null,publish_at.lte.${new Date().toISOString()})`,
+    select: 'chapter_id,novel_id,chapter_number,novel:novels(novel_id,slug,access_type,creator_id,is_deleted,deleted_at)'
+  }, options) : [];
+  const visible = await Promise.all(chapters.map(async chapter =>
+    await canReadNovel(chapter.novel, chapter.novel_id, user, options) ? chapter : null));
+  const published = new Map(visible.filter(Boolean).map(row => [String(row.chapter_id), row]));
+  const recent = progress.flatMap(row => {
+    const chapter = published.get(String(row.last_chapter_id));
+    return chapter && String(chapter.novel_id) === String(row.novel_id)
+      ? [{ novel_id: row.novel_id, chapter_number: chapter.chapter_number }]
+      : [];
+  });
+  return { success: true, shelves, recent };
+}
+
+const HOME_EDITORIAL_KEY = 'homeEditorial';
+const HOME_COLLECTION_KEYS = ['het', 'bl', 'gl', 'no-cp', 'historical', 'xianxia', 'modern', 'future', 'omegaverse'];
+
+function normalizeHomeEditorial(value, publishedIds) {
+  const normalizeIds = ids => Array.isArray(ids)
+    ? [...new Set(ids.map(String))].filter(id =>
+      /^[1-9]\d{0,18}$/.test(id) && (!publishedIds || publishedIds.has(id))).slice(0, 9)
+    : [];
+
+  return {
+    recommendations: normalizeIds(value?.recommendations),
+    collections: Object.fromEntries(HOME_COLLECTION_KEYS.map(key =>
+      [key, normalizeIds(value?.collections?.[key])])),
+    announcement: typeof value?.announcement === 'string' ? value.announcement.trim().slice(0, 600) : ''
+  };
+}
+
+async function getHomeEditorialDirect(options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  const [row] = await db('settings', { key: `eq.${HOME_EDITORIAL_KEY}`, select: 'value', limit: 1 }, options);
+  let editorial;
+  try {
+    editorial = JSON.parse(row?.value || 'null');
+  } catch {
+    editorial = null;
+  }
+  return normalizeHomeEditorial(editorial);
+}
+
+async function saveHomeEditorialDirect(data, user, options) {
+  const accessError = requireAdministrator(user, true);
+  if (accessError) return accessError;
+
+  const editorial = normalizeHomeEditorial(data.editorial);
+  const ids = [...new Set([...editorial.recommendations, ...Object.values(editorial.collections).flat()])];
+  const db = options.dbRequest || supabaseRestRequest;
+  const novels = ids.length ? await db('novels', {
+    novel_id: `in.(${ids.join(',')})`, access_type: 'eq.public', is_deleted: 'eq.false', select: 'novel_id'
+  }, options) : [];
+  const saved = normalizeHomeEditorial(editorial, new Set(novels.map(row => String(row.novel_id))));
+  await db('settings', { on_conflict: 'key' }, {
+    ...options, method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
+    body: { key: HOME_EDITORIAL_KEY, value: JSON.stringify(saved) }
+  });
+  return { success: true, editorial: saved };
+}
+
 const PROFILE_SHELF_WIDTH_DEFAULT = 180;
 const PROFILE_SHELF_WIDTH_MIN = 64;
 const PROFILE_SHELF_WIDTH_MAX = 320;
@@ -1958,7 +2345,11 @@ async function touchPresenceDirect(user, options = {}) {
   if (authError) return authError;
   const db = options.dbRequest || supabaseRestRequest;
   const lastActive = new Date().toISOString();
-  await db('users', { user_id: `eq.${user.user_id}` }, {
+  const previous = new Date(Date.now() - USER_ACTIVITY_INTERVAL_MS).toISOString();
+  await db('users', {
+    user_id: `eq.${user.user_id}`,
+    or: `(last_active.is.null,last_active.lte.${previous})`
+  }, {
     ...options,
     method: 'PATCH',
     body: { last_active: lastActive }
@@ -2058,7 +2449,7 @@ async function getMyCreatedNovelsDirect(user, options = {}) {
 
 function userFeatures(user) {
   const features = ['personal_novels', 'community_novels'];
-  if (user.role === 'admin' || user.role === 'owner') features.push('admin_panel');
+  if (hasSitePermission(user, 'access_admin')) features.push('admin_panel');
   return features;
 }
 
@@ -2072,6 +2463,7 @@ function publicSessionUser(user) {
     bio: user.bio || '',
     created_at: user.created_at || null,
     auth_type: user.telegram_id ? 'telegram' : 'email',
+    ...moderatorSessionPermissions(user),
     features: userFeatures(user)
   };
 }
@@ -2325,11 +2717,34 @@ export async function createChapterNotificationsDirect(chapter, novel, options =
   return { created: body.length };
 }
 
+const notificationCategoryPatterns = Object.freeze({
+  chapters: '^new_chapter$',
+  messages: '^(message|direct_message|support_message)(_|$)',
+  comments: '^(comment|chapter_comment|novel_comment|new_comment)(_|$)',
+  requests: '^(submission_message|submission_decision|glossary_request)$',
+  alerts: '^(system|announcement|notice|moderation|novel_moderation)(_|$)'
+});
+const notificationCategoryMatchers = Object.entries(notificationCategoryPatterns).map(([key, pattern]) => [key, new RegExp(pattern)]);
+
 export async function getNotificationsDirect(params, user, options = {}) {
   const authError = requireSignedInUser(user);
   if (authError) return authError;
   const db = options.dbRequest || supabaseRestRequest;
-  const limit = Math.min(50, Math.max(1, Number(params.limit) || 20));
+  const limit = Math.min(50, Math.max(1, Math.trunc(Number(params.limit)) || 20));
+  const category = String(params.category || 'all');
+  if (category !== 'all' && category !== 'other' && !Object.hasOwn(notificationCategoryPatterns, category)) {
+    return { success: false, error: 'Категория уведомлений не найдена' };
+  }
+  const typeFilter = category === 'other'
+    ? 'not.match.' + Object.values(notificationCategoryPatterns).join('|')
+    : category === 'all' ? null : 'match.' + notificationCategoryPatterns[category];
+  const beforeAt = String(params.before_at || '');
+  const beforeId = String(params.before_id || '');
+  const older = Boolean(beforeAt || beforeId);
+  if (older && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(beforeAt) ||
+      !Number.isFinite(Date.parse(beforeAt)) || !/^[1-9]\d{0,18}$/.test(beforeId) || BigInt(beforeId) > 9223372036854775807n)) {
+    return { success: false, error: 'Не удалось продолжить список уведомлений' };
+  }
   const now = new Date().toISOString();
   const baseQuery = {
     user_id: `eq.${user.user_id}`,
@@ -2338,26 +2753,42 @@ export async function getNotificationsDirect(params, user, options = {}) {
   const [rows, unreadRows] = await Promise.all([
     db('notifications', {
       ...baseQuery,
+      ...(typeFilter && { type: typeFilter }),
       select: 'notification_id,type,novel_id,chapter_id,title,message,link,is_read,available_at,created_at,novel:novels(title,slug,access_type),chapter:chapters(chapter_number,chapter_title)',
-      order: 'available_at.desc',
-      limit
+      ...(older && { or: `(available_at.lt.${beforeAt},and(available_at.eq.${beforeAt},notification_id.lt.${beforeId}))` }),
+      order: 'available_at.desc,notification_id.desc',
+      limit: limit + 1
     }, options),
-    db('notifications', {
+    older ? null : db('notifications', {
       ...baseQuery,
       is_read: 'eq.false',
       select: 'notification_id'
     }, options)
   ]);
 
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  let driveRenewalAt;
+  if (!older && hasSitePermission(user, 'view_admin_overview') && hasSitePermission(user, 'view_admin_errors')) {
+    const drive = options.googleConfig || getGoogleConfig();
+    const remaining = drive.expiresAt - Date.parse(now);
+    if (drive.connected && remaining > 0 && remaining <= DRIVE_RENEWAL_NOTICE_MS) driveRenewalAt = drive.expiresAt;
+  }
   return {
     success: true,
-    unread_count: unreadRows.length,
-    notifications: rows.map(row => {
+    ...(!older && { unread_count: unreadRows.length }),
+    ...(driveRenewalAt !== undefined && { drive_renewal_at: driveRenewalAt }),
+    next_cursor: rows.length > limit ? { before_at: last.available_at, before_id: String(last.notification_id) } : null,
+    notifications: page.map(row => {
       const novel = row.novel || {};
       const useSlug = (novel.access_type === 'link_only' || novel.access_type === 'private') && novel.slug;
       return {
         notification_id: row.notification_id,
         type: row.type,
+        category: notificationCategoryMatchers.find(([, pattern]) => pattern.test(row.type))?.[0] || 'other',
+        ...(row.type === 'submission_message' && { submission_id: descriptionTermId(String(row.link || '').split('&id=')[1]) }),
+        ...(row.type === 'submission_decision' && { submission_id: descriptionTermId(String(row.link || '').split('&submission=')[1]) }),
+        ...(row.type === 'glossary_request' && { request_id: String(row.link || '').split('?page=glossary-request&id=')[1] }),
         title: row.title,
         message: row.message,
         is_read: row.is_read === true,
@@ -3214,7 +3645,7 @@ async function createGoogleDriveFolderDirect(parentId, name, options = {}) {
   });
 }
 
-async function uploadGoogleDriveFileDirect({ parentId, name, mimeType, bytes }, options = {}) {
+async function uploadGoogleDriveFileDirect({ parentId, name, mimeType, bytes, publicRead = true }, options = {}) {
   const accessToken = await getGoogleAccessToken(options);
   const fetchImpl = options.fetchImpl || fetch;
   const boundary = `novel-lair-${crypto.randomBytes(12).toString('hex')}`;
@@ -3239,9 +3670,9 @@ async function uploadGoogleDriveFileDirect({ parentId, name, mimeType, bytes }, 
   );
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || !payload.id) {
-    throw new Error(payload.error?.message || `Не удалось загрузить обложку: HTTP ${response.status}`);
+    throw new Error(payload.error?.message || `Не удалось загрузить изображение: HTTP ${response.status}`);
   }
-  await googleJsonRequest(
+  if (publicRead) await googleJsonRequest(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(payload.id)}/permissions?supportsAllDrives=true`,
     { ...options, method: 'POST', body: { type: 'anyone', role: 'reader' } }
   );
@@ -3613,7 +4044,7 @@ export async function createNovelDirect(data, user, options = {}) {
           }).catch(() => {});
         });
     }
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
 }
 
@@ -3759,6 +4190,8 @@ export async function updateNovelDirect(data, user, options = {}) {
     }
     return {
       success: true,
+      novel_id: novelId,
+      slug: current.slug,
       message: 'Новелла успешно обновлена',
       drive_warning: driveWarnings.length ? driveWarnings.join('; ') : undefined
     };
@@ -3769,7 +4202,7 @@ export async function updateNovelDirect(data, user, options = {}) {
         { ...options, method: 'PATCH', body: { trashed: true } }
       ).catch(() => {});
     }
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
 }
 
@@ -3823,7 +4256,7 @@ export async function deleteNovelDirect(data, user, options = {}) {
         { ...options, method: 'PATCH', body: { trashed: false } }
       ).catch(() => {});
     }
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
 }
 
@@ -3924,7 +4357,7 @@ export async function restoreFromTrashDirect(data, user, options = {}) {
     if (driveRestored && chapter.file_id) {
       await setGoogleDriveTrashedDirect(chapter.file_id, true, options).catch(() => {});
     }
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
 }
 
@@ -3979,7 +4412,7 @@ export async function permanentDeleteChapterDirect(data, user, options = {}) {
       warning: warnings.length ? warnings.join('; ') : undefined
     };
   } catch (error) {
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
 }
 
@@ -4102,7 +4535,7 @@ export async function createAuthorSubmissionDirect(data, user, options = {}) {
   if (bio.length > 3000) return { success: false, error: 'Краткая информация слишком длинная' };
 
   const existingAuthors = await db('authors', {
-    name: `ilike.${name}`,
+    name: literalTagFilter(name),
     select: 'author_id,name',
     limit: 1
   }, options);
@@ -4113,7 +4546,7 @@ export async function createAuthorSubmissionDirect(data, user, options = {}) {
     submission_type: 'eq.author',
     status: 'eq.pending',
     created_by: `eq.${user.user_id}`,
-    title: `ilike.${name}`,
+    title: literalTagFilter(name),
     select: 'submission_id',
     limit: 1
   }, options);
@@ -4185,7 +4618,7 @@ export async function uploadAvatarDirect(data, user, options = {}) {
     if (!updated.length) throw new Error('Не удалось обновить профиль');
   } catch (error) {
     await setGoogleDriveTrashedDirect(uploaded.id, true, options).catch(() => {});
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
   const oldFileId = extractGoogleDriveFileId(currentRows[0].avatar_url);
   if (oldFileId && oldFileId !== uploaded.id) {
@@ -4222,7 +4655,7 @@ export async function deleteAvatarDirect(_data, user, options = {}) {
     if (fileTrashed && oldFileId) {
       await setGoogleDriveTrashedDirect(oldFileId, false, options).catch(() => {});
     }
-    return { success: false, error: error.message };
+    return failedOperation(error);
   }
 }
 
@@ -4246,7 +4679,7 @@ export async function updateUserRoleDirect(data, user, options = {}) {
   const newRole = String(data.new_role ?? data.newRole ?? '');
   if (!Number.isFinite(userId)) return { success: false, error: 'Пользователь не найден' };
   if (String(userId) === '0') return { success: false, error: 'Нельзя изменить роль владельца' };
-  if (!['reader', 'creator', 'admin'].includes(newRole)) {
+  if (!['reader', 'creator', 'moderator', 'admin'].includes(newRole)) {
     return { success: false, error: 'Несуществующая роль' };
   }
   const updated = await db('users', { user_id: `eq.${userId}` }, {
@@ -4373,7 +4806,7 @@ export async function deleteUserDirect(data, user, options = {}) {
     if (avatarTrashed && avatarFileId) {
       await setGoogleDriveTrashedDirect(avatarFileId, false, options).catch(() => {});
     }
-    return { success: false, error: `Не удалось полностью удалить пользователя: ${error.message}` };
+    return failedOperation(error, `Не удалось полностью удалить пользователя: ${error.message}`);
   }
 }
 
@@ -4732,8 +5165,19 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   if (ACCOUNT_EMAIL_ACTIONS.has(action)) return handleAccountEmailAction(action, data, { ...options, dbRequest: options.dbRequest || supabaseRestRequest });
   if (action === 'logout') return logoutDirect(data, options);
 
-  const user = await resolveSessionUser(data, { ...options, withPermissions: action !== 'saveTranslationPlan' });
+  const user = await resolveSessionUser(data, {
+    ...options,
+    withPermissions: action !== 'saveTranslationPlan',
+    recordActivity: action === 'updateReadingProgress' || action === 'markChapterRead'
+  });
   if (action === 'saveTranslationPlan') return saveTranslationPlan(data, user, options.dbRequest || supabaseRestRequest, options);
+  if (action === 'saveHomeEditorial') return saveHomeEditorialDirect(data, user, options);
+  if (action === 'updateHeaderBranding') {
+    const blocked = requireSitePermission(user, 'access_admin') || requireSitePermission(user, 'view_site_branding') || requireSitePermission(user, 'manage_site_branding');
+    if (blocked) return blocked;
+    const db = options.dbRequest || supabaseRestRequest;
+    return data.command?.startsWith?.('pair-') ? updateBrandPair(data, db, options) : updateBrandSlot(data, db, options);
+  }
   if (action === 'createNovel') return createNovelDirect(data, user, options);
   if (action === 'updateNovel') return updateNovelDirect(data, user, options);
   if (action === 'setNovelVisibility') return setNovelVisibilityDirect(data, user, options);
@@ -4747,8 +5191,14 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   if (action === 'revokePermission') return revokePermissionDirect(data, user, options);
   if (action === 'createAuthorSubmission') return createAuthorSubmissionDirect(data, user, options);
   if (action === 'createTagSubmission') return createTagSubmissionDirect(data, user, options);
+  if (action === 'reviewSubmission') return submissionReviewDirect(action,data,user,options);
   if (action === 'reviewTagSubmission') return reviewTagSubmissionDirect(data, user, options);
+  if (['submitGlossaryRequest','decideGlossaryRequest'].includes(action)) return glossaryRequestDirect(action, data, user, options);
   if (action === 'saveCommonGlossaryTerm') return saveCommonGlossaryTermDirect(data, user, options);
+  if (['addNovelGlossaryTerm', 'updateNovelGlossaryTerm', 'deleteNovelGlossaryTerm'].includes(action)) {
+    return changeNovelGlossaryTermDirect(action, data, user, options);
+  }
+  if (action === 'uploadNovelGalleryImage') return uploadNovelGalleryImageDirect(data, user, options);
   if (action === 'saveCommonGlossaryTopic') return saveCommonGlossaryTopicDirect(data, user, options);
   if (action === 'deleteCommonGlossaryTopic') return deleteCommonGlossaryTopicDirect(data, user, options);
   if (action === 'deleteCommonGlossaryTerm') return deleteCommonGlossaryTermDirect(data, user, options);
@@ -4826,6 +5276,215 @@ async function canReadNovel(novel, requestedId, user, options = {}, permissionRe
 
   const requestedById = /^\d+$/.test(String(requestedId || ''));
   return novel.access_type === 'link_only' && (!requestedById || !novel.slug);
+}
+
+const NOVEL_GLOSSARY_SHEET = 'Термины';
+const NOVEL_GLOSSARY_COLUMNS = ['term_id', 'term', 'original_text', 'alt_names', 'category', 'definition', 'original_language'];
+const NOVEL_GLOSSARY_HEADERS = ['ID', 'Термин', 'Оригинал', 'Другие названия', 'Категория', 'Пояснение', 'Язык оригинала'];
+const NOVEL_GLOSSARY_TERM_ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+async function getNovelGlossaryContext(id, user, options) {
+  const reference = String(id ?? '').trim();
+  if (!reference) return null;
+  const db = options.dbRequest || supabaseRestRequest;
+  const [novel] = await db('novels', {
+    ...(/^\d+$/.test(reference) ? { novel_id: `eq.${reference}` } : { slug: `eq.${reference}` }),
+    select: 'novel_id,title,language,slug,creator_id,access_type,is_deleted,folder_id',
+    limit: 1
+  }, options);
+  if (!novel || novel.is_deleted) return null;
+  const managesNovel = canManageNovelDirect(novel, user);
+  const permission = user.user_id != null && !managesNovel
+    ? getNovelPermissionDirect(novel, user, options) : Promise.resolve(null);
+  const [canRead, grant] = await Promise.all([canReadNovel(novel, reference, user, options, permission), permission]);
+  if (!canRead) return null;
+  const canAdd = Boolean(novel.folder_id && hasSitePermission(user, 'edit_chapter', true) &&
+    (managesNovel || grant === 'edit' || grant === 'translate'));
+  return { novel, canAdd };
+}
+
+function novelGlossaryValuesUrl(fileId, suffix = '', range = 'A:G') {
+  const sheetRange = encodeURIComponent(`${NOVEL_GLOSSARY_SHEET}!${range}`);
+  return `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(fileId)}/values/${sheetRange}${suffix}`;
+}
+
+async function readNovelGlossary(folderId, options) {
+  if (!folderId) return { terms: [] };
+  const url = new URL('https://www.googleapis.com/drive/v3/files');
+  url.search = new URLSearchParams({
+    q: `'${String(folderId).replaceAll("'", "\\'")}' in parents and trashed = false and appProperties has { key='novelLairGlossary' and value='1' }`,
+    fields: 'files(id)', orderBy: 'createdTime', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true'
+  });
+  const { files = [] } = await googleJsonRequest(url, options);
+  const sheets = await Promise.all(files.map(file => googleJsonRequest(novelGlossaryValuesUrl(file.id), options)));
+  const terms = new Map();
+  const locations = new Map();
+  const deleted = new Set();
+  for (const [index, { values = [] }] of sheets.entries()) {
+    for (const [row, cells] of values.entries()) {
+      const id = cells[0];
+      if (!NOVEL_GLOSSARY_TERM_ID.test(id)) continue;
+      if (!locations.has(id)) locations.set(id, []);
+      locations.get(id).push({ fileId: files[index].id, row: row + 1 });
+      if (!cells[1]) deleted.add(id);
+      else if (!terms.has(id)) {
+        terms.set(id, Object.fromEntries(NOVEL_GLOSSARY_COLUMNS.map((column, columnIndex) => [column, String(cells[columnIndex] ?? '')])));
+      }
+    }
+  }
+  for (const id of deleted) terms.delete(id);
+  return {
+    fileId: files[0]?.id, hasRows: Boolean(sheets[0]?.values?.length),
+    hasLegacyHeader: sheets[0]?.values?.[0]?.[0] === 'ID' && !sheets[0].values[0][6],
+    terms: [...terms.values()], locations, deleted
+  };
+}
+
+async function createNovelGlossarySheet(folderId, options) {
+  const { spreadsheetId } = await googleJsonRequest('https://sheets.googleapis.com/v4/spreadsheets?fields=spreadsheetId', {
+    ...options, method: 'POST', body: { properties: { title: 'Глоссарий' }, sheets: [{ properties: { title: NOVEL_GLOSSARY_SHEET } }] }
+  });
+  if (!spreadsheetId) throw new Error('Google не вернул ID таблицы глоссария');
+  const fileUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}`;
+  try {
+    const { parents = [] } = await googleJsonRequest(`${fileUrl}?fields=parents&supportsAllDrives=true`, options);
+    const query = new URLSearchParams({ addParents: folderId, supportsAllDrives: 'true' });
+    if (parents.length) query.set('removeParents', parents.join(','));
+    await googleJsonRequest(`${fileUrl}?${query}`, {
+      ...options, method: 'PATCH', body: { appProperties: { novelLairGlossary: '1' } }
+    });
+    return spreadsheetId;
+  } catch (error) {
+    await googleJsonRequest(`${fileUrl}?supportsAllDrives=true`, { ...options, method: 'PATCH', body: { trashed: true } }).catch(() => {});
+    throw error;
+  }
+}
+
+async function changeNovelGlossaryTermDirect(action, data, user, options) {
+  const context = await getNovelGlossaryContext(data.id, user, options);
+  if (!context?.canAdd) return { success: false, error: 'У вас нет доступа к редактированию этого глоссария' };
+
+  const values = NOVEL_GLOSSARY_COLUMNS.map(column => String(data[column] ?? '').trim());
+  const [id, title, original, aliases, category, definition, language] = values;
+  const deleting = action === 'deleteNovelGlossaryTerm';
+  if (!NOVEL_GLOSSARY_TERM_ID.test(id) || (!deleting && (!title || !definition ||
+      title.length > 160 || original.length > 300 || aliases.length > 300 || category.length > 80 ||
+      definition.length > 3000 || language.length > 80))) {
+    return { success: false, error: 'Проверьте название, пояснение и длину полей' };
+  }
+  const glossary = await readNovelGlossary(context.novel.folder_id, options);
+  const existing = glossary.terms.find(term => term.term_id === id);
+  const locations = glossary.locations.get(id) || [];
+  if (language && glossary.hasLegacyHeader && (action === 'addNovelGlossaryTerm' ? !existing && !glossary.deleted.has(id) : existing)) {
+    await googleJsonRequest(novelGlossaryValuesUrl(glossary.fileId, '?valueInputOption=RAW', 'G1'), {
+      ...options, method: 'PUT', body: { values: [[NOVEL_GLOSSARY_HEADERS.at(-1)]] }
+    });
+  }
+  if (action === 'addNovelGlossaryTerm') {
+    if (existing) return { success: true, term: existing };
+    if (glossary.deleted.has(id)) return { success: false, error: 'Этот термин уже удалён' };
+    const fileId = glossary.fileId || await createNovelGlossarySheet(context.novel.folder_id, options);
+    await googleJsonRequest(novelGlossaryValuesUrl(fileId, ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'), {
+      ...options, method: 'POST', body: { values: glossary.hasRows ? [values] : [NOVEL_GLOSSARY_HEADERS, values] }
+    });
+  } else {
+    if (!locations.length || (!deleting && !existing)) return { success: false, error: 'Термин не найден' };
+    // Preserve row identity after deletion so retries cannot recreate a deleted entry.
+    const rowValues = deleting ? [id, ...NOVEL_GLOSSARY_COLUMNS.slice(1).map(() => '')] : values;
+    await Promise.all(locations.map(({ fileId, row }) =>
+      googleJsonRequest(novelGlossaryValuesUrl(fileId, '?valueInputOption=RAW', `A${row}:G${row}`), {
+        ...options, method: 'PUT', body: { values: [rowValues] }
+      })
+    ));
+  }
+  if (deleting) return { success: true };
+  return { success: true, term: Object.fromEntries(NOVEL_GLOSSARY_COLUMNS.map((column, index) => [column, values[index]])) };
+}
+
+const NOVEL_GALLERY_FOLDER = 'Иллюстрации';
+const NOVEL_GALLERY_MAX_BYTES = 5 * 1024 * 1024;
+
+async function findNovelGalleryFolder(novel, options) {
+  if (!novel.folder_id) return null;
+  const findFolder = async (parentId, name) => {
+    const url = new URL('https://www.googleapis.com/drive/v3/files');
+    const parent = String(parentId).replaceAll("'", "\\'");
+    url.search = new URLSearchParams({
+      q: `'${parent}' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder' and name = '${name}'`,
+      fields: 'files(id)', orderBy: 'createdTime', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true'
+    });
+    const { files = [] } = await googleJsonRequest(url, options);
+    return files[0] || null;
+  };
+  const images = await findFolder(novel.folder_id, 'Картинки');
+  return images ? findFolder(images.id, NOVEL_GALLERY_FOLDER) : null;
+}
+
+async function getNovelGalleryDirect(params, options) {
+  const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+  const context = await getNovelGlossaryContext(params.id, user, options);
+  if (!context) return { success: false, error: 'Галерея недоступна' };
+  const { novel, canAdd } = context;
+  const response = {
+    success: true, novel: { novel_id: novel.novel_id, title: novel.title },
+    can_upload: canAdd, images: [], next_page: ''
+  };
+  const folder = await findNovelGalleryFolder(novel, options);
+  if (!folder) return response;
+  const url = new URL('https://www.googleapis.com/drive/v3/files');
+  const imageTypes = [...NOVEL_IMAGE_MIME_TYPES].map(mimeType => `mimeType = '${mimeType}'`).join(' or ');
+  url.search = new URLSearchParams({
+    q: `'${folder.id}' in parents and trashed = false and (${imageTypes})`,
+    fields: 'nextPageToken,files(id,name)', orderBy: 'createdTime desc', pageSize: '24',
+    supportsAllDrives: 'true', includeItemsFromAllDrives: 'true'
+  });
+  if (params.cursor) url.searchParams.set('pageToken', String(params.cursor));
+  const { files = [], nextPageToken = '' } = await googleJsonRequest(url, options);
+  return { ...response, images: files, next_page: nextPageToken };
+}
+
+async function uploadNovelGalleryImageDirect(data, user, options) {
+  const context = await getNovelGlossaryContext(data.id, user, options);
+  if (!context?.canAdd) return { success: false, error: 'У вас нет доступа к загрузке в эту галерею' };
+  const match = /^data:([^;,]+);base64,([a-z0-9+/=]+)$/i.exec(String(data.image_base64 || ''));
+  const mimeType = match?.[1]?.toLowerCase();
+  if (!NOVEL_IMAGE_MIME_TYPES.has(mimeType)) return { success: false, error: 'Поддерживаются JPG, PNG, GIF и WebP' };
+  const bytes = Buffer.from(match[2], 'base64');
+  if (!bytes.length || bytes.length > NOVEL_GALLERY_MAX_BYTES) return { success: false, error: 'Размер изображения должен быть не больше 5 МБ' };
+  const name = String(data.name || 'Иллюстрация').trim().slice(0, 160) || 'Иллюстрация';
+  const images = await getOrCreateGoogleDriveFolder(context.novel.folder_id, 'Картинки', options);
+  const gallery = await getOrCreateGoogleDriveFolder(images.id, NOVEL_GALLERY_FOLDER, options);
+  const image = await uploadGoogleDriveFileDirect({ parentId: gallery.id, name, mimeType, bytes, publicRead: false }, options);
+  return { success: true, image: { id: image.id, name: image.name } };
+}
+
+async function openNovelGalleryImage(params, options = {}) {
+  const fileId = String(params.file || '');
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(fileId)) return null;
+  const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+  const context = await getNovelGlossaryContext(params.id, user, options);
+  if (!context) return null;
+  const folder = await findNovelGalleryFolder(context.novel, options);
+  if (!folder) return null;
+
+  const url = new URL(`https://www.googleapis.com/drive/v3/files/${fileId}`);
+  url.search = new URLSearchParams({ fields: 'parents,mimeType,trashed', supportsAllDrives: 'true' });
+  const metadata = await googleJsonRequest(url, { ...options, allowNotFound: true });
+  if (metadata?.trashed || !metadata?.parents?.includes(folder.id) || !NOVEL_IMAGE_MIME_TYPES.has(metadata.mimeType)) return null;
+  url.searchParams.delete('fields');
+  url.searchParams.set('alt', 'media');
+  const token = await getGoogleAccessToken(options);
+  const response = await (options.fetchImpl || fetch)(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok || !response.body) return null;
+  return { body: response.body, mimeType: metadata.mimeType };
+}
+
+function galleryImageHeaders(mimeType) {
+  return {
+    'Content-Type': mimeType,
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff'
+  };
 }
 
 async function getNovelDirect(params, options = {}) {
@@ -5018,7 +5677,7 @@ function mapNovelForEditor(novel, chapters) {
 }
 
 async function getChapterDirect(params, options = {}, forEdit = false) {
-  const userPromise = resolveSessionUser(params, { ...options, withPermissions: true });
+  const userPromise = resolveSessionUser(params, { ...options, withPermissions: true, recordActivity: !forEdit });
   const resolvedPromise = resolveChapterRecordDirect(params, options);
   const [user, resolved] = await Promise.all([userPromise, resolvedPromise]);
   if (!forEdit && (!hasSitePermission(user, 'read_chapter', true) || !hasSitePermission(user, 'read_novel', true))) {
@@ -5040,6 +5699,12 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
     String(user.user_id) === String(novel.creator_id));
   if (chapterIsFuture && !maySeeFuture) return { success: false, error: 'Глава не найдена' };
 
+  const publicChapter = novel.access_type === 'public' && !chapterIsFuture && Number.isSafeInteger(Number(novel.novel_id)) &&
+    Number.isFinite(Number(chapter.chapter_number)) ? `${Number(novel.novel_id)} / ${Number(chapter.chapter_number)}` : null;
+  if (!chapter.file_id && !forEdit) {
+    throw Object.assign(new Error('У главы нет файла'), { code: 'CHAPTER_FILE_MISSING', incidentSubject: publicChapter });
+  }
+
   const chapterRowsPromise = supabaseRestRequest('chapters', {
     novel_id: `eq.${novel.novel_id}`,
     is_deleted: 'eq.false',
@@ -5055,7 +5720,10 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
         limit: 1
       }, options);
   const contentPromise = chapter.file_id
-    ? readChapterGoogleDocument(chapter.file_id, options)
+    ? readChapterGoogleDocument(chapter.file_id, options).catch(error => {
+        if (publicChapter) error.incidentSubject = publicChapter;
+        throw error;
+      })
     : Promise.resolve({ content: '[Файл главы отсутствует]', content_rich: null });
   const [rawChapterRows, progressRows, extracted] = await Promise.all([
     chapterRowsPromise,
@@ -5100,8 +5768,24 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
 }
 
 export async function handleDirectQuery(action, params = {}, options = {}) {
-  if (action === 'getInitialData' && (params.scope === 'session' || params.scope === 'full')) {
+  if (action === 'getHeaderBranding') {
+    try { return await readPublicBrand(options.dbRequest || supabaseRestRequest, options); }
+    catch { return { success: true, words: {} }; }
+  }
+  if (action === 'getHeaderBrandingForEdit') {
     const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    const blocked = requireSitePermission(user, 'access_admin') || requireSitePermission(user, 'view_site_branding');
+    if (blocked) return blocked;
+    const db = options.dbRequest || supabaseRestRequest;
+    try {
+      return { success: true, presets: await getBrandPresets(), states: await readBrandStates(db,options) };
+    } catch (error) {
+      if (/PGRST205|42P01/.test(error.message)) return { success:false, error:'Раздел станет доступен после обновления базы данных.' };
+      throw error;
+    }
+  }
+  if (action === 'getInitialData' && (params.scope === 'session' || params.scope === 'full')) {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true, recordActivity: true });
 
     if (params.scope === 'full') {
       const [novels, tags, roleTheme, novelDetailsLayout] = await Promise.all([
@@ -5141,6 +5825,49 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
     return getNovelDirect(params, options);
   }
 
+  if (action === 'getSubmission') return submissionReviewDirect(action,params,await resolveSessionUser(params,{ ...options,withPermissions:true }),options);
+  if (action === 'getMySubmissions') {
+    const user = await resolveSessionUser(params, options);
+    const auth = requireSignedInUser(user);
+    if (auth) return auth;
+    const db = options.dbRequest || supabaseRestRequest;
+    const requests = [];
+    const limit = 150;
+    let cursor;
+    for (;;) {
+      const rows = await db('submissions', { created_by: `eq.${user.user_id}`,
+        ...(cursor && { submission_id: `lt.${cursor}` }), order: 'submission_id.desc', limit,
+        select: 'submission_id,submission_type,title,body,status,review_comment,created_at,kind:payload->>kind,request_id:payload->>request_id,latest:payload->messages->-1->>action' }, options);
+      for (const row of rows) requests.push({ ...row, category: row.submission_type === 'other' && row.kind === 'glossary' ? 'glossary' : row.submission_type });
+      if (rows.length < limit) break;
+      cursor = rows.at(-1).submission_id;
+    }
+    return { success: true, requests };
+  }
+  if (action === 'getGlossaryRequests') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    return glossaryRequestDirect(action, params, user, options);
+  }
+  if (action === 'resolveGlossaryRequests') {
+    const ids = String(params.ids || '').split(',');
+    if (ids.length > 50 || !ids.every(id => NOVEL_GLOSSARY_TERM_ID.test(id))) return { success: false, links: [] };
+    const db = options.dbRequest || supabaseRestRequest;
+    const rows = await db('submissions', { ...glossarySubmissionFilter, status: 'eq.approved', result_entity_type: 'eq.glossary_term',
+      'payload->>request_id': `in.(${ids.join(',')})`, select: 'request_id:payload->>request_id,term_id:result_entity_id' }, options);
+    return { success: true, links: rows };
+  }
+
+  if (action === 'getNovelGlossary') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+    const context = await getNovelGlossaryContext(params.id, user, options);
+    if (!context) return { success: false, error: 'Глоссарий недоступен' };
+    const { novel, canAdd } = context;
+    const { terms } = await readNovelGlossary(novel.folder_id, options);
+    return { success: true, novel: { novel_id: novel.novel_id, title: novel.title, language: novel.language || '' }, can_add_terms: canAdd, terms };
+  }
+
+  if (action === 'getNovelGallery') return getNovelGalleryDirect(params, options);
+
   if (action === 'getChapter') {
     return getChapterDirect(params, options, false);
   }
@@ -5152,6 +5879,26 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
   if (action === 'getReadingLists') {
     const user = await resolveSessionUser(params, { ...options, withPermissions: true });
     return getReadingListsDirect(user, options);
+  }
+
+  if (action === 'getHomeReading') {
+    const user = await resolveSessionUser(params, { ...options, withPermissions: true, recordActivity: true });
+    const [editorial, reading] = await Promise.all([
+      getHomeEditorialDirect(options),
+      user.user_id == null ? {} : getHomeReadingDirect(user, options)
+    ]);
+    return { success: true, ...reading, editorial };
+  }
+
+  if (action === 'getHomeEditorialForEdit') {
+    const user = await resolveSessionUser(params, options);
+    const accessError = requireAdministrator(user, true);
+    if (accessError) return accessError;
+    const [editorial, novels] = await Promise.all([
+      getHomeEditorialDirect(options),
+      getVisibleNovelsDirect(anonymousUser(), options)
+    ]);
+    return { success: true, editorial, novels };
   }
 
   if (action === 'getProfilePreferences') {
@@ -5217,6 +5964,8 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
       ? getAdminPublicationCalendarDirect(params, user, options)
       : getAdminErrorsDirect(params, user, options);
   }
+
+  if (action === 'getAdminDriveConnection') return getAdminDriveConnection(params, options);
 
   if (action === 'getAdminTranslationContext') {
     const user = await resolveSessionUser(params, { ...options, withPermissions: true });
@@ -5393,9 +6142,16 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
 }
 
 export function getMutationLockKey(action, data = {}) {
+  if (action === 'saveCommonGlossaryTerm' && !data.term_id) return 'common-glossary:create';
+  if (['addNovelGlossaryTerm', 'updateNovelGlossaryTerm', 'deleteNovelGlossaryTerm'].includes(action) && data.id) {
+    return `novel-glossary:${data.id}`;
+  }
+  if (action === 'uploadNovelGalleryImage' && data.id) return `novel-gallery:${data.id}`;
   if (action === 'reviewTagSubmission' && data.submission_id) return `tag-submission:${data.submission_id}`;
   if (action === 'addTag' && data.name) return `tag:${normalizeTagName(data.name).toLowerCase()}`;
   if (action === 'saveTranslationPlan' && data.novel_id) return `translation-plan:${data.novel_id}`;
+  if (action === 'saveHomeEditorial') return 'home:editorial';
+  if (action === 'updateHeaderBranding') return 'header-branding';
   if (action === 'registerWithEmail' && data.email) {
     const emailHash = crypto.createHash('sha256')
       .update(String(data.email).trim().toLowerCase())
@@ -5692,24 +6448,6 @@ function sendJson(response, statusCode, payload) {
   response.end(body);
 }
 
-function sendHtml(response, statusCode, title, message) {
-  const escapeHtml = value => String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-  const body = `<!doctype html><html lang="ru"><meta charset="utf-8"><title>${escapeHtml(title)}</title>` +
-    `<style>body{font-family:system-ui;max-width:680px;margin:15vh auto;padding:24px;line-height:1.55}` +
-    `h1{font-size:1.6rem}p{color:#444}</style><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></html>`;
-  response.writeHead(statusCode, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body),
-    'Cache-Control': 'no-store'
-  });
-  response.end(body);
-}
-
 async function readJsonBody(request, maxBytes = 8 * 1024 * 1024) {
   const chunks = [];
   let size = 0;
@@ -5877,6 +6615,20 @@ export async function handleEdgeRequest(request, options = {}) {
     }
   }
 
+  if (request.method === 'GET' && route === '/novel-gallery-image') {
+    try {
+      const params = Object.fromEntries(requestUrl.searchParams);
+      const image = await openNovelGalleryImage({ ...params, session_token: request.headers.get('x-session-token') }, options);
+      if (!image) return edgeJson(request, 404, { success: false, error: 'Изображение недоступно' }, options);
+      return new Response(image.body, {
+        headers: { ...getEdgeCorsHeaders(request, options), ...galleryImageHeaders(image.mimeType) }
+      });
+    } catch (error) {
+      const failure = await recordApiFailure('getGalleryImage', error, options);
+      return edgeJson(request, failure.status, failure.payload, options);
+    }
+  }
+
   if (request.method === 'GET' && route === '/query') {
     try {
       const params = Object.fromEntries(requestUrl.searchParams.entries());
@@ -5884,30 +6636,35 @@ export async function handleEdgeRequest(request, options = {}) {
       const result = await directQuery(params.action, params, options);
       return edgeJson(request, result.success === false ? 400 : 200, result, options);
     } catch (error) {
-      return edgeJson(request, 502, { success: false, error: error.message }, options);
+      const failure = await recordApiFailure(requestUrl.searchParams.get('action'), error, options);
+      return edgeJson(request, failure.status, failure.payload, options);
     }
+  }
+
+  if (request.method === 'POST' && route === '/browser-incident') {
+    const data = await readJsonBody(request.body ?? [], 1024).catch(() => null);
+    const success = await recordBrowserFailure(data, options);
+    return edgeJson(request, success ? 200 : 400, { success }, options);
   }
 
   if (request.method === 'POST' && route === '/action') {
     const startedAt = Date.now();
+    const payload = await request.json().catch(() => null);
+    const action = String(payload?.action || '').trim();
+    if (!action) return edgeJson(request, 400, { success: false, error: 'Не указано действие' }, options);
     try {
-      const payload = await request.json();
-      const action = String(payload.action || '').trim();
-      if (!action) {
-        return edgeJson(request, 400, { success: false, error: 'Не указано действие' }, options);
-      }
-
       const result = await runHttpMutation(coordinator, mutationAction, action, payload, {
         accountEmailSurface: { hosted: true, origin: request.headers.get('origin') }
       }, options);
+      if (result?.[HANDLED_FAILURE]) throw result[HANDLED_FAILURE];
       return edgeJson(request, 200, {
         ...(result && typeof result === 'object' ? result : { success: true, result }),
         server_duration_ms: Date.now() - startedAt
       }, options);
     } catch (error) {
-      return edgeJson(request, 502, {
-        success: false,
-        error: error.message || 'Ошибка серверного запроса',
+      const failure = await recordApiFailure(action, error, options);
+      return edgeJson(request, failure.status, {
+        ...failure.payload,
         server_duration_ms: Date.now() - startedAt
       }, options);
     }
@@ -5917,6 +6674,7 @@ export async function handleEdgeRequest(request, options = {}) {
 }
 
 export function createServer(options = {}) {
+  options = { incidentDbRequest: createLocalIncidentDb(path.join(ROOT_DIR, 'site-runtime-incidents.log')), ...options };
   const forwardAction = options.forwardAction || forwardAppsScriptAction;
   const directMutation = options.directMutation || handleDirectMutation;
   const mutationAction = options.mutationAction || ((action, data, requestOptions) => runMutationAction(action, data, {
@@ -5982,30 +6740,51 @@ export function createServer(options = {}) {
       return;
     }
 
-    if (request.method === 'GET' && requestUrl.pathname === '/api/google/oauth/start') {
+    if (requestUrl.pathname === '/api/google/oauth/start') {
+      if (request.method !== 'POST') return sendJson(response, 405, { success: false, error: 'Подключение запускается из админ-панели.' });
+      const origin = getLocalOAuthOrigin(request);
+      if (!origin || (request.headers.origin && request.headers.origin !== origin)) {
+        return sendJson(response, 403, { success: false, error: 'Откройте локальную админ-панель.' });
+      }
       try {
-        response.writeHead(302, {
-          Location: createGoogleAuthorizationUrl(),
-          'Cache-Control': 'no-store'
-        });
+        const user = await resolveSessionUser({ session_token: request.headers['x-session-token'] }, options);
+        const accessError = requireAdministrator(user, true);
+        if (accessError) return sendJson(response, 403, accessError);
+        const config = options.googleConfig || getGoogleConfig();
+        if (!config.credentialsConfigured || !matchesLocalOAuthCallback(config, origin)) {
+          return sendJson(response, 400, { success: false, error: 'Откройте админ-панель на порту, указанном для подключения Google.' });
+        }
+        return sendJson(response, 200, { success: true, authorizationUrl: createGoogleAuthorizationUrl(config, origin) });
+      } catch {
+        return sendJson(response, 503, { success: false, error: 'Не удалось начать подключение. Попробуйте ещё раз.' });
+      }
+    }
+
+    if (request.method === 'GET' && requestUrl.pathname === '/api/google/oauth/callback') {
+      if (!getLocalOAuthOrigin(request)) return sendJson(response, 403, { success: false, error: 'Подключение доступно только локально.' });
+      try {
+        const returnOrigin = await completeGoogleAuthorization(requestUrl, { ...options, googleSignal: AbortSignal.timeout(15000) });
+        response.writeHead(303, { Location: `${returnOrigin}/?page=admin&section=stats&resource=drive&drive=connected`, 'Cache-Control': 'no-store' });
         response.end();
-      } catch (error) {
-        sendHtml(response, 503, 'Google Диск ещё не настроен', error.message);
+      } catch {
+        response.writeHead(303, { Location: '/?page=admin&section=stats&resource=drive&drive=failed', 'Cache-Control': 'no-store' });
+        response.end();
       }
       return;
     }
 
-    if (request.method === 'GET' && requestUrl.pathname === '/api/google/oauth/callback') {
+    if (request.method === 'GET' && requestUrl.pathname === '/api/novel-gallery-image') {
       try {
-        await completeGoogleAuthorization(requestUrl);
-        sendHtml(
-          response,
-          200,
-          'Google Диск подключён',
-          'Разрешение сохранено. Эту вкладку можно закрыть и вернуться к сайту.'
-        );
+        const params = Object.fromEntries(requestUrl.searchParams);
+        const image = await openNovelGalleryImage({ ...params, session_token: request.headers['x-session-token'] }, options);
+        if (!image) return sendJson(response, 404, { success: false, error: 'Изображение недоступно' });
+        response.writeHead(200, { 'Access-Control-Allow-Origin': '*', ...galleryImageHeaders(image.mimeType) });
+        const stream = Readable.fromWeb(image.body);
+        response.on('close', () => stream.destroy());
+        stream.on('error', () => response.destroy()).pipe(response);
       } catch (error) {
-        sendHtml(response, 400, 'Не удалось подключить Google Диск', error.message);
+        const failure = await recordApiFailure('getGalleryImage', error, options);
+        sendJson(response, failure.status, failure.payload);
       }
       return;
     }
@@ -6014,35 +6793,40 @@ export function createServer(options = {}) {
       try {
         const params = Object.fromEntries(requestUrl.searchParams.entries());
         params.session_token = request.headers['x-session-token'] || params.session_token;
-        const result = await handleDirectQuery(params.action, params);
+        const result = await handleDirectQuery(params.action, params, { ...options, localOAuthOrigin: getLocalOAuthOrigin(request) });
         sendJson(response, result.success === false ? 400 : 200, result);
       } catch (error) {
-        sendJson(response, 502, { success: false, error: error.message });
+        const failure = await recordApiFailure(requestUrl.searchParams.get('action'), error, options);
+        sendJson(response, failure.status, failure.payload);
       }
+      return;
+    }
+
+    if (request.method === 'POST' && requestUrl.pathname === '/api/browser-incident') {
+      const data = await readJsonBody(request, 1024).catch(() => null);
+      const success = await recordBrowserFailure(data, options);
+      sendJson(response, success ? 200 : 400, { success });
       return;
     }
 
     if (request.method === 'POST' && requestUrl.pathname === '/api/action') {
       const startedAt = Date.now();
+      const payload = await readJsonBody(request).catch(() => null);
+      const action = String(payload?.action || '').trim();
+      if (!action) return sendJson(response, 400, { success: false, error: 'Не указано действие' });
       try {
-        const payload = await readJsonBody(request);
-        const action = String(payload.action || '').trim();
-        if (!action) {
-          sendJson(response, 400, { success: false, error: 'Не указано действие' });
-          return;
-        }
-
         const result = await runHttpMutation(coordinator, mutationAction, action, payload, {
           accountEmailSurface: { origin: request.headers.origin, host: request.headers.host, port: request.socket.localPort }
         }, options);
+        if (result?.[HANDLED_FAILURE]) throw result[HANDLED_FAILURE];
         sendJson(response, 200, {
           ...(result && typeof result === 'object' ? result : { success: true, result }),
           server_duration_ms: Date.now() - startedAt
         });
       } catch (error) {
-        sendJson(response, 502, {
-          success: false,
-          error: error.message || 'Ошибка серверного запроса',
+        const failure = await recordApiFailure(action, error, options);
+        sendJson(response, failure.status, {
+          ...failure.payload,
           server_duration_ms: Date.now() - startedAt
         });
       }

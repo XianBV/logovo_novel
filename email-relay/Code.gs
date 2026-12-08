@@ -37,7 +37,9 @@ function doPost(event) {
       if (MailApp.getRemainingDailyQuota() < 1) return answer(false, 'quota');
       // Отмечаем до отправки: сетевой сбой после принятия письма не создаёт дубль.
       cache.put(key, 'sending', 600);
-      MailApp.sendEmail({ to: mail.to, subject: mail.subject, body: mail.text, name: 'Логово новелл' });
+      var message = { to: mail.to, subject: mail.subject, body: mail.text, name: 'Логово новелл' };
+      if (typeof mail.html === 'string' && mail.html) message.htmlBody = mail.html;
+      MailApp.sendEmail(message);
       return answer(true, 'sent');
     } finally { lock.releaseLock(); }
   } catch (_) {

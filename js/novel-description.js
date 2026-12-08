@@ -7,6 +7,11 @@ export function descriptionTermId(value) {
     return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n ? id : '';
 }
 
+export function descriptionTermReference(value) {
+    return descriptionTermId(value) || (typeof value === 'string' &&
+        /^(?:novel|request):[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value) ? value : '');
+}
+
 function normalizeDescriptionOps(ops) {
     if (!Array.isArray(ops)) return [];
     const normalized = [];
@@ -15,7 +20,7 @@ function normalizeDescriptionOps(ops) {
             const attributes = {};
             if (op.attributes?.bold === true) attributes.bold = true;
             if (op.attributes?.italic === true) attributes.italic = true;
-            const termId = descriptionTermId(op.attributes?.descriptionTerm);
+            const termId = descriptionTermReference(op.attributes?.descriptionTerm);
             if (termId) attributes.descriptionTerm = termId;
             normalized.push({ insert: op.insert, ...(Object.keys(attributes).length && { attributes }) });
         } else if (op?.insert?.descriptionDivider === true) {
@@ -78,7 +83,7 @@ export function renderNovelDescription(value, limit = Infinity) {
     let remaining = limit;
     const closeGlossaryTerm = () => {
         if (!glossaryTerm) return;
-        paragraph += `<button type="button" class="novel-description-term" data-glossary-term="${glossaryTerm}" aria-haspopup="dialog" aria-expanded="false">${glossaryText}</button>`;
+        paragraph += `<button type="button" class="novel-description-term" data-glossary-term="${glossaryTerm}"${glossaryTerm.startsWith('request:') ? ' disabled' : ''} aria-haspopup="dialog" aria-expanded="false">${glossaryText}</button>`;
         glossaryTerm = '';
         glossaryText = '';
     };

@@ -9,7 +9,7 @@ console.log('📦 admin.js загружен');
 // Админка
 //=============================
 
-async function renderAdminPage(section) {
+async function renderAdminPage(section, resource) {
     const container = document.getElementById(
         'page-content-container'
     );
@@ -20,6 +20,14 @@ async function renderAdminPage(section) {
 
     showAdminStartup(container);
     await loadAdminData(section);
+    if (resource === 'drive' && section === 'stats') focusAdminDriveResource(container);
+}
+
+function focusAdminDriveResource(container) {
+    const resource = container.querySelector('[data-admin-drive-resource]');
+    if (!resource || resource.closest('[hidden]')) return;
+    resource.focus({ preventScroll: true });
+    resource.scrollIntoView({ block: 'nearest' });
 }
 
 function showAdminStartup(container) {
@@ -34,7 +42,7 @@ function setAdminHeader(active) {
     header.classList.toggle('is-admin-workspace', active);
     const title = header.querySelector('.logo');
     const button = document.getElementById('admin-btn');
-    if (title) title.textContent = active ? 'Админ-панель' : 'Логово новелл';
+    title?.querySelector('.brand-link')?.setAttribute('aria-label', active ? 'Админ-панель: обзор' : 'Логово новелл: на главную');
     if (!button) return;
     button.title = active ? 'На основной сайт' : 'Админ-панель';
     button.setAttribute('aria-label', active ? 'На основной сайт' : 'Открыть админ-панель');
@@ -79,7 +87,8 @@ async function loadAdminData(section) {
             hasUserPermission('view_site_settings') ? apiRequest('getSetting', { key: 'global_limit_community' }) : null,
             hasUserPermission('view_site_settings') ? apiRequest('getSetting', { key: 'roleTheme' }) : null,
             hasUserPermission('view_site_settings') ? apiRequest('getSetting', { key: 'novelDetailsLayout' }) : null,
-            hasUserPermission('view_submissions') ? apiRequest('getSubmissions', { status: 'pending' }, true) : null
+            hasUserPermission('view_submissions') ? apiRequest('getSubmissions', { status: 'pending' }, true)
+                .catch(error => ({ success: false, error: error.message })) : null
         ]);
 
         const dashboardData = dashboardResponse?.success
@@ -115,12 +124,8 @@ async function loadAdminData(section) {
         if (usersResponse?.success === false) console.error("Ошибка загрузки пользователей:", usersResponse.error);
         if (!tagsResponse?.success) console.error("Ошибка загрузки тегов:", tagsResponse?.error);
 
-        const submissionsData =
-            submissionsResponse?.success &&
-            Array.isArray(submissionsResponse.submissions)
-                ? submissionsResponse.submissions
-                : [];
-
+        const submissionsData = submissionsResponse?.success && Array.isArray(submissionsResponse.submissions)
+            ? submissionsResponse.submissions : null;
         if (submissionsResponse?.success === false) {
             console.error(
                 'Ошибка загрузки заявок:',
@@ -129,7 +134,7 @@ async function loadAdminData(section) {
         }
 
         if (!content.isConnected) return;
-        renderAdminPanel(dashboardData, usersData, tagsData, limitsData, novelDetailsLayout, submissionsResponse?.success ? submissionsData : null);
+        renderAdminPanel(dashboardData, usersData, tagsData, limitsData, novelDetailsLayout, submissionsData);
         const tabs = [...content.querySelectorAll('[data-admin-tab]')];
         const tab = tabs.find(button => button.dataset.adminTab === activeSection) || tabs[0];
         if (tab) showAdminTab(tab.dataset.adminTab, tab);
@@ -180,6 +185,7 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
         ['Управление', [
             ['users', 'Пользователи', 'login', 'view_users'],
             ...(isPermissionManager() ? [['access', 'Разрешения', 'lock']] : []),
+            ...(hasUserPermission('view_site_branding', false) ? [['branding', 'Логотип', 'brand-monogram']] : []),
             ['trash', 'Корзина', 'trash', 'view_trash'], ['settings', 'Настройки', 'sliders', 'view_site_settings']
         ]]
     ].map(([label, tabs]) => [label, tabs.filter(([, , , permission]) => !permission || hasUserPermission(permission))])
@@ -189,16 +195,17 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
         return;
     }
     content.innerHTML = `
+        ${hasUserPermission('view_admin_errors') ? '<aside class="admin-drive-warning" data-admin-drive-warning hidden></aside>' : ''}
         <nav class="admin-tabs" aria-label="Разделы админ-панели">
             ${groups.map(([label, tabs]) => `<div class="admin-nav-group">
                 ${label ? `<span class="admin-nav-label">${label}</span>` : ''}
-                ${tabs.map(([key, title, icon]) => `<button type="button" data-admin-tab="${key}" class="admin-nav-button" aria-controls="admin-tab-${key}">
+                ${tabs.map(([key, title, icon]) => `<button type="button" id="admin-nav-${key}" data-admin-tab="${key}" class="admin-nav-button" aria-controls="admin-tab-${key}">
                     ${renderUiIcon(icon)}<span>${title}</span>
                 </button>`).join('')}
             </div>`).join('')}
         </nav>
         <div class="admin-workspace">
-            ${groups.flatMap(([, tabs]) => tabs.map(([key]) => `<div id="admin-tab-${key}" class="admin-tab-content" hidden></div>`)).join('')}
+            ${groups.flatMap(([, tabs]) => tabs.map(([key]) => `<section id="admin-tab-${key}" class="admin-tab-content" aria-labelledby="admin-nav-${key}" hidden></section>`)).join('')}
         </div>`;
     const nav = content.querySelector('.admin-tabs');
     nav.addEventListener('click', event => {
@@ -206,140 +213,41 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
         if (tab) showAdminTab(tab.dataset.adminTab, tab);
     });
     const statsContent = document.getElementById('admin-tab-stats');
-    if (statsContent) statsContent.innerHTML = renderAdminOverview(dashboardData, submissions, {
+    const submissionsContent = document.getElementById('admin-tab-submissions');
+    const refreshSubmissionOverview = rows => updateAdminSubmissionOverview(statsContent, dashboardData, rows);
+    const openSubmission = submissionsContent && setupAdminSubmissions(submissionsContent, submissions, users, refreshSubmissionOverview);
+    if (statsContent) statsContent.innerHTML = renderAdminOverview(dashboardData, submissions?.filter(isAdminSubmissionActionable), {
         calendar: ['admin', 'owner'].includes(STATE.currentUser?.role) || isPermissionManager(),
         submissions: hasUserPermission('view_submissions'),
         errors: hasUserPermission('view_admin_errors'),
         statistics: hasUserPermission('view_admin_statistics')
     });
+    const driveWarning = content.querySelector('[data-admin-drive-warning]');
+    const driveResource = statsContent?.querySelector('[data-admin-drive-resource]');
+    if (driveWarning) setupAdminDriveConnection(driveWarning, driveResource);
+    driveWarning?.addEventListener('click', event => {
+        if (!event.target.closest('[data-drive-open]')) return;
+        const overview = nav.querySelector('[data-admin-tab="stats"]');
+        if (!overview) return;
+        showAdminTab('stats', overview);
+        focusAdminDriveResource(content);
+    });
     const metrics = document.getElementById('admin-tab-library-stats');
-    if (metrics) metrics.innerHTML = `<h2>Статистика библиотеки</h2>${adminLibraryMetrics(dashboardData?.stats)}`;
+    if (metrics) metrics.innerHTML = adminLibraryMetrics(dashboardData?.stats);
     statsContent?.addEventListener('click', event => {
         const shortcut = event.target.closest('[data-admin-jump]');
         if (!shortcut) return;
         const tab = nav.querySelector(`[data-admin-tab="${shortcut.dataset.adminJump}"]`);
         if (!tab) return;
         showAdminTab(tab.dataset.adminTab, tab);
-        const entry = shortcut.dataset.adminEntry && document.getElementById(`admin-submission-${shortcut.dataset.adminEntry}`);
-        if (entry) entry.focus();
+        if (shortcut.dataset.adminEntry && openSubmission) openSubmission(shortcut.dataset.adminEntry);
         else tab.focus({ preventScroll: true });
     });
-
-    const submissionsContent = document.getElementById(
-        'admin-tab-submissions'
-    );
-
-    if (submissionsContent) {
-        const typeNames = {
-            author: 'Автор',
-            tag: 'Тег',
-            novel_request: 'Запрос новеллы',
-            other: 'Другое'
-        };
-
-        const submissionsHtml =
-            submissions && submissions.length > 0
-                ? submissions.map(submission => {
-                    const aliases = Array.isArray(
-                        submission.payload?.aliases
-                    )
-                        ? submission.payload.aliases
-                        : [];
-
-                    return `
-                        <article class="submission-card" id="admin-submission-${catalogAttribute(submission.submission_id)}" tabindex="-1">
-                            <div class="submission-card-header">
-                                <span class="submission-type">
-                                    ${escapeHtml(
-                                        typeNames[
-                                            submission.submission_type
-                                        ] || submission.submission_type
-                                    )}
-                                </span>
-
-                                <span class="submission-status">
-                                    Ожидает проверки
-                                </span>
-                            </div>
-
-                            <h4>
-                                ${escapeHtml(submission.title || '')}
-                            </h4>
-
-                            ${
-                                aliases.length > 0
-                                    ? `
-                                        <p class="submission-aliases">
-                                            <strong>
-                                                Альтернативные имена:
-                                            </strong>
-                                            ${aliases
-                                                .map(alias =>
-                                                    escapeHtml(alias)
-                                                )
-                                                .join(', ')}
-                                        </p>
-                                    `
-                                    : ''
-                            }
-
-                            ${
-                                submission.body
-                                    ? `
-                                        <p class="submission-body">
-                                            ${escapeHtml(submission.body)}
-                                        </p>
-                                    `
-                                    : ''
-                            }
-
-                            <div class="submission-meta">
-                                Отправитель: #${escapeHtml(
-                                    String(submission.created_by || '—')
-                                )}
-                                ·
-                                ${formatDate(submission.created_at)}
-                            </div>
-                            ${submission.submission_type === 'tag' && hasUserPermission('review_tag_submissions') ? `
-                                <div class="admin-tag-review" data-review-tag="${catalogAttribute(submission.submission_id)}">
-                                    <button type="button" class="btn btn-secondary btn-sm" data-decision="rejected">Отклонить</button>
-                                    <button type="button" class="btn btn-primary btn-sm" data-decision="approved">Одобрить</button>
-                                </div>` : ''}
-                        </article>
-                    `;
-                }).join('')
-                : `
-                    <div class="empty-state">
-                        <p>Новых заявок пока нет.</p>
-                    </div>
-                `;
-
-        submissionsContent.innerHTML = `
-            <div class="admin-section-header">
-                <div>
-                    <h3>Заявки</h3>
-                    <p class="text-muted">
-                        Предложения, ожидающие модерации
-                    </p>
-                </div>
-
-                <span class="submission-count">
-                    ${submissions?.length || 0}
-                </span>
-            </div>
-
-            <div class="submissions-list">
-                ${submissionsHtml}
-            </div>
-        `;
-        submissionsContent.addEventListener('click', handleAdminTagReview);
-    }
 
     // Вкладка "Пользователи"
     const usersContent = document.getElementById('admin-tab-users');
     if (usersContent) {
         usersContent.innerHTML = `
-            <h3>Управление пользователями</h3>
             <div class="users-filters">
                 ${hasUserPermission('search_users') ? `<input type="search" id="user-search-input" class="form-input" placeholder="Поиск по ID, имени или email...">
                 <button class="btn btn-primary" id="user-search-btn">Найти</button>` : ''}
@@ -401,7 +309,6 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
         }
 
         tagsContent.innerHTML = `
-            <h3>Управление тегами</h3>
             ${hasUserPermission('create_tag') ? `<div class="admin-form">
                 <div class="form-input-container">
                     <input type="text" id="new-tag-input" placeholder="Название тега" class="form-input">
@@ -429,7 +336,16 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
         ).join('');
 
         settingsContent.innerHTML = `
-            <h3>🎨 Настройки отображения</h3>
+            ${isPermissionManager() ? `
+                <h3>Главная страница</h3>
+                <div class="form-group">
+                    <button class="btn btn-secondary" type="button" data-admin-home-editor>
+                        ${renderUiIcon('sliders')} Подборки и объявления
+                    </button>
+                </div>
+                <hr class="section-divider">
+            ` : ''}
+            <h3>Оформление</h3>
             <div class="form-group">
                 <label for="role-theme-select">Тема названий ролей</label>
                 <select id="role-theme-select" class="form-select" onchange="handleRoleThemeChange(this)"${hasUserPermission('change_role_theme') ? '' : ' disabled'}>
@@ -465,6 +381,23 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
                 ${isPermissionManager() ? '<button class="btn btn-primary" onclick="handleSaveGlobalSettings()">Сохранить лимиты</button>' : ''}
             </div>
             `;
+        settingsContent.querySelector('[data-admin-home-editor]')?.addEventListener('click', async event => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+                const response = await apiRequest('getHomeEditorialForEdit', {}, true);
+                if (!response.success) throw new Error(response.error);
+                if (button.isConnected && !settingsContent.hidden) {
+                    button.disabled = false;
+                    button.focus({ preventScroll: true });
+                    openHomeEditor(settingsContent, response.novels, response.editorial);
+                }
+            } catch (error) {
+                if (button.isConnected) showToast(error.message || 'Не удалось открыть настройки главной.', 'error');
+            } finally {
+                button.disabled = false;
+            }
+        });
     }
 
     renderTrashTabContent();
@@ -490,32 +423,9 @@ function filterAdminTags(query) {
     });
 }
 
-async function handleAdminTagReview(event) {
-    const button = event.target.closest('button[data-decision]');
-    const actions = button?.closest('[data-review-tag]');
-    if (!actions) return;
-    const buttons = actions.querySelectorAll('button');
-    const decision = button.dataset.decision;
-    for (const control of buttons) control.disabled = true;
-    try {
-        const response = await apiPostRequest('reviewTagSubmission', { submission_id: actions.dataset.reviewTag, decision });
-        if (!response.success) throw new Error(response.error);
-        if (decision === 'approved') {
-            clearCache();
-            if (STATE.initialDataScope === 'full') STATE.initialDataScope = 'session';
-        }
-        showToast(decision === 'approved' ? 'Заявка одобрена. Тег доступен в редакторе.' : 'Заявка отклонена.', 'success');
-        if (actions.isConnected) await loadAdminData();
-    } catch (error) {
-        showToast(error.message || 'Не удалось обработать заявку', 'error');
-    } finally {
-        for (const control of buttons) control.disabled = false;
-    }
-}
-
 // 1. Новая функция, которая создаёт красивое модальное окно
 function showRoleChangeModal(userId, currentRole) {
-    const roles = ['reader', 'creator', 'admin']; // Роль 'owner' нельзя назначить
+    const roles = ['reader', 'creator', 'moderator', 'admin'];
     
     const optionsHtml = roles.map(role => 
         `<option value="${role}" ${role === currentRole ? 'selected' : ''}>
@@ -880,7 +790,6 @@ function isPermissionManager() {
 
 function setupAdminPermissionSettings(root, users) {
     root.innerHTML = `<div class="admin-permission-settings">
-        <h3>Персональные доступы</h3>
         <form role="search" class="admin-content-search">
             <input type="search" name="query" class="form-input" maxlength="120" aria-label="Имя или почта пользователя" placeholder="Имя или почта пользователя">
             <button type="submit" class="btn btn-secondary">Найти</button>
@@ -1014,11 +923,17 @@ function showAdminTab(tabName, buttonElement) {
     if (!root) return;
     const activeId = buttonElement.getAttribute('aria-controls');
     root.dataset.activeSection = tabName;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('page') === 'admin' && url.searchParams.get('section') !== tabName) {
+        url.searchParams.set('section', tabName);
+        history.replaceState({ ...history.state, page: 'admin', params: Object.fromEntries([...url.searchParams].filter(([key]) => key !== 'page')) }, '', url);
+    }
     root.querySelectorAll('.admin-tab-content').forEach(content => {
         content.hidden = content.id !== activeId;
         if (content.hidden) return;
         if (['authors', 'novels'].includes(tabName) && !content.hasChildNodes()) setupAdminContentList(content, tabName);
         if (tabName === 'errors' && !content.hasChildNodes()) setupAdminErrors(content);
+        if (tabName === 'branding' && !content.hasChildNodes()) setupAdminBranding(content);
         if (tabName === 'glossary' && !content.hasChildNodes()) setupAdminCommonGlossary(content);
         const calendar = content.querySelector('[data-admin-calendar]:empty');
         if (calendar) setupAdminCalendar(calendar);
@@ -1050,7 +965,11 @@ function confirmGlossaryDeletion(root, title, explanation) {
 }
 
 function setupGlossaryLanguagePicker(form, getLabels) {
-    const input = form.elements.original_language;
+    setupGlossarySuggestions(form.elements.original_language, () =>
+        [...new Set([...GLOSSARY_LANGUAGE_MARKS.keys(), ...getLabels().keys()])].filter(Boolean).map(glossaryLanguageLabel));
+}
+
+function setupGlossarySuggestions(input, getSuggestions) {
     const picker = input.closest('.glossary-language-picker');
     const list = picker.querySelector('[role="listbox"]');
     const toggle = picker.querySelector('button');
@@ -1063,12 +982,11 @@ function setupGlossaryLanguagePicker(form, getLabels) {
         active = -1;
     }
     function open(filter = '') {
-        const labels = [...new Set([...GLOSSARY_LANGUAGE_MARKS.keys(), ...getLabels().keys()])]
-            .filter(key => key && key.includes(glossarySearchKey(filter)))
-            .map(glossaryLanguageLabel).sort((a, b) => a.localeCompare(b, 'ru'));
+        const query = glossarySearchKey(filter);
+        const labels = getSuggestions().filter(label => glossarySearchKey(label).includes(query)).sort((a, b) => a.localeCompare(b, 'ru'));
         close();
         if (!labels.length) return;
-        list.innerHTML = labels.map((label, index) => `<li role="option" aria-selected="false" id="glossary-language-${index}">${escapeHtml(label)}</li>`).join('');
+        list.innerHTML = labels.map((label, index) => `<li role="option" aria-selected="false" id="${list.id}-${index}">${escapeHtml(label)}</li>`).join('');
         list.hidden = false;
         input.setAttribute('aria-expanded', 'true');
         list.scrollTop = 0;
@@ -1322,7 +1240,6 @@ function setupAdminCommonGlossary(root) {
     root.innerHTML = `<section class="admin-glossary">
         <header class="admin-glossary-heading">
             <div class="admin-glossary-title">
-                <h3>Общий глоссарий</h3>
                 <span data-glossary-count hidden></span>
             </div>
             <div class="admin-glossary-library-actions">
@@ -1371,7 +1288,7 @@ function setupAdminCommonGlossary(root) {
                     <div data-glossary-list></div>
                 </div>
             </section>
-            <form class="admin-glossary-form" data-glossary-term-form hidden>
+            <form class="admin-glossary-form" data-glossary-term-form autocomplete="off" hidden>
                 <header class="admin-glossary-form-heading">
                     <h4 data-glossary-form-title>Новый термин</h4>
                     <button type="button" class="btn btn-ghost btn-sm admin-glossary-form-back" data-glossary-reset>
@@ -1412,6 +1329,11 @@ function setupAdminCommonGlossary(root) {
                     </aside>
                 </div>
                 <div class="admin-glossary-actions">
+                    <section class="glossary-duplicates" data-glossary-duplicates tabindex="-1" hidden>
+                        <h5>Возможное совпадение</h5>
+                        <div data-duplicate-links></div>
+                        <label><input type="checkbox" data-duplicate-confirm> Это отдельная статья с таким же написанием</label>
+                    </section>
                     <button type="button" class="btn btn-ghost btn-sm glossary-remove" data-term-delete hidden>Удалить термин</button>
                     <button type="submit" class="btn btn-primary btn-sm">Добавить термин</button>
                 </div>
@@ -1419,6 +1341,16 @@ function setupAdminCommonGlossary(root) {
         </div>
     </section>`;
     const form = root.querySelector('[data-glossary-term-form]');
+    const duplicatePanel = form.querySelector('[data-glossary-duplicates]');
+    const confirmation = duplicatePanel.querySelector('[data-duplicate-confirm]');
+    let duplicateIds = [];
+    function resetDuplicateWarning() {
+        duplicatePanel.hidden = true;
+        confirmation.checked = false;
+        confirmation.required = false;
+        duplicateIds = [];
+    }
+    for (const input of [form.elements.term, form.elements.original_text]) input.addEventListener('input', resetDuplicateWarning);
     const heading = form.querySelector('[data-glossary-form-title]');
     const preview = form.querySelector('[data-glossary-preview]');
     const save = form.querySelector('[type="submit"]');
@@ -1565,6 +1497,7 @@ function setupAdminCommonGlossary(root) {
         preview.innerHTML = renderGlossaryArticle(draft, topicTree, { preview: true });
     };
     const edit = (term, trigger) => {
+        resetDuplicateWarning();
         selected = term ? String(term.term_id) : '';
         form.querySelector('[data-term-delete]').hidden = !selected || !hasUserPermission('delete_common_glossary');
         opener = trigger;
@@ -1639,11 +1572,23 @@ function setupAdminCommonGlossary(root) {
         delete data.glossary_topic;
         if (topicsAvailable) data.topic_ids = fields.getAll('glossary_topic');
         if (selected) data.term_id = selected;
+        if (!selected && confirmation.checked) data.confirmed_duplicate_ids = duplicateIds;
         save.disabled = true;
         form.inert = true;
         for (const button of cancelButtons) button.disabled = true;
         try {
             const result = await apiPostRequest('saveCommonGlossaryTerm', data);
+            if (result.duplicates?.length) {
+                duplicateIds = result.duplicates.map(entry => entry.term_id);
+                duplicatePanel.querySelector('[data-duplicate-links]').innerHTML = result.duplicates.map(entry =>
+                    `<p><a href="${catalogAttribute(glossaryHref({ term: entry.term_id, view: 'index' }))}" target="_blank" rel="noopener">${escapeHtml(entry.term)}</a>
+                        ${entry.original_text ? `<bdi>${escapeHtml(entry.original_text)}</bdi>` : ''}
+                        <small>${escapeHtml(entry.definition || '')}</small></p>`).join('');
+                confirmation.checked = false;
+                confirmation.required = true;
+                duplicatePanel.hidden = false;
+                return;
+            }
             if (!result.success) throw new Error(result.error);
             clearCache();
             await load();
@@ -1657,6 +1602,7 @@ function setupAdminCommonGlossary(root) {
             form.inert = false;
             save.disabled = false;
             for (const button of cancelButtons) button.disabled = false;
+            if (!duplicatePanel.hidden && !confirmation.checked) duplicatePanel.focus();
         }
     });
     void load();
@@ -1665,7 +1611,6 @@ function setupAdminCommonGlossary(root) {
 function setupAdminContentList(root, kind) {
     const authors = kind === 'authors';
     root.innerHTML = `<div class="admin-content-list-header">
-        <h3>${authors ? 'Авторы' : 'Новеллы'}</h3>
         <form role="search" class="admin-content-search">
             <input type="search" name="query" class="form-input" maxlength="120" aria-label="${authors ? 'Имя или псевдоним автора' : 'Название новеллы'}" placeholder="${authors ? 'Имя или псевдоним' : 'Название новеллы'}">
             <button type="submit" class="btn btn-secondary">Найти</button>
@@ -1746,7 +1691,6 @@ async function renderTrashTabContent() {
 
         // Финальная отрисовка вкладки
         container.innerHTML = `
-            <h3><i class="fas fa-trash"></i> Управление корзиной</h3>
             <div class="admin-actions">
                  ${hasUserPermission('empty_trash') ? `<button class="btn btn-danger" onclick="emptyTrashConfirm()">
                     <i class="fas fa-times-circle"></i> Очистить корзину

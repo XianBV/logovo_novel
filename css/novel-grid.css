@@ -1,7 +1,12 @@
-/* Все каталоги используют одну геометрию. layout.js задаёт только шаблон колонок. */
+:root {
+    --novel-cover-max: 168px;
+    --novel-cover-ratio: 5 / 7;
+}
+
+/* Все каталоги используют одну геометрию. layout.js задаёт число колонок. */
 .novels-grid {
     display: grid;
-    grid-template-columns: var(--novel-grid-template, repeat(2, minmax(0, 1fr)));
+    grid-template-columns: repeat(var(--novel-grid-columns, 2), minmax(0, var(--novel-cover-max)));
     gap: 1.5rem 1.25rem;
     align-content: start;
     align-items: start;
@@ -24,7 +29,7 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     cursor: pointer;
-    transition: all 0.25s ease;
+    transition: background-color .25s ease, border-color .25s ease, opacity .25s ease;
 }
 
 .novel-card:hover {
@@ -52,14 +57,27 @@
     transform: scale(1.02);
 }
 
-.novel-card .novel-cover .no-cover {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+.novel-cover-placeholder {
+    display: grid;
+    place-items: center;
     width: 100%;
     height: 100%;
-    font-size: 3rem;
+    padding: .75rem;
+    text-align: center;
+    background: var(--bg-secondary);
     color: var(--text-secondary);
+    font-size: .75rem;
+    line-height: 1.35;
+}
+
+:is(.novel-cover, .novel-cover-open) > :is(img, .novel-cover-placeholder)[hidden] {
+    display: none;
+}
+
+:is(.novel-cover-float, .fixed-mobile-overview-cover) > .novel-cover-placeholder {
+    aspect-ratio: 5 / 7;
+    border: 1px solid var(--border-color);
+    border-radius: .65rem;
 }
 
 .novel-card .novel-info {
@@ -170,7 +188,7 @@
 }
 .novels-grid:not(.list-view) .novel-cover {
     width: 100%;
-    aspect-ratio: 5 / 7;
+    aspect-ratio: var(--novel-cover-ratio);
     background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
@@ -207,12 +225,12 @@
 /* Список: одинаковая левая колонка обложек и разделители только между строками. */
 .novels-grid.list-view { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .novels-grid.list-view > .novel-card {
-    --list-cover-width: 112px;
+    --list-cover-width: clamp(54px, calc(42px + 5cqi), 88px);
     position: relative;
     display: grid;
     grid-template-columns: var(--list-cover-width) minmax(0, 1fr);
     align-items: start;
-    gap: 1rem;
+    gap: clamp(.65rem, 2.1cqi, 1rem);
     width: 100%;
     min-width: 0;
     padding: .75rem 0;
@@ -228,7 +246,7 @@
 }
 .novels-grid.list-view .novel-cover {
     width: 100%;
-    aspect-ratio: 5 / 7;
+    aspect-ratio: var(--novel-cover-ratio);
     border-radius: var(--radius-md);
 }
 .novels-grid.list-view .novel-info { gap: .3rem; padding: 0; }
@@ -241,7 +259,7 @@
     min-height: 0;
     overflow: hidden;
     overflow-wrap: anywhere;
-    font-size: 1rem;
+    font-size: clamp(.9rem, calc(.84rem + .3cqi), 1rem);
     line-height: 1.4;
     text-align: start;
 }
@@ -260,16 +278,31 @@
 .list-view-card .novel-status { position: static; }
 .list-view-card .novel-cover { grid-column: 1; grid-row: 1; }
 .list-view-card .novel-info { grid-column: 2; grid-row: 1; }
-@media (max-width: 600px) {
-    .novels-grid.list-view > .novel-card { --list-cover-width: 96px; }
-    .novels-grid.list-view .novel-title { font-size: .9rem; }
+/* Заглушка загрузки использует размеры обложки и строк карточки. */
+.novels-grid > :is(.skeleton-card, .novel-card-link:has(> .skeleton-card)) { pointer-events: none; }
+.novels-grid .novel-card .novel-cover.skeleton { background: var(--bg-secondary); animation: none; }
+.catalog-skeleton-line {
+    display: block;
+    width: min(80%, 20rem);
+    height: .62em;
+    margin-block: .38em;
 }
-@container (max-width: 240px) {
-    .novels-grid.list-view > .novel-card { --list-cover-width: 78px; }
+.catalog-skeleton-line + .catalog-skeleton-line { width: min(58%, 12rem); }
+.novels-grid:not(.list-view) .catalog-skeleton-line { margin-inline: auto; }
+#novels-grid:not(.list-view) .novel-info { min-height: 0; }
+#novels-grid .novel-title {
+    display: block;
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: start;
 }
-
-/* Заглушка загрузки повторяет пропорции обложки. */
-.novels-grid .novel-card .skeleton-cover { height: 100%; }
+#novels-grid .novel-title .catalog-skeleton-line { margin-inline: 0; }
+#novels-grid .novel-title .catalog-skeleton-line + .catalog-skeleton-line { display: none; }
+.novels-grid .novel-meta-line > .catalog-skeleton-line { width: min(44%, 9rem); }
+.novels-grid .novel-author > .catalog-skeleton-line { width: min(56%, 11rem); }
 
 @media (max-width: 600px) {
     .novels-grid { gap: 1.25rem .875rem; }

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createLocalIncidentDb } from './runtime-incidents.js';
 // Тестовый процесс не включает доставку по настройкам настоящего .env.
 process.env.AUTH_EMAIL_ENABLED = 'false';
 import {
@@ -18,6 +21,7 @@ import {
   supabaseRestRequest,
   grantPermissionDirect,
   createChapterNotificationsDirect,
+  getNotificationsDirect,
   getNotificationShelfSettingsDirect,
   updateNotificationShelfSettingDirect,
   markNotificationReadDirect,
@@ -37,8 +41,196 @@ import {
   parseJsonp,
   runMutationAction,
   setNovelDetailsLayoutDirect,
-  setUserBlockedDirect
+  setUserBlockedDirect,
+  updateUserRoleDirect
 } from './server.js';
+
+test('модератор рассматривает заявки, а назначение ролей остаётся доступно владельцу', async () => {
+  const moderator = { role: 'moderator', user_id: 8 };
+  const request_id = 'a9e3b747-27ce-4e2f-b4b0-d05cd0296c29';
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    fetchImpl: async () => Response.json([{ expires_at: '2099-01-01', users: moderator }]),
+    dbRequest: async (table, query) => {
+      assert.equal(table, 'submissions');
+      if (query.created_by) return [];
+      return [{ title: 'Термин', status: 'pending', created_by: 9, payload: { request_id } }];
+    }
+  };
+  const userParams = { session_token: 'session' };
+  assert.equal((await handleDirectQuery('getSubmissions', userParams, options)).success, true);
+  assert.equal((await handleDirectQuery('getGlossaryRequests', { ...userParams, request_id }, options)).request.can_review, true);
+  assert.equal((await handleDirectQuery('getAllUsers', userParams, options)).success, false);
+  moderator.user_permission_overrides = { permissions: { review_glossary_submissions: false } };
+  assert.equal((await handleDirectQuery('getGlossaryRequests', { ...userParams, request_id }, options)).success, false);
+  const change = { user_id: 8, new_role: 'moderator' };
+  assert.equal((await updateUserRoleDirect(change, moderator, options)).success, false);
+  assert.equal((await updateUserRoleDirect(change, { role: 'owner', user_id: 0 }, {
+    dbRequest: async (table, query, write) => {
+      assert.equal(table, 'users');
+      assert.deepEqual(query, { user_id: 'eq.8' });
+      assert.deepEqual(write.body, { role: 'moderator' });
+      return [{ user_id: 8, role: 'moderator' }];
+    }
+  })).success, true);
+});
+
+test('уведомления продолжаются по дате и идентификатору со счётчиком только на первой странице', async () => {
+  const before_at = '2026-12-08T07:14:02.123456+00:00';
+  const rows = [41, 40, 39].map(notification_id => ({ notification_id, type: 'new_chapter', available_at: before_at }));
+  const queries = [];
+  const options = { dbRequest: async (table, query) => {
+    assert.equal(table, 'notifications');
+    queries.push(query);
+    if (query.is_read) return [{ notification_id: 41 }];
+    return query.or ? [rows[2]] : rows;
+  } };
+  const user = { user_id: 7, role: 'reader' };
+  const recent = await getNotificationsDirect({ limit: 2 }, user, options);
+  assert.deepEqual(recent.notifications.map(row => row.notification_id), [41, 40]);
+  assert.equal(recent.unread_count, 1);
+  assert.deepEqual(recent.next_cursor, { before_at, before_id: '40' });
+  const older = await getNotificationsDirect({ ...recent.next_cursor, limit: 2 }, user, options);
+  assert.deepEqual(older.notifications.map(row => row.notification_id), [39]);
+  assert.equal(older.next_cursor, null);
+  assert.equal(queries.length, 3);
+  assert.equal(queries[2].user_id, 'eq.7');
+  assert.equal(queries[2].order, 'available_at.desc,notification_id.desc');
+  assert.equal(queries[2].or, `(available_at.lt.${before_at},and(available_at.eq.${before_at},notification_id.lt.40))`);
+  assert.equal((await getNotificationsDirect({ before_at, before_id: 'bad' }, user, options)).success, false);
+  assert.equal(queries.length, 3);
+});
+
+test('напоминание о Диске появляется за сутки в уведомлениях админки, независимо от фильтра', async () => {
+  const now = Date.now();
+  const expiry = now + 20 * 60 * 60 * 1000;
+  const user = { user_id: 7, role: 'admin' };
+  const query = (expiresAt, account = user, params = { category: 'chapters' }) => getNotificationsDirect(params, account, {
+    googleConfig: { connected: true, expiresAt }, dbRequest: async () => []
+  });
+  assert.equal((await query(expiry)).drive_renewal_at, expiry);
+  assert.equal((await query(now + 25 * 60 * 60 * 1000)).drive_renewal_at, undefined);
+  assert.equal((await query(now - 1000)).drive_renewal_at, undefined);
+  assert.equal((await query(null)).drive_renewal_at, undefined);
+  assert.equal((await query(expiry, { user_id: 8, role: 'reader' })).drive_renewal_at, undefined);
+  assert.equal((await query(expiry, user, { before_at: new Date(now).toISOString(), before_id: '1' })).drive_renewal_at, undefined);
+});
+
+test('категория уведомлений фильтрует историю до ограничения страницы и сохраняет общий счётчик', async () => {
+  const available_at = '2026-12-08T07:14:02.123456+00:00';
+  const rows = Array.from({ length: 51 }, (_, index) =>
+    ({ notification_id: 54 - index, type: 'new_chapter', available_at }));
+  rows.push({ notification_id: 3, type: 'comment_reply', available_at },
+    { notification_id: 2, type: 'chapter_comment', available_at },
+    { notification_id: 1, type: 'unclassified', available_at });
+  const options = { dbRequest: async (table, query) => {
+    assert.equal(table, 'notifications');
+    assert.equal(query.user_id, 'eq.7');
+    if (query.is_read) {
+      assert.equal(query.type, undefined);
+      return rows;
+    }
+    const filter = query.type && /^(not\.)?match\.(.*)$/.exec(query.type);
+    if (!filter) return rows.slice(0, query.limit);
+    const [, negate, pattern] = filter;
+    const matcher = new RegExp(pattern);
+    const before = query.or ? Number(/notification_id\.lt\.(\d+)$/.exec(query.or.slice(0, -2))[1]) : Infinity;
+    return rows.filter(item => item.notification_id < before && matcher.test(item.type) !== Boolean(negate)).slice(0, query.limit);
+  } };
+  const user = { user_id: 7, role: 'reader' };
+  const all = await getNotificationsDirect({ limit: 50 }, user, options);
+  assert(all.notifications.every(item => item.category === 'chapters'));
+  const comments = await getNotificationsDirect({ limit: 1, category: 'comments' }, user, options);
+  assert.equal(comments.unread_count, 54);
+  assert.deepEqual(comments.notifications.map(item => [item.notification_id, item.category]), [[3, 'comments']]);
+  const older = await getNotificationsDirect({ ...comments.next_cursor, limit: 1, category: 'comments' }, user, options);
+  assert.deepEqual(older.notifications.map(item => item.notification_id), [2]);
+  const other = await getNotificationsDirect({ category: 'other' }, user, options);
+  assert.deepEqual(other.notifications.map(item => item.notification_id), [1]);
+  assert.equal((await getNotificationsDirect({ category: 'unknown' }, user, options)).success, false);
+});
+
+test('модерация авторов учитывает персональный запрет, а ответ доступен только отправителю заявки', async () => {
+  const row = { submission_type:'author', created_by:7, status:'pending', payload:{messages:[{action:'question',text:'Имя?'}]} };
+  let user = { user_id:3,role:'admin',user_permission_overrides:{permissions:{review_author_submissions:false}} };
+  let writes = 0;
+  const options = {
+    config:{configured:true,url:'https://example.invalid',key:'test'},
+    fetchImpl:async () => Response.json([{expires_at:'2099-01-01',users:user}]),
+    dbRequest:async table => {
+      if (table === 'submissions') return [row];
+      assert.equal(table,'rpc/review_submission'); writes++; return true;
+    }
+  };
+  const data = { submission_id:4,session_token:'test',revision:1,message:'Ответ' };
+  const submit = decision => handleDirectMutation('reviewSubmission',{...data,decision},options);
+  assert.equal((await submit('approved')).success,false);
+  user={role:'reader',user_id:8};
+  assert.equal((await handleDirectQuery('getSubmission',data,options)).success,false);
+  assert.equal((await submit('reply')).success,false);
+  user.user_id=7;
+  assert.equal((await submit('reply')).success,true);
+  assert.equal((await submit('approved')).success,false);
+  user={role:'admin',user_id:2};
+  assert.equal((await submit('approved')).success,true);
+  assert.equal(writes,2);
+});
+
+test('личный журнал заявок ограничен владельцем даже у администратора и различает общий глоссарий и прочее', async () => {
+  let reads = 0;
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    fetchImpl: async () => Response.json([{ expires_at: '2099-01-01', users: { user_id: 8, role: 'admin' } }]),
+    dbRequest: async (table, query) => {
+      reads++;
+      assert.equal(table, 'submissions');
+      assert.equal(query.created_by, 'eq.8');
+      return [{ submission_type: 'other', kind: 'glossary' }, { submission_type: 'other' }, { submission_type: 'author' }];
+    }
+  };
+  assert.equal((await handleDirectQuery('getMySubmissions', {}, options)).success, false);
+  const result = await handleDirectQuery('getMySubmissions', { session_token: 'session', user_id: 99 }, options);
+  assert.deepEqual(result.requests.map(row => row.category), ['glossary', 'other', 'author']);
+  assert.equal(reads, 1);
+});
+
+test('переписку по термину видят автор и модератор, публичная привязка раскрывает только одобренную статью', async () => {
+  const request_id = crypto.randomUUID();
+  const row = { title: 'Термин', body: 'Значение', status: 'pending', created_by: 7, payload: {
+    messages: [{ action: 'question', text: 'О чём идёт речь?' }] } };
+  let account = { user_id: 7, role: 'creator' };
+  const writes = [];
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    fetchImpl: async () => Response.json([{ expires_at: '2099-01-01', users: account }]),
+    dbRequest: async (table, query, { body }) => {
+      if (table === 'submissions') {
+        if (query.status === 'eq.approved') {
+          assert.equal(query.select, 'request_id:payload->>request_id,term_id:result_entity_id');
+          return [{ request_id, term_id: '12' }];
+        }
+        return !query.created_by || query.created_by === 'eq.7' ? [row] : [];
+      }
+      if (table === 'glossary_terms') return [];
+      writes.push([table, body]); return true;
+    }
+  };
+  const data = { request_id, session_token: 'session', revision: 1, message: 'Ответ' };
+  const decide = decision => handleDirectMutation('decideGlossaryRequest', { ...data, decision }, options);
+  assert.equal((await handleDirectQuery('getGlossaryRequests', { request_id }, options)).success, false);
+  assert.equal((await handleDirectQuery('getGlossaryRequests', data, options)).request.can_reply, true);
+  assert.equal((await decide('approved')).success, false);
+  assert.equal((await decide('reply')).success, true);
+  account = { user_id: 8, role: 'creator' };
+  assert.equal((await handleDirectQuery('getGlossaryRequests', data, options)).success, false);
+  assert.equal((await decide('reply')).success, false);
+  account = { user_id: 4, role: 'admin', user_permission_overrides: { permissions: { manage_common_glossary: false } } };
+  assert.equal((await decide('approved')).success, false);
+  account = { user_id: 0, role: 'owner' };
+  assert.equal((await decide('approved')).success, true);
+  assert.deepEqual(writes.map(([, body]) => [body.p_actor, body.p_action]), [[7, 'reply'], [0, 'approved']]);
+  assert.deepEqual((await handleDirectQuery('resolveGlossaryRequests', { ids: request_id }, options)).links, [{ request_id, term_id: '12' }]);
+});
 
 test('удаление в общем глоссарии проверяет права, область термина и подтверждённые подтемы', async () => {
   const writes = [];
@@ -91,7 +283,8 @@ test('права редактора глоссария и удаления уч�
           reads++;
           return Response.json([{ expires_at: '2099-01-01', users: { user_id: 12, role, user_permission_overrides: { permissions } } }]);
         },
-        dbRequest: async table => {
+        dbRequest: async (table, query, options) => {
+          if (table === 'glossary_terms' && !options.method) return [];
           writes++;
           if (table === 'rpc/delete_common_glossary_topic') return true;
           return table === 'glossary_terms' ? [{ term_id: 1 }] : [{ topic_id: 1 }];
@@ -102,6 +295,192 @@ test('права редактора глоссария и удаления уч�
       assert.equal(writes, Number(allowed));
     }
   }
+});
+
+test('общий глоссарий проверяет совпадения на следующих страницах и позволяет подтвердить отдельное значение', async () => {
+  const matches = [{ term_id: 201, term: 'Золотой  ЛЁД' }, { term_id: 202, term: 'Иней', original_text: '霜' }];
+  let writes = 0;
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    fetchImpl: async () => Response.json([{ expires_at: '2099-01-01', users: { user_id: 2, role: 'admin' } }]),
+    dbRequest: async (table, query, options) => {
+      assert.equal(table, 'glossary_terms');
+      if (options.method) { writes++; return [{ term_id: 203 }]; }
+      assert.equal(query.novel_id, 'is.null');
+      return query.offset ? matches : Array.from({ length: 200 }, (_, i) => ({ term_id: i + 1, term: 'Снег' }));
+    }
+  };
+  const save = extra => handleDirectMutation('saveCommonGlossaryTerm', {
+    session_token: 'test', term: ' золотой лед ', original_text: '霜', definition: 'Другое значение', ...extra
+  }, options);
+  assert.deepEqual((await save({})).duplicates, matches);
+  assert.deepEqual((await save({ confirmed_duplicate_ids: [201] })).duplicates, matches);
+  assert.equal(writes, 0);
+  assert.equal((await save({ confirmed_duplicate_ids: [201, 202] })).success, true);
+  assert.equal((await save({ term_id: 201 })).success, true);
+  assert.equal(writes, 2);
+});
+
+test('словарь новеллы сохраняется на Диске только с правом работы над новеллой и не дублирует повтор запроса', async () => {
+  const novel = { novel_id: 8, title: 'Новелла', creator_id: 6, access_type: 'public', folder_id: 'novel-folder' };
+  let user = { user_id: 7, role: 'reader' };
+  let grant = 'read';
+  let sheet = false;
+  const rows = [];
+  const writes = [];
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    googleConfig: { connected: true, clientId: 'test', clientSecret: 'test', refreshToken: 'test' },
+    dbRequest: async (table, query) => {
+      assert.equal(table, 'novels');
+      assert.equal(query.novel_id, 'eq.8');
+      return [novel];
+    },
+    fetchImpl: async (address, request) => {
+      const url = new URL(address);
+      const body = request.body && typeof request.body === 'string' ? JSON.parse(request.body) : null;
+      if (url.pathname.endsWith('/sessions')) return Response.json([{ expires_at: '2099-01-01', users: user }]);
+      if (url.pathname.endsWith('/novel_permissions')) return Response.json(grant ? [{ permission: grant }] : []);
+      if (url.pathname.endsWith('/reading_lists')) return Response.json([]);
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test' });
+      if (url.pathname === '/drive/v3/files') return Response.json({ files: sheet ? [{ id: 'sheet' }] : [] });
+      if (url.pathname === '/v4/spreadsheets') {
+        writes.push(request.method);
+        assert.equal(body.sheets[0].properties.title, 'Термины');
+        return Response.json({ spreadsheetId: 'sheet' });
+      }
+      if (url.pathname === '/drive/v3/files/sheet' && request.method === 'GET') return Response.json({ parents: ['root'] });
+      if (url.pathname === '/drive/v3/files/sheet' && request.method === 'PATCH') {
+        writes.push(request.method);
+        assert.equal(url.searchParams.get('addParents'), 'novel-folder');
+        assert.deepEqual(body, { appProperties: { novelLairGlossary: '1' } });
+        sheet = true;
+        return Response.json({});
+      }
+      if (url.pathname.endsWith(':append')) {
+        writes.push('append');
+        assert.equal(url.searchParams.get('valueInputOption'), 'RAW');
+        rows.push(...body.values);
+        return Response.json({});
+      }
+      if (request.method === 'PUT' && url.pathname.includes('/values/')) {
+        writes.push('edit');
+        assert.equal(url.searchParams.get('valueInputOption'), 'RAW');
+        const row = Number(decodeURIComponent(url.pathname).match(/!A(\d+):G\d+$/)[1]);
+        rows[row - 1] = body.values[0];
+        return Response.json({});
+      }
+      if (url.pathname.includes('/values/')) return Response.json({ values: rows });
+      assert.fail(`Неожиданный запрос: ${url.pathname}`);
+    }
+  };
+  const ref = { id: '8', session_token: 'test-session' };
+  const entry = { ...ref, term_id: 'd3ca4aa9-250f-4147-b703-0d98dd44238a', term: '=1+2', definition: 'Пояснение', category: 'Персонажи' };
+  const view = () => handleDirectQuery('getNovelGlossary', ref, options);
+  const save = () => handleDirectMutation('addNovelGlossaryTerm', entry, options);
+  assert.equal((await view()).can_add_terms, false);
+  assert.equal((await save()).success, false);
+  assert.deepEqual(writes, []);
+  for (const access of ['translate', 'edit']) {
+    grant = access;
+    assert.equal((await view()).can_add_terms, true);
+  }
+  assert.equal((await save()).term.term, '=1+2');
+  assert.equal((await save()).term.term_id, entry.term_id);
+  assert.deepEqual(writes, ['POST', 'PATCH', 'append']);
+  assert.equal(rows.length, 2);
+  grant = null;
+  user = { user_id: 6, role: 'creator' };
+  assert.equal((await view()).can_add_terms, true);
+  user = { user_id: 3, role: 'admin' };
+  assert.equal((await view()).can_add_terms, true);
+  user = { user_id: 0, role: 'owner' };
+  assert.equal((await view()).terms[0].category, 'Персонажи');
+  novel.access_type = 'private';
+  user = { user_id: 7, role: 'reader' };
+  assert.equal((await view()).success, false);
+  assert.equal((await save()).success, false);
+  const edit = () => handleDirectMutation('updateNovelGlossaryTerm', { ...entry, term: 'Новое', original_language: 'Китайский' }, options);
+  const remove = () => handleDirectMutation('deleteNovelGlossaryTerm', refWithTermId, options);
+  const refWithTermId = { ...ref, term_id: entry.term_id };
+  assert.equal((await edit()).success, false);
+  assert.equal((await remove()).success, false);
+
+  grant = 'edit';
+  assert.equal((await edit()).term.term_id, entry.term_id);
+  assert.equal((await view()).terms[0].original_language, 'Китайский');
+  assert.equal((await view()).terms[0].term, 'Новое');
+  assert.equal((await remove()).success, true);
+  assert.equal((await remove()).success, true);
+  assert.deepEqual((await view()).terms, []);
+  assert.equal((await save()).success, false);
+  assert.ok(rows[1].slice(1).every(cell => cell === ''));
+});
+
+test('галерея хранит иллюстрации в папке новеллы и защищает прямой запрос изображения', async () => {
+  const novel = { novel_id: 8, title: 'Новелла', creator_id: 6, access_type: 'private', folder_id: 'novel-folder' };
+  const imageData = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  let uploads = 0;
+  let downloads = 0;
+  const options = {
+    config: { configured: true, url: 'https://example.invalid', key: 'test' },
+    googleConfig: { connected: true, clientId: 'test', clientSecret: 'test', refreshToken: 'test' },
+    dbRequest: async () => [novel],
+    fetchImpl: async (address, request) => {
+      const url = new URL(address);
+      if (url.pathname.endsWith('/sessions')) return Response.json([{
+        expires_at: '2099-01-01', users: { user_id: 6, role: 'creator' }
+      }]);
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test' });
+      if (url.pathname === '/upload/drive/v3/files') {
+        uploads++;
+        assert.match(request.body.toString(), /"parents":\["illustrations"\]/);
+        return Response.json({ id: 'image', name: 'Рисунок.png' });
+      }
+      if (url.pathname === '/drive/v3/files') {
+        const query = url.searchParams.get('q');
+        const folder = 'application/vnd.google-apps.folder';
+        if (query.includes("'novel-folder'")) return Response.json({ files: [{ id: 'images', name: 'Картинки', mimeType: folder }] });
+        if (query.includes("'images'")) return Response.json({ files: [{ id: 'illustrations', name: 'Иллюстрации', mimeType: folder }] });
+        assert.match(query, /'illustrations' in parents/);
+        assert.equal(url.searchParams.get('pageToken'), 'next');
+        return Response.json({ files: [{ id: 'image', name: 'Рисунок.png' }] });
+      }
+      if (/\/drive\/v3\/files\/(?:image|other)/.test(url.pathname)) {
+        if (url.searchParams.has('alt')) {
+          downloads++;
+          return new Response(imageData);
+        }
+        return Response.json({ mimeType: 'image/png', parents: [url.pathname.endsWith('other') ? 'another-folder' : 'illustrations'] });
+      }
+      assert.fail(`Неожиданный запрос: ${url.pathname}`);
+    }
+  };
+  const ref = { id: '8' };
+  const owner = { ...ref, session_token: 'session' };
+  const upload = {
+    ...ref, name: 'Рисунок.png', image_base64: `data:image/png;base64,${imageData.toString('base64')}`
+  };
+  assert.equal((await handleDirectMutation('uploadNovelGalleryImage', upload, options)).success, false);
+  assert.equal(uploads, 0);
+  assert.equal((await handleDirectMutation('uploadNovelGalleryImage', { ...upload, ...owner }, options)).image.id, 'image');
+  assert.equal(uploads, 1);
+  const gallery = await handleDirectQuery('getNovelGallery', { ...owner, cursor: 'next' }, options);
+  assert.equal(gallery.images[0].id, 'image');
+  assert.equal(gallery.can_upload, true);
+  assert.equal((await handleDirectQuery('getNovelGallery', ref, options)).success, false);
+
+  function open(file, authenticated) {
+    return handleEdgeRequest(new Request(`https://example.invalid/api/novel-gallery-image?id=8&file=${file}`, {
+      headers: authenticated ? { 'x-session-token': 'session' } : {}
+    }), options);
+  }
+  assert.equal((await open('image', false)).status, 404);
+  assert.equal((await open('other', true)).status, 404);
+  assert.equal(downloads, 0);
+  const response = await open('image', true);
+  assert.equal(response.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), imageData);
 });
 
 test('обзор считает выпущенные главы за неделю отдельным запросом без ограничения ленты', async () => {
@@ -342,6 +721,26 @@ test('повтор одного mutation_id не запускает сохран
   assert.equal(executions, 1);
 });
 
+test('повтор операции пропускает сохранённый ответ, когда сессия больше недействительна', async () => {
+  const coordinator = createRequestCoordinator();
+  let active = true;
+  let executions = 0;
+  const run = () => coordinator.run({
+    mutationId: 'same-operation',
+    canReplay: async () => active,
+    task: () => {
+      executions++;
+      return { success: active };
+    }
+  });
+  assert.deepEqual(await run(), { success: true });
+  assert.deepEqual(await run(), { success: true });
+  assert.equal(executions, 1);
+  active = false;
+  assert.deepEqual(await run(), { success: false });
+  assert.equal(executions, 2);
+});
+
 test('конфигурация Supabase принимает новый и старый серверные ключи', () => {
   const modern = getSupabaseConfig({
     SUPABASE_URL: 'https://example-ref.supabase.co',
@@ -412,6 +811,76 @@ test('проверка Google Диска обновляет токен и вид
 
   assert.equal(result.success, true);
   assert.equal(result.folder.name, 'Логово новелл');
+});
+
+test('срок разрешения Диска берётся из подтверждения Google или семидневного лимита Testing', () => {
+  const issued = '2026-12-08T07:05:00.000Z';
+  const env = { GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'secret', GOOGLE_REFRESH_TOKEN: 'token' };
+  assert.equal(getGoogleConfig(env).expiresAt, null);
+  const dated = { ...env, GOOGLE_REFRESH_TOKEN_ISSUED_AT: issued };
+  const guessed = getGoogleConfig(dated);
+  assert.equal(guessed.expiresAt, Date.parse('2026-12-15T07:05:00.000Z'));
+  assert.equal(guessed.estimatedExpiry, true);
+  assert.equal(getGoogleConfig({ ...dated, GOOGLE_DRIVE_OAUTH_MODE: 'personal' }).expiresAt, null);
+  const exact = getGoogleConfig({ ...dated, GOOGLE_REFRESH_TOKEN_EXPIRES_AT: '2026-12-10T07:05:00.000Z' });
+  assert.equal(exact.expiresAt, Date.parse('2026-12-10T07:05:00.000Z'));
+  assert.equal(exact.estimatedExpiry, false);
+  assert.equal(getGoogleConfig({ ...dated, GOOGLE_REFRESH_TOKEN_STAMP: 'different' }).expiresAt, null);
+});
+
+test('восстановление Диска доступно локальному владельцу и сохраняет только проверенное разрешение', async t => {
+  const config = { url: 'https://db.example.invalid', key: 'test', configured: true };
+  const googleConfig = { clientId: 'client', clientSecret: 'secret', refreshToken: 'old', connected: true,
+    rootFolderId: 'books', credentialsConfigured: true, oauthMode: 'testing' };
+  let saved;
+  let fullScope = false;
+  const server = createServer({ config, googleConfig, saveGoogleAuthorization: values => { saved = values; },
+    fetchImpl: async (input, init = {}) => {
+      const url = new URL(input);
+      if (url.hostname === 'db.example.invalid') {
+        const owner = url.searchParams.get('token') === 'eq.owner-token';
+        return Response.json([{ expires_at: '2099-01-01', users: { user_id: owner ? 0 : 2, role: owner ? 'owner' : 'admin' } }]);
+      }
+      if (url.hostname === 'oauth2.googleapis.com' && init.body.get('grant_type') === 'authorization_code') {
+        const scope = fullScope ? 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/documents' : 'https://www.googleapis.com/auth/drive';
+        return Response.json({ access_token: 'access', refresh_token: 'new', scope });
+      }
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'access' });
+      return Response.json({ id: 'books', name: 'Библиотека', trashed: false });
+    } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  googleConfig.redirectUri = `${base}/api/google/oauth/callback`;
+  const start = (token, origin = base) => fetch(`${base}/api/google/oauth/start`, {
+    method: 'POST', headers: { 'X-Session-Token': token, Origin: origin }
+  });
+  assert.equal((await start('admin-token')).status, 403);
+  assert.equal((await start('owner-token', 'https://elsewhere.example')).status, 403);
+  const finish = async () => {
+    const result = await start('owner-token');
+    assert.equal(result.status, 200);
+    const url = new URL((await result.json()).authorizationUrl);
+    assert.equal(url.searchParams.get('prompt'), 'consent');
+    assert.equal(url.searchParams.get('access_type'), 'offline');
+    return await fetch(`${googleConfig.redirectUri}?code=synthetic&state=${url.searchParams.get('state')}`, { redirect: 'manual' });
+  };
+  assert.match((await finish()).headers.get('location'), /drive=failed/);
+  assert.equal(saved, undefined);
+  fullScope = true;
+  assert.match((await finish()).headers.get('location'), /drive=connected/);
+  assert.equal(saved.GOOGLE_REFRESH_TOKEN, 'new');
+  assert.ok(Number.isFinite(Date.parse(saved.GOOGLE_REFRESH_TOKEN_ISSUED_AT)));
+  const status = await fetch(`${base}/api/query?action=getAdminDriveConnection`, { headers: { 'X-Session-Token': 'owner-token' } });
+  const visible = await status.json();
+  assert.equal(visible.canReconnect, true);
+  assert.equal(visible.state, 'connected');
+  assert.doesNotMatch(JSON.stringify(visible), /clientSecret|refreshToken|owner-token/);
+  const adminStatus = await fetch(`${base}/api/query?action=getAdminDriveConnection`, { headers: { 'X-Session-Token': 'admin-token' } });
+  const adminDrive = await adminStatus.json();
+  assert.equal(adminDrive.state, 'connected');
+  assert.equal(adminDrive.canManage, false);
+  assert.equal(adminDrive.canReconnect, false);
 });
 
 test('отозванное подключение Диска объясняется вместо невнятного Bad Request', async () => {
@@ -789,6 +1258,81 @@ test('содержание не показывает заголовок для �
   assert.ok(!requests.some(request => (
     request.updateParagraphStyle?.paragraphStyle.namedStyleType === 'HEADING_1'
   )));
+});
+
+test('отказ OAuth при чтении создаёт обезличенный отчёт и даёт читателю безопасный ответ', async () => {
+  const writes = [];
+  const response = await handleEdgeRequest(new Request('https://example.invalid/query?action=getChapter&novel=8&chapter=2'), {
+    config: { url: 'https://database.example', key: 'test', configured: true },
+    googleConfig: { clientId: 'client', clientSecret: 'secret', refreshToken: 'revoked', connected: true },
+    incidentDbRequest: async (table, query, options) => {
+      writes.push({ table, query, body: options.body, prefer: options.prefer });
+    },
+    fetchImpl: async url => {
+      const parsed = new URL(url);
+      if (parsed.hostname === 'oauth2.googleapis.com') {
+        return Response.json({ error: 'invalid_grant', error_description: 'internal detail' }, { status: 400 });
+      }
+      if (parsed.pathname.endsWith('/novels')) {
+        return Response.json([{ novel_id: 8, access_type: 'public', creator_id: 5, is_deleted: false }]);
+      }
+      if (parsed.pathname.endsWith('/chapters')) {
+        return Response.json([{ chapter_id: 27, novel_id: 8, chapter_number: 2, file_id: 'private-doc', is_deleted: false }]);
+      }
+      throw new Error('Unexpected request');
+    }
+  });
+  assert.equal(response.status, 503);
+  const { incident_id: id, ...publicResult } = await response.json();
+  assert.deepEqual(publicResult, { success: false, code: 'CHAPTER_TEXT_UNAVAILABLE', error: 'Текст главы временно недоступен.' });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].table, 'site_runtime_incidents');
+  assert.equal(writes[0].query.on_conflict, 'id');
+  assert.match(writes[0].prefer, /ignore-duplicates/);
+  assert.match(id, /^[a-f0-9]{16}$/);
+  assert.equal(writes[0].body.id, id);
+  assert.equal(writes[0].body.subject, '8 / 2');
+  assert.equal(writes[0].body.upstream_status, 400);
+  assert.doesNotMatch(JSON.stringify(writes[0].body), /private-doc|internal detail/);
+  assert.equal(writes[0].body.code, 'GOOGLE_REAUTH_REQUIRED');
+});
+
+test('локальный журнал объединяет повторы и сохраняет отчёт после перезапуска', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'novel-lair-incidents-'));
+  const file = path.join(directory, 'incidents.log');
+  t.after(async () => {
+    await unlink(file).catch(() => {});
+    await rmdir(directory);
+  });
+  const db = createLocalIncidentDb(file);
+  const send = (page, code) => handleEdgeRequest(new Request('https://example.invalid/browser-incident', {
+    method: 'POST', body: JSON.stringify({ page, code, url: 'https://private.example/secret' })
+  }), { incidentDbRequest: db });
+  const accepted = await Promise.all([send('catalog', 'NETWORK_FAILED'), send('catalog', 'NETWORK_FAILED')]);
+  assert.ok(accepted.every(response => response.status === 200));
+  assert.equal((await send('unknown-page', 'NETWORK_FAILED')).status, 400);
+  const rows = await createLocalIncidentDb(file)('site_runtime_incidents', { limit: 30 }, {});
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].operation, 'catalog');
+  assert.equal(rows[0].source, 'browser');
+  assert.doesNotMatch(JSON.stringify(rows), /private\.example|secret/);
+});
+
+test('ошибка базы получает номер, а ожидаемый отказ доступа не добавляет записи', async () => {
+  const rows = [];
+  const options = { incidentDbRequest: async (_table, _query, request) => { rows.push(request.body); } };
+  const url = 'https://example.invalid/query?action=getNovel&session_token=private-session';
+  const expected = await handleEdgeRequest(new Request(url), { ...options,
+    directQuery: async () => ({ success: false, error: 'Новелла недоступна' }) });
+  assert.equal(expected.status, 400);
+  assert.equal(rows.length, 0);
+  const unexpected = await handleEdgeRequest(new Request(url), { ...options,
+    directQuery: async () => { throw Object.assign(new Error('database details'), { code: 'DATABASE_REQUEST_FAILED', upstreamStatus: 500 }); } });
+  assert.equal(unexpected.status, 502);
+  const payload = await unexpected.json();
+  assert.equal(rows[0].id, payload.incident_id);
+  assert.equal(rows[0].source, 'database');
+  assert.doesNotMatch(JSON.stringify([payload, rows]), /database details|private-session/);
 });
 
 test('страница чтения получает текст и навигацию без Apps Script', async () => {
@@ -2052,27 +2596,32 @@ test('сигнал присутствия обновляет активност�
   assert.ok(!Number.isNaN(new Date(savedBody.last_active).getTime()));
 });
 
-test('публичный профиль сообщает только статус онлайна без точного времени активности', async () => {
+test('публичный профиль сообщает примерную активность только вошедшим без точного времени', async () => {
+  let minutesAgo = 0;
   const fetchImpl = async url => {
     const table = url.pathname.split('/').at(-1);
-    const data = table === 'users'
-      ? [{
-          user_id: 9,
-          username: 'Читатель',
-          avatar_url: null,
-          bio: '',
-          created_at: '2026-01-01T00:00:00.000Z',
-          last_active: new Date().toISOString()
-        }]
-      : [];
+    let data = [];
+    if (table === 'sessions') {
+      data = [{
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        users: { user_id: 3, username: 'Посетитель', role: 'reader' }
+      }];
+    } else if (table === 'users') {
+      data = [{
+        user_id: 9,
+        username: 'Читатель',
+        avatar_url: null,
+        bio: '',
+        created_at: '2026-01-01T00:00:00.000Z',
+        last_active: new Date(Date.now() - minutesAgo * 60_000).toISOString()
+      }];
+    }
     return new Response(JSON.stringify(data), {
       status: 200,
       headers: { 'Content-Type': 'application/json' }
     });
   };
-  const result = await handleDirectQuery('getUserPublicProfile', {
-    userId: 9
-  }, {
+  const options = {
     fetchImpl,
     config: {
       url: 'https://example-ref.supabase.co',
@@ -2080,11 +2629,22 @@ test('публичный профиль сообщает только стату
       configured: true,
       isLegacyKey: false
     }
-  });
+  };
 
+  const guest = await handleDirectQuery('getUserPublicProfile', { userId: 9 }, options);
+  assert.equal(guest.user.is_online, false);
+  assert.equal(Object.hasOwn(guest.user, 'last_seen_period'), false);
+  const signedIn = { userId: 9, session_token: 'reader-token' };
+  const result = await handleDirectQuery('getUserPublicProfile', signedIn, options);
   assert.equal(result.success, true);
   assert.equal(result.user.is_online, true);
   assert.equal(Object.hasOwn(result.user, 'last_active'), false);
+  assert.equal(Object.hasOwn(result.user, 'last_seen_period'), false);
+  minutesAgo = 230;
+  const offline = await handleDirectQuery('getUserPublicProfile', signedIn, options);
+  assert.equal(offline.user.is_online, false);
+  assert.equal(offline.user.last_seen_period, 'hours');
+  assert.equal(Object.hasOwn(offline.user, 'last_active'), false);
 });
 
 test('прогресс чтения учитывает только уже опубликованные главы', async () => {

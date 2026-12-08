@@ -4,7 +4,14 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 
 const layoutSource = await readFile(new URL('./js/layout.js', import.meta.url), 'utf8');
+const gridCss = await readFile(new URL('./css/novel-grid.css', import.meta.url), 'utf8');
+const coverMax = Number(gridCss.match(/--novel-cover-max:\s*(\d+)px/)?.[1]);
 const gestureSource = await readFile(new URL('./js/gestures.js', import.meta.url), 'utf8');
+
+function measureGrid(context, width, gap = 16) {
+    const columns = context.getNovelGridColumnCount(width, gap);
+    return { columns, cardWidth: Math.min(coverMax, (width - gap * (columns - 1)) / columns) };
+}
 
 test('сетка сохраняет комфортный диапазон и предсказуемое число колонок', () => {
     const context = vm.createContext({ document: { readyState: 'loading', addEventListener() {} } });
@@ -12,12 +19,12 @@ test('сетка сохраняет комфортный диапазон и п�
     for (let width = 100; width <= 1600; width++) {
         const columns = context.getNovelGridColumnCount(width, 16);
         assert.ok(Number.isInteger(columns) && columns >= 2);
-        const layout = context.getNovelGridLayout(width, 16);
+        const layout = measureGrid(context, width, 16);
         assert.ok(columns * layout.cardWidth + (columns - 1) * 16 <= width + .001);
-        assert.ok(layout.cardWidth <= 200);
+        assert.ok(layout.cardWidth <= coverMax);
         if (width >= 316) assert.ok(layout.cardWidth >= 150);
         if (width > 100) {
-            const previous = context.getNovelGridLayout(width - 1, 16);
+            const previous = measureGrid(context, width - 1, 16);
             assert.ok(columns >= previous.columns);
             if (columns === previous.columns) assert.ok(layout.cardWidth >= previous.cardWidth);
         }
@@ -44,17 +51,18 @@ test('общая сетка обновляет колонки при измен�
         getComputedStyle() { return { columnGap: '16px' }; }, requestAnimationFrame() { return 1; }
     });
     vm.runInContext(layoutSource, context);
-    assert.equal(values.get('--novel-grid-template'), 'repeat(6, minmax(0, 200px))');
+    assert.equal(values.get('--novel-grid-columns'), '6');
     classes.add('list-view');
     grid.clientWidth = 280;
     resized([{ target: grid }]);
-    assert.equal(values.get('--novel-grid-template'), 'repeat(6, minmax(0, 200px))');
+    assert.equal(values.get('--novel-grid-columns'), '6');
     classes.delete('list-view');
     resized([{ target: grid }]);
-    assert.equal(values.get('--novel-grid-template'), 'repeat(2, minmax(0, 200px))');
+    assert.equal(values.get('--novel-grid-columns'), '2');
 });
 
 const catalogSource = await readFile(new URL('./js/catalog.js', import.meta.url), 'utf8');
+const novelSource = await readFile(new URL('./js/novels.js', import.meta.url), 'utf8');
 const navigationSource = await readFile(new URL('./js/navigation.js', import.meta.url), 'utf8');
 const authorSource = await readFile(new URL('./js/authors.js', import.meta.url), 'utf8');
 
@@ -67,7 +75,7 @@ test('на странице автора свежие новеллы идут п
 
 function catalogRendererHarness(viewMode = 'grid') {
     const classes = new Set(['novels-grid']);
-    const grid = { innerHTML: '', classList: { toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); } } };
+    const grid = { innerHTML: '', removeAttribute() {}, classList: { toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); } } };
     const context = vm.createContext({
         console: { log() {} },
         window: { addEventListener() {} },
@@ -76,6 +84,7 @@ function catalogRendererHarness(viewMode = 'grid') {
         document: { getElementById(id) { return id === 'novels-grid' ? grid : null; } }
     });
     vm.runInContext(navigationSource, context);
+    vm.runInContext(novelSource, context);
     vm.runInContext(catalogSource, context);
     return { context, grid, classes };
 }
@@ -242,28 +251,28 @@ test('карточки профиля заполняют узкую област
     const context = vm.createContext({ document: { readyState: 'loading', addEventListener() {} } });
     vm.runInContext(layoutSource, context);
     for (let width = 120; width <= 1600; width++) {
-        const layout = context.getNovelGridLayout(width, 16);
-        assert.ok(layout.cardWidth > 0 && layout.cardWidth <= 200);
+        const layout = measureGrid(context, width, 16);
+        assert.ok(layout.cardWidth > 0 && layout.cardWidth <= coverMax);
         assert.ok(layout.columns * layout.cardWidth + (layout.columns - 1) * 16 <= width + .001);
     }
-    assert.equal(context.getNovelGridLayout(315, 16).cardWidth, 149.5);
-    assert.equal(context.getNovelGridLayout(480, 16).cardWidth, 200);
-    assert.ok(context.getNovelGridLayout(359, 16).cardWidth > 170);
-    assert.ok(context.getNovelGridLayout(360, 16).cardWidth > 170);
+    assert.equal(measureGrid(context, 315).cardWidth, 149.5);
+    assert.equal(measureGrid(context, 480).cardWidth, coverMax);
+    assert.equal(measureGrid(context, 359).cardWidth, coverMax);
+    assert.equal(measureGrid(context, 360).cardWidth, coverMax);
 });
 
 test('три книги помещаются в ряд без чрезмерного увеличения двух карточек', () => {
     const context = vm.createContext({ document: { readyState: 'loading', addEventListener() {} } });
     vm.runInContext(layoutSource, context);
-    const three = context.getNovelGridLayout(548, 16);
+    const three = measureGrid(context, 548);
     assert.equal(three.columns, 3);
-    assert.equal(three.cardWidth, 172);
-    assert.equal(three.columns * three.cardWidth + (three.columns - 1) * 16, 548);
-    const two = context.getNovelGridLayout(480, 16);
+    assert.equal(three.cardWidth, coverMax);
+    assert.ok(three.columns * three.cardWidth + (three.columns - 1) * 16 <= 548);
+    const two = measureGrid(context, 480);
     assert.equal(two.columns, 2);
-    assert.equal(two.cardWidth, 200);
+    assert.equal(two.cardWidth, coverMax);
     assert.ok(two.columns * two.cardWidth + (two.columns - 1) * 16 <= 480);
-    assert.equal(context.getNovelGridLayout(900, 16).cardWidth, 167.2);
+    assert.equal(measureGrid(context, 900).cardWidth, 167.2);
 });
 
 test('общая сетка сохраняет минимум две колонки и расширяется больше трёх', () => {
@@ -271,23 +280,23 @@ test('общая сетка сохраняет минимум две колон�
     vm.runInContext(layoutSource, context);
     for (const width of [120, 167, 205, 279, 320, 548, 900, 1600]) {
         for (const gap of [12, 16, 24]) {
-            const layout = context.getNovelGridLayout(width, gap);
+            const layout = measureGrid(context, width, gap);
             assert.ok(layout.columns >= 2);
             assert.ok(layout.cardWidth > 0);
             assert.ok(layout.columns * layout.cardWidth + (layout.columns - 1) * gap <= width + .001);
-            assert.ok(layout.cardWidth <= 200);
+            assert.ok(layout.cardWidth <= coverMax);
         }
     }
-    assert.equal(context.getNovelGridLayout(205, 16).columns, 2);
-    assert.equal(context.getNovelGridLayout(205, 16).cardWidth, 94.5);
-    assert.ok(context.getNovelGridLayout(1600, 16).columns > 3);
-    assert.equal(context.getNovelGridLayout(506, 16).cardWidth, 158);
+    assert.equal(measureGrid(context, 205).columns, 2);
+    assert.equal(measureGrid(context, 205).cardWidth, 94.5);
+    assert.ok(measureGrid(context, 1600).columns > 3);
+    assert.equal(measureGrid(context, 506).cardWidth, 158);
 });
 
 test('третья книга занимает место в области 494 px без пустой полосы справа', () => {
     const context = vm.createContext({ document: { readyState: 'loading', addEventListener() {} } });
     vm.runInContext(layoutSource, context);
-    const layout = context.getNovelGridLayout(494, 16);
+    const layout = measureGrid(context, 494);
     assert.equal(layout.columns, 3);
     assert.equal(layout.cardWidth, 154);
     assert.equal(layout.columns * layout.cardWidth + (layout.columns - 1) * 16, 494);
@@ -681,3 +690,72 @@ test('текст профиля скрыт на всём пути аватара
         assert.equal(h.button.attrs['aria-expanded'], String(expanded));
     }
 });
+
+
+const avatarUiSource = await readFile(new URL('./js/ui.js', import.meta.url), 'utf8');
+
+function avatarSettingsHarness() {
+    const values = new Map();
+    let image = null;
+    const status = {};
+    const placeholder = { hidden: false };
+    const button = {
+        innerHTML: '',
+        querySelector(selector) {
+            if (selector === 'img.header-avatar-image') return image;
+            if (selector === '[data-avatar-fallback]') return this.innerHTML.includes('data-avatar-fallback') ? {} : null;
+        },
+        replaceChildren(value) { this.innerHTML = ''; image = value; image.parentNode = this; }
+    };
+    const context = vm.createContext({
+        console: { log() {} },
+        STATE: { currentUser: { user_id: 19, username: 'Юлия Читатель' } },
+        document: {
+            addEventListener() {},
+            getElementById(id) {
+                return { 'profile-btn': button, 'avatar-fallback-status': status }[id] || null;
+            },
+            querySelector() { return placeholder; },
+            createElement(tag) {
+                return { tag, get innerHTML() { return this.textContent; }, addEventListener(_, callback) { this.onerror = callback; }, getAttribute(name) { return this[name]; } };
+            }
+        },
+        localStorage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
+        escapeHtml: String
+    });
+    vm.runInContext(avatarUiSource, context);
+    vm.runInContext(profileSource, context);
+    return { context, button, placeholder, status, values, image: () => image };
+}
+
+test('заглушка аватара переключается в настройках профиля и запоминается отдельно для аккаунта', () => {
+    const { context, button, placeholder, values } = avatarSettingsHarness();
+    assert.match(context.renderAvatarFallbackSetting(), /value="initials" checked/);
+    context.updateHeaderProfileAvatar();
+    assert.match(button.innerHTML, /data-avatar-fallback="initials"[^>]*>ЮЧ</);
+    context.setProfileAvatarFallbackMode('silhouette');
+    assert.equal(values.get('profile_19_avatar_fallback'), 'silhouette');
+    assert.match(button.innerHTML, /data-avatar-fallback="silhouette"/);
+    assert.match(placeholder.outerHTML, /#icon-avatar-silhouette/);
+    assert.match(context.renderAvatarFallbackSetting(), /value="silhouette" checked/);
+    context.setProfileAvatarFallbackMode('invalid');
+    assert.equal(context.getAvatarFallbackMode(), 'silhouette');
+    context.STATE.currentUser = { user_id: 20, username: 'Читатель' };
+    assert.equal(context.getAvatarFallbackMode(), 'initials');
+});
+
+test('переключение заглушки сохраняет фото и использует выбранный вариант при ошибке картинки', () => {
+    const { context, button, placeholder, image } = avatarSettingsHarness();
+    context.STATE.currentUser.avatar_url = '/avatar.png';
+    context.updateHeaderProfileAvatar();
+    const original = image();
+    assert.equal(original.src, '/avatar.png');
+    assert.match(context.renderProfileAvatarMarkup('/avatar.png'), /^<img.*?src="\/avatar.png".*?<span[^>]*hidden>/);
+    placeholder.hidden = true;
+    context.setProfileAvatarFallbackMode('silhouette');
+    assert.equal(image(), original);
+    assert.match(placeholder.outerHTML, /data-avatar-fallback="silhouette"[^>]* hidden>/);
+    original.onerror();
+    assert.match(button.innerHTML, /#icon-avatar-silhouette/);
+});
+

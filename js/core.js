@@ -16,6 +16,7 @@ const ROLE_THEMES = {
     default: {
         owner: 'Владелец',
         admin: 'Администратор',
+        moderator: 'Модератор',
         creator: 'Создатель',
         reader: 'Читатель'
     },

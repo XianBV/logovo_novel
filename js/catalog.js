@@ -78,6 +78,7 @@ async function renderCatalogPage(isSkeleton = false, params = {}, snapshot = nul
     }
 
     const linkedFacet = getLinkedCatalogFacet(params);
+    const linkedQuery = typeof params.q === 'string' ? params.q.trim().slice(0, 200) : '';
     if (snapshot) STATE.currentFilters = { ...snapshot.filters };
     setupAdvancedFilters(linkedFacet);
     if (snapshot) {
@@ -87,9 +88,9 @@ async function renderCatalogPage(isSkeleton = false, params = {}, snapshot = nul
         }
         updateTagMapSelectionFromState();
         setCatalogSearch(snapshot.input, snapshot.query);
-    } else if (linkedFacet || params.tag) {
+    } else if (linkedFacet || params.tag || Object.hasOwn(params, 'q')) {
         resetFilterControlsAndState();
-        setCatalogSearch('', '');
+        setCatalogSearch(linkedQuery, linkedQuery.toLocaleLowerCase('ru'));
         if (linkedFacet) document.getElementById(CATALOG_FACETS[linkedFacet.key][0]).value = linkedFacet.value;
         if (STATE.tags.some(tag => tag.name === params.tag)) {
             STATE.currentFilters.includeTags = [params.tag];
@@ -107,32 +108,19 @@ function setCatalogSearch(input, query) {
 }
 
 function renderSkeletonCard() {
-  const isListView = STATE.viewMode === 'list';
-    if (isListView) {
-        return `
-        <div class="novel-card skeleton-card list-view-card">
-            <div class="novel-cover">
-                <div class="skeleton skeleton-cover"></div>
-            </div>
+    const isListView = STATE.viewMode === 'list';
+    const card = `
+        <div class="novel-card skeleton-card ${isListView ? 'list-view-card' : 'grid-view-card'}" aria-hidden="true">
+            <div class="novel-cover skeleton"></div>
             <div class="novel-info">
-                <div class="skeleton skeleton-title"></div>
-                <div class="skeleton skeleton-text"></div>
-                <div class="skeleton skeleton-text short"></div>
+                <div class="novel-title">
+                    <span class="skeleton catalog-skeleton-line"></span>
+                    <span class="skeleton catalog-skeleton-line"></span>
+                </div>
+                ${isListView ? '<div class="novel-author"><span class="skeleton catalog-skeleton-line"></span></div><div class="novel-meta-line"><span class="skeleton catalog-skeleton-line"></span></div>' : ''}
             </div>
-        </div>
-        `;
-    }
-
-    return `
-        <div class="novel-card skeleton-card grid-view-card">
-            <div class="novel-cover">
-                <div class="skeleton skeleton-cover"></div>
-            </div>
-            <div class="novel-info">
-                <div class="skeleton skeleton-title"></div>
-            </div>
-        </div>
-    `;
+        </div>`;
+    return isListView ? card : `<div class="novel-card-link">${card}</div>`;
 }
 
 function showSkeletonCards(count = 12) {
@@ -140,6 +128,7 @@ function showSkeletonCards(count = 12) {
     if (!grid) return;
     
     grid.classList.toggle('list-view', STATE.viewMode === 'list');
+    grid.setAttribute('aria-busy', 'true');
     
     // Генерируем skeleton карточки
     const skeletons = Array(count).fill(null).map(() => renderSkeletonCard()).join('');
@@ -152,6 +141,7 @@ function renderNovelsGrid(novels) {
     const novelsCount = document.getElementById('novels-count');
     
     if (!grid) return;
+    grid.removeAttribute('aria-busy');
     
     // Обновляем статистику
     const filterResult = document.getElementById('catalog-filter-result');
@@ -253,7 +243,8 @@ function renderNovelCard(novel) {
         ${overlay ? `<div class="novel-card-overlay">${overlay}</div>` : ''}
         ${isListView ? '' : statusBadge}
         <div class="novel-cover">
-            ${novel.cover_url ? `<img src="${attribute(novel.cover_url)}" alt="${attribute(novel.title)}" loading="lazy">` : '<div class="no-cover">📚</div>'}
+            ${novel.cover_url ? `<img src="${attribute(novel.cover_url)}" alt="" loading="lazy" onerror="handleCoverError(this)" onload="handleCoverLoad(this)">` : ''}
+            ${renderNovelCoverPlaceholder({ hidden: Boolean(novel.cover_url) })}
             ${language ? `<span class="novel-language" title="${catalogAttribute(language)}">${languageBadge}</span>` : ''}
         </div>`;
     if (!isListView) {

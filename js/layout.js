@@ -1,15 +1,8 @@
 /* Единый комфортный диапазон всех книжных сеток; на узких экранах остаются две колонки. */
-const NOVEL_GRID_CARD_SIZE = Object.freeze({ min: 150, max: 200 });
+const NOVEL_GRID_MIN_CARD_WIDTH = 150;
 
-function getNovelGridColumnCount(width, gap = 16, cardWidth = NOVEL_GRID_CARD_SIZE.min) {
+function getNovelGridColumnCount(width, gap = 16, cardWidth = NOVEL_GRID_MIN_CARD_WIDTH) {
     return Math.max(2, Math.floor((width + gap) / (cardWidth + gap)));
-}
-
-// Одна схема для каталога, полок и созданных новелл: минимум две колонки,
-// дополнительные появляются по ширине области. Последний ряд остаётся слева.
-function getNovelGridLayout(width, gap = 16) {
-    const columns = getNovelGridColumnCount(width, gap);
-    return { columns, cardWidth: Math.min(NOVEL_GRID_CARD_SIZE.max, (width - gap * (columns - 1)) / columns) };
 }
 
 function setupNovelGridSizing() {
@@ -22,10 +15,9 @@ function setupNovelGridSizing() {
         const width = grid.clientWidth;
         if (!width) return;
         const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
-        const layout = getNovelGridLayout(width, gap);
-        const template = `repeat(${layout.columns}, minmax(0, ${NOVEL_GRID_CARD_SIZE.max}px))`;
-        if (grid.style.getPropertyValue('--novel-grid-template') !== template) {
-            grid.style.setProperty('--novel-grid-template', template);
+        const columns = String(getNovelGridColumnCount(width, gap));
+        if (grid.style.getPropertyValue('--novel-grid-columns') !== columns) {
+            grid.style.setProperty('--novel-grid-columns', columns);
         }
     };
     const resizeObserver = new ResizeObserver(entries => entries.forEach(entry => update(entry.target)));
@@ -51,3 +43,16 @@ function setupNovelGridSizing() {
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setupNovelGridSizing, { once: true });
 else setupNovelGridSizing();
+
+function setupPageScrollbar() {
+    const root = document.documentElement;
+    let idleTimer;
+    function showThumb() {
+        root.classList.add('page-scrolling');
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => root.classList.remove('page-scrolling'), 800);
+    }
+    document.addEventListener('scroll', showThumb, { passive: true });
+    document.body.addEventListener('scroll', showThumb, { passive: true });
+}
+

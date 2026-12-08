@@ -64,7 +64,9 @@ function adminAttentionEntries(errors = [], submissions = []) {
         })),
         ...submissions.map(submission => ({
             id: submission.submission_id, title: submission.title || 'Заявка',
-            date: submission.created_at, kind: 'submission', label: 'Заявка на проверку'
+            date: submission.payload?.messages?.at(-1)?.at || submission.created_at,
+            kind: 'submission',
+            label: submission.payload?.messages?.at(-1)?.action === 'reply' ? 'Есть ответ на уточнение' : 'Заявка на проверку'
         }))
     ].sort((a, b) => (new Date(b.date).getTime() || 0) - (new Date(a.date).getTime() || 0)
         || a.kind.localeCompare(b.kind) || String(a.id).localeCompare(String(b.id), 'ru', { numeric: true }))
@@ -83,7 +85,6 @@ function renderAdminOverview(dashboard, submissions, panels = { calendar: true, 
     const errors = dashboard?.errorNovels || [];
     const attention = adminAttentionEntries(errors, submissions || []);
     return `<div class="admin-overview">
-        <h2>Обзор</h2>
         <div class="${panels.calendar ? 'admin-console' : ''}">
             ${panels.calendar ? '<section class="admin-calendar admin-overview-card" data-admin-calendar></section>' : ''}
             <div class="admin-console-side">
@@ -92,7 +93,7 @@ function renderAdminOverview(dashboard, submissions, panels = { calendar: true, 
                     ${panels.submissions || panels.errors ? `<div class="admin-queue">${panels.submissions ? `<button type="button" class="admin-overview-shortcut" data-admin-jump="submissions">
                         ${renderUiIcon('comment')} Заявки <span>${submissions?.length ?? '—'}</span>
                     </button>` : ''}
-                    ${panels.errors ? '<button type="button" class="admin-overview-shortcut" data-admin-jump="errors">Все ошибки ↗</button>' : ''}</div>` : ''}
+                    ${panels.errors ? `<button type="button" class="admin-overview-shortcut" data-admin-jump="errors">${renderUiIcon('file-text')} Все ошибки</button>` : ''}</div>` : ''}
                     <div class="admin-queue-list">
                         ${attention.length ? `<ul>${attention.map(adminAttentionMarkup).join('')}</ul>`
                             : `<p class="admin-overview-empty">${dashboard ? 'Новых задач нет.' : 'Не удалось загрузить задачи.'}</p>`}
@@ -106,15 +107,15 @@ function renderAdminOverview(dashboard, submissions, panels = { calendar: true, 
         </div>
         <div class="admin-overview-columns">
             <section class="admin-overview-card admin-statistics-card">
-                <h3>${renderUiIcon('library')} Краткая статистика${Object.values(dashboard?.stats?.last7Days || {}).some(Number.isSafeInteger) ? '<small>За 7 дней</small>' : ''}</h3>
+                <h3>${renderUiIcon('chart-bars')} Краткая статистика${Object.values(dashboard?.stats?.last7Days || {}).some(Number.isSafeInteger) ? '<small>За 7 дней</small>' : ''}</h3>
                 ${adminLibraryMetrics(dashboard?.stats, true)}
                 ${panels.statistics ? '<div class="admin-queue"><button type="button" class="admin-overview-shortcut" data-admin-jump="library-stats">Статистика ↗</button></div>' : ''}
             </section>
             <section class="admin-overview-card">
                 <h3>${renderUiIcon('archive')} Ресурсы</h3>
+                ${panels.errors ? '<section class="admin-drive-resource" data-admin-drive-resource tabindex="-1" aria-label="Google Диск"></section>' : ''}
                 <dl class="admin-resource-list">
                     <div><dt>База данных</dt><dd>—</dd></div>
-                    <div><dt>Google Диск</dt><dd>—</dd></div>
                     <div><dt>Лимит писем</dt><dd>—</dd></div>
                 </dl>
                 <p class="admin-overview-empty">Показатели пока не подключены.</p>
@@ -472,29 +473,202 @@ function setupAdminCalendar(root) {
     void loadMonth();
 }
 
+function adminRuntimeIncidentMarkup(incident) {
+    const names = {
+        GOOGLE_REAUTH_REQUIRED: 'Google Диск требует повторного подключения',
+        GOOGLE_TOKEN_FAILED: 'Google не выдал токен доступа', GOOGLE_API_FAILED: 'Сбой запроса к Google',
+        CHAPTER_FILE_MISSING: 'У главы отсутствует файл', DATABASE_REQUEST_FAILED: 'Сбой запроса к базе данных',
+        DATABASE_UNAVAILABLE: 'База данных не отвечает', RENDER_FAILED: 'Ошибка в интерфейсе',
+        NETWORK_FAILED: 'Браузер потерял связь с сервером', REQUEST_TIMED_OUT: 'Истекло время ожидания ответа',
+        INVALID_RESPONSE: 'Браузер получил некорректный ответ'
+    };
+    const services = { google: 'Google', database: 'База данных', api: 'API сайта', browser: 'Браузер' };
+    const date = new Date(incident.detected_at);
+    const fields = [
+        ['Номер сбоя', incident.id], ['Операция', incident.operation], ['Код', incident.code],
+        ['HTTP сайта', incident.status || null], ['HTTP внешнего сервиса', incident.upstream_status],
+        ['Новелла / глава', incident.subject], ['Место в коде', incident.location]
+    ];
+    return `<li><details class="admin-runtime-incident"><summary>
+        <span><strong>${names[incident.code] || 'Ошибка при выполнении запроса'}</strong>
+        <small>${services[incident.source] || 'Сайт'} · ${escapeHtml(incident.operation || '')}</small></span>
+        <time datetime="${date.toISOString()}">${date.toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}</time>
+        ${renderUiIcon('chevron-down')}</summary>
+        <dl>${fields.filter(([, value]) => value != null).map(([label, value]) =>
+            `<dt>${label}</dt><dd>${escapeHtml(String(value))}</dd>`).join('')}</dl></details></li>`;
+}
+
+function formatDriveCountdown(remaining) {
+    const minutes = Math.floor(remaining / 60000);
+    if (minutes < 1) return 'меньше минуты';
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    const parts = [days && `${days} дн.`, hours && `${hours} ч.`];
+    if (!days && minutes % 60) parts.push(`${minutes % 60} мин.`);
+    return parts.filter(Boolean).join(' ');
+}
+
+function setupAdminDriveConnection(warning, resource) {
+    const url = new URL(window.location.href);
+    const callback = url.searchParams.get('drive');
+    if (callback) {
+        url.searchParams.delete('drive');
+        const route = readPageRoute(url.searchParams);
+        history.replaceState({ ...history.state, ...route }, '', url);
+    }
+    warning.innerHTML = `<div class="admin-drive-notice">${renderUiIcon('warning')}<p role="status" data-drive-warning-text></p></div>
+        ${resource ? '<button type="button" class="admin-overview-shortcut" data-drive-open>К подключению</button>' : ''}`;
+    if (resource) resource.innerHTML = `<div class="admin-drive-text"><h4>${renderUiIcon('link')} Google Диск</h4>
+        <p data-drive-status></p><p data-drive-expiry hidden><span>До</span> <time></time></p>
+        <p data-drive-owner hidden>Продление доступа доступно владельцу сайта.</p>
+        <p data-drive-message role="status" hidden></p></div>
+        <div class="admin-drive-actions"><button type="button" class="admin-overview-shortcut" data-drive-renew hidden></button>
+        <a class="admin-overview-shortcut" data-drive-local href="http://127.0.0.1:3000/?page=admin&amp;section=stats&amp;resource=drive" hidden>Открыть локальную админку</a>
+        <button type="button" class="admin-overview-shortcut" data-drive-recheck aria-label="Проверить подключение">${renderUiIcon('refresh')} Проверить</button></div>`;
+    const notice = warning.querySelector('[data-drive-warning-text]');
+    const text = resource?.querySelector('[data-drive-status]');
+    const expiry = resource?.querySelector('[data-drive-expiry]');
+    const expiryLabel = expiry?.querySelector('span');
+    const expiryTime = expiry?.querySelector('time');
+    const message = resource?.querySelector('[data-drive-message]');
+    const ownerNote = resource?.querySelector('[data-drive-owner]');
+    const renew = resource?.querySelector('[data-drive-renew]');
+    const localLink = resource?.querySelector('[data-drive-local]');
+    const recheck = resource?.querySelector('[data-drive-recheck]');
+    let data;
+    let checking = false;
+    let checkedAt = 0;
+    let statusError = '';
+    function update() {
+        if (!data) return;
+        const healthy = data.state === 'connected';
+        const remaining = Number.isFinite(data.expiresAt) ? data.expiresAt - Date.now() : null;
+        const states = {
+            reconnect: 'Нужно восстановить доступ к Google Диску.',
+            'not-connected': 'Диск ещё не подключён.',
+            unavailable: 'Диск сейчас не отвечает. Проверьте подключение позже.'
+        };
+        const alert = !healthy ? (states[data.state] || states.unavailable)
+            : remaining !== null && remaining <= 86400000 ? (remaining <= 0
+                ? 'Срок разрешения для Google Диска подошёл к концу.' : 'Доступ к Google Диску пора продлить.') : '';
+        if (notice.textContent !== alert) notice.textContent = alert;
+        warning.hidden = !alert;
+        if (!resource) return;
+        if (statusError) text.textContent = statusError;
+        else if (!healthy) text.textContent = states[data.state] || states.unavailable;
+        else if (remaining === null) text.textContent = data.mode === 'testing' ? 'Диск подключён. Дата последнего подтверждения неизвестна.' : 'Диск подключён.';
+        else if (remaining <= 0) text.textContent = `${data.estimatedExpiry ? 'Расчётный срок' : 'Срок разрешения'} истёк. Можно продлить доступ сейчас.`;
+        else text.textContent = `Осталось ${formatDriveCountdown(remaining)}`;
+        renew.textContent = healthy ? 'Продлить доступ' : data.state === 'not-connected' ? 'Подключить Диск' : 'Восстановить доступ';
+        renew.hidden = !data.canReconnect;
+        ownerNote.hidden = data.canManage;
+        localLink.hidden = !data.canManage || data.canReconnect || (IS_LOCAL_SITE && window.location.port === '3000');
+        expiry.hidden = Boolean(statusError) || !healthy || remaining === null || remaining <= 0;
+        if (!expiry.hidden) {
+            const deadline = new Date(data.expiresAt);
+            expiryLabel.textContent = data.estimatedExpiry ? 'Ориентировочно до' : 'До';
+            expiryTime.dateTime = deadline.toISOString();
+            expiryTime.textContent = deadline.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+        }
+    }
+    async function load(manual = false) {
+        if (checking) return;
+        checking = true;
+        checkedAt = Date.now();
+        if (resource) {
+            recheck.disabled = true;
+            if (!data) text.textContent = 'Проверяем подключение…';
+            if (manual) {
+                message.textContent = 'Проверяем подключение…';
+                message.hidden = false;
+            }
+        }
+        try {
+            const result = await apiRequest('getAdminDriveConnection', {}, true);
+            if (!warning.isConnected) return;
+            if (!result.success) throw new Error(result.error);
+            data = result;
+            statusError = '';
+            update();
+            if (manual) message.textContent = data.state === 'connected' ? 'Доступ к папке библиотеки подтверждён.' : '';
+        } catch (error) {
+            statusError = error.status === 400 || error.status === 404
+                ? (IS_LOCAL_SITE ? 'Эта версия API ещё не поддерживает проверку. Перезапустите локальный сервер сайта.' : 'Проверка подключения появится после обновления API.')
+                : 'Не удалось проверить подключение к Диску.';
+            if (resource) {
+                text.textContent = statusError;
+                expiry.hidden = true;
+                if (manual) message.textContent = '';
+            }
+        } finally {
+            checking = false;
+            if (manual) message.hidden = !message.textContent;
+            if (recheck) recheck.disabled = false;
+        }
+    }
+    if (message && (callback === 'connected' || callback === 'failed')) {
+        message.textContent = callback === 'connected' ? 'Доступ подтверждён. Новое разрешение сохранено локально.' : 'Обновление не завершено. Прежние настройки сохранены.';
+        message.hidden = false;
+    }
+    renew?.addEventListener('click', async () => {
+        renew.disabled = true;
+        try {
+            await requestGoogleDriveReconnect();
+        } catch {
+            message.textContent = 'Не удалось открыть подключение Google. Попробуйте ещё раз.';
+            message.hidden = false;
+            renew.disabled = false;
+        }
+    });
+    recheck?.addEventListener('click', () => void load(true));
+    const timer = setInterval(() => {
+        if (!warning.isConnected) clearInterval(timer);
+        else if (!document.hidden && Date.now() - checkedAt >= 5 * 60000) void load();
+        else if (data && !checking) update();
+    }, 30000);
+    void load();
+}
+
 function setupAdminErrors(root) {
-    root.innerHTML = '<h2>Ошибки</h2><div class="admin-overview-card" data-admin-errors></div>';
+    root.innerHTML = `<section class="admin-overview-card" data-admin-reading-errors>
+        <div class="admin-runtime-header"><h3>Сбои сайта</h3>
+            <button type="button" class="admin-overview-shortcut" data-refresh-errors>${renderUiIcon('refresh')} Обновить</button></div>
+        <div data-runtime-incident-list aria-live="polite"></div></section>
+        <div class="admin-overview-card" data-admin-errors></div>`;
     const output = root.querySelector('[data-admin-errors]');
+    const reading = root.querySelector('[data-runtime-incident-list]');
+    const refresh = root.querySelector('[data-refresh-errors]');
     async function load(offset) {
         output.setAttribute('aria-busy', 'true');
+        refresh.disabled = true;
         try {
             const result = await apiRequest('getAdminErrors', { offset }, true);
             if (!root.isConnected) return;
             if (!result.success) throw new Error(result.error);
-            output.innerHTML = `${result.items.length ? `<ul>${result.items.map(adminErrorMarkup).join('')}</ul>` : '<p class="admin-overview-empty">Активных ошибок нет.</p>'}
+            if (!offset) {
+                const entries = result.incidents;
+                const rows = Array.isArray(entries) ? entries.filter(item => Number.isFinite(Date.parse(item.detected_at))) : [];
+                const message = entries === undefined ? (IS_LOCAL_SITE ? 'Локальный сервер запущен со старым API. Перезапустите сервер сайта, затем обновите страницу.' : 'Эта версия API ещё не поддерживает журнал сбоев.') :
+                    entries === null ? 'Не удалось открыть журнал. Проверьте подключение и миграции API.' : 'Сбоев пока нет.';
+                reading.innerHTML = rows.length ? `<ul>${rows.map(adminRuntimeIncidentMarkup).join('')}</ul>` : `<p class="admin-overview-empty">${message}</p>`;
+            }
+            output.innerHTML = `<h3>Создание новелл</h3>${result.items.length ? `<ul>${result.items.map(adminErrorMarkup).join('')}</ul>` : '<p class="admin-overview-empty">Ошибок создания новелл нет.</p>'}
                 ${offset || result.hasMore ? `<div class="admin-queue">
                     ${offset ? `<button type="button" class="admin-overview-shortcut" data-error-offset="${offset - 20}">Назад</button>` : ''}
                     ${result.hasMore ? `<button type="button" class="admin-overview-shortcut" data-error-offset="${offset + 20}">Дальше</button>` : ''}
                 </div>` : ''}`;
         } catch {
+            if (!offset) reading.innerHTML = '<p class="admin-overview-empty">Не удалось загрузить журнал. Попробуйте обновить.</p>';
             output.innerHTML = '<p class="admin-overview-empty">Не удалось загрузить ошибки.</p>';
         } finally {
             output.removeAttribute('aria-busy');
+            refresh.disabled = false;
         }
     }
     output.addEventListener('click', event => {
         const button = event.target.closest('[data-error-offset]');
         if (button && !output.hasAttribute('aria-busy')) void load(Number(button.dataset.errorOffset));
     });
+    refresh.addEventListener('click', () => void load(0));
     void load(0);
 }

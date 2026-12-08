@@ -192,7 +192,7 @@ function renderNovelEditorDetails(novel) {
             <div id="alt-titles-container" class="tags-container"></div>
             <input type="hidden" id="novel-alt-titles" name="alt_titles" value="${catalogAttribute(getNovelAlternateTitles(novel.alt_titles).join(' | '))}">
         </div>
-        <div class="form-group novel-editor-description">
+        <div class="form-group novel-editor-description" data-novel-reference="${catalogAttribute(novel.slug || novel.novel_id || '')}" data-language="${catalogAttribute(novel.language || '')}">
             <div class="novel-editor-description-header">
                 <label for="novel-description">Описание</label>
                 <div class="novel-editor-description-modes" role="group" aria-label="Режим описания">
@@ -212,19 +212,42 @@ function renderNovelEditorDetails(novel) {
                         <button type="button" class="ql-italic" aria-label="Курсив" title="Курсив"><em>I</em></button>
                         <button type="button" class="ql-descriptionDivider" aria-label="Разделитель" title="Разделитель"><span aria-hidden="true"></span></button>
                     </div>
-                    <button type="button" class="novel-description-term-tool" data-description-term aria-label="Термин глоссария" aria-haspopup="dialog" aria-expanded="false" aria-controls="novel-description-terms" title="Термин глоссария" disabled>${renderUiIcon('dictionary')}</button>
+                    <button type="button" class="novel-description-term-tool" data-description-term aria-haspopup="dialog" aria-controls="novel-description-terms">${renderUiIcon('dictionary')}<span>Глоссарий</span></button>
                 </div>
-                <div class="glossary-flyout novel-description-term-picker" id="novel-description-terms" role="dialog" aria-label="Выбор термина" data-description-terms hidden>
-                    <div class="description-glossary-heading">
-                        <p class="novel-description-selection" data-description-selection></p>
-                        <button type="button" data-close-picker aria-label="Закрыть список терминов">${renderUiIcon('close')}</button>
+                <dialog class="editor-glossary-dialog" id="novel-description-terms" aria-labelledby="editor-glossary-title" data-description-terms>
+                    <div class="editor-glossary-head"><h2 id="editor-glossary-title">Выбор термина</h2>
+                        <button type="button" class="editor-icon-button" data-close-picker aria-label="Закрыть">${renderUiIcon('close')}</button></div>
+                    <p data-description-selection></p>
+                    <div data-term-lookup>
+                        <div class="editor-term-search">${renderUiIcon('search')}
+                            <input type="search" placeholder="Найти термин" aria-label="Найти термин" autocomplete="off">
+                            <button type="button" class="editor-icon-button" data-clear-search aria-label="Очистить поиск" hidden>${renderUiIcon('close')}</button>
+                        </div>
+                        <div class="term-picker-book">
+                            <div class="novel-description-term-results" data-term-results aria-label="Найденные статьи"></div>
+                            <section class="term-picker-article" data-term-article hidden>
+                                <h3 data-article-title></h3><small data-article-source></small><p data-article-definition></p>
+                                <button type="button" class="btn btn-primary btn-sm" data-bind-term>Привязать к слову</button>
+                            </section>
+                        </div>
+                        <p data-term-status role="status"></p>
+                        <button type="button" class="btn btn-ghost btn-sm" data-retry-terms hidden>Повторить загрузку</button>
+                        <button type="button" class="btn btn-ghost btn-sm" data-remove-term hidden>Убрать привязку</button>
+                        <div class="editor-term-actions"><button type="button" class="btn btn-secondary" data-new-term>Добавить термин</button>
+                            </div>
                     </div>
-                    <input type="search" class="form-input" placeholder="Название или оригинал" aria-label="Поиск в общем глоссарии" autocomplete="off">
-                    <div class="novel-description-term-results" data-term-results role="group" aria-label="Термины общего глоссария"></div>
-                    <p data-term-status role="status"></p>
-                    ${renderGlossaryLoading()}
-                    <button type="button" class="btn btn-ghost btn-sm" data-remove-term hidden>Убрать пояснение</button>
-                </div>
+                    <div data-term-compose hidden>
+                        <label>Куда добавить<span class="term-target-select"><select class="form-input" data-term-target>
+                            <option value="novel">В глоссарий новеллы</option>
+                            <option value="common">В общий глоссарий</option></select>${renderUiIcon('chevron-down')}</span></label>
+                        <small data-target-note></small>
+                        <label>Название<input class="form-input" maxlength="160" autocomplete="off" data-new-name></label>
+                        <label>Пояснение<textarea class="form-textarea" maxlength="3000" rows="3" data-new-definition></textarea></label>
+                        <p data-compose-status role="status"></p><div data-similar></div>
+                        <div class="editor-term-actions"><button type="button" class="btn btn-ghost" data-term-back>К поиску</button>
+                            <button type="button" class="btn btn-primary" data-send-term></button></div>
+                    </div>
+                </dialog>
                 <div data-rich-description hidden></div>
                 <textarea id="novel-description" class="form-textarea" rows="9" placeholder="Описание сюжета" readonly>${escapeHtml(window.NovelDescription.novelDescriptionText(novel.description))}</textarea>
             </div>
@@ -266,7 +289,7 @@ function loadNovelDescriptionEngine() {
                     node.dataset.glossaryTerm = id;
                     return node;
                 }
-                static formats(node) { return window.NovelDescription.descriptionTermId(node.dataset.glossaryTerm) || undefined; }
+                static formats(node) { return window.NovelDescription.descriptionTermReference(node.dataset.glossaryTerm) || undefined; }
             }
             Quill.register({ 'formats/descriptionDivider': DescriptionDivider, 'formats/descriptionTerm': DescriptionTerm });
             resolve(Quill);
@@ -299,6 +322,7 @@ async function setupNovelEditorDescription(container) {
             if (showingPreview) {
                 preview.style.minHeight = `${source.getBoundingClientRect().height}px`;
                 preview.innerHTML = renderNovelDescription(stored.value) || '<p>Описание пока не добавлено.</p>';
+                resolveDescriptionRequests(preview);
             }
             source.hidden = showingPreview;
             preview.hidden = !showingPreview;
@@ -362,7 +386,7 @@ async function setupNovelEditorDescription(container) {
             else quill.history.undo();
         }, true);
         setupNovelDescriptionTerms(editor, quill);
-        setupDescriptionGlossaryLinks(preview);
+        setupDescriptionGlossaryLinks(preview, editor.dataset.novelReference);
         editor.querySelector('label').addEventListener('click', () => {
             if (!source.hidden) quill.focus();
         });
@@ -392,77 +416,180 @@ function setupNovelDescriptionTerms(editor, quill) {
     const search = picker.querySelector('input');
     const results = picker.querySelector('[data-term-results]');
     const status = picker.querySelector('[data-term-status]');
-    const loading = picker.querySelector('[data-glossary-loading]');
-    const selectionLabel = picker.querySelector('[data-description-selection]');
-    const remove = picker.querySelector('[data-remove-term]');
+    const find = selector => picker.querySelector(selector);
+    const selectionLabel = find('[data-description-selection]');
+    const remove = find('[data-remove-term]');
+    const clear = find('[data-clear-search]');
+    const lookup = find('[data-term-lookup]');
+    const compose = find('[data-term-compose]');
+    const target = find('[data-term-target]');
+    const title = find('[data-new-name]');
+    const definition = find('[data-new-definition]');
+    const send = find('[data-send-term]');
+    const feedback = find('[data-compose-status]');
+    const similar = find('[data-similar]');
+    const novel = editor.dataset.novelReference;
+    const direct = hasUserPermission('manage_common_glossary');
+    const canUseCommon = direct || hasUserPermission('submit_glossary', Boolean(STATE.currentUser?.user_id != null));
+    const addTerm = find('[data-new-term]');
+    target.options[1].disabled = !canUseCommon;
     let selection = null;
-    let terms = null;
-    let dismiss;
+    let terms = [];
+    let localAllowed = false;
+    let lookupVersion = 0;
+    let failed = [];
+    let chosen;
+    let busy = false;
+    let draftId;
+    let confirmed = [];
 
     quill.on('editor-change', (event, range) => {
-        if (event !== 'selection-change' || !range) return;
-        dismiss?.();
-        selection = range;
-        trigger.disabled = !range.length;
+        if (!picker.open && event === 'selection-change' && range) selection = { ...range };
     });
-
+    const apply = value => {
+        if (selection?.length) runNovelDescriptionEdit(quill, () =>
+            quill.formatText(selection.index, selection.length, 'descriptionTerm', value, 'user'));
+        picker.close();
+    };
     const renderTerms = () => {
-        const query = glossarySearchKey(search.value);
-        const matches = (terms || []).filter(term => glossaryTermMatches(term, query));
-        results.innerHTML = matches.map(term => `<button type="button" data-term-id="${catalogAttribute(term.term_id)}">
-            ${renderGlossaryTermHeading(term)}${term.alt_names ? `<small>${escapeHtml(term.alt_names)}</small>` : ''}
-        </button>`).join('');
-        status.textContent = matches.length ? '' : (terms?.length ? 'Термины не найдены.' : 'В общем глоссарии пока нет терминов.');
+        clear.hidden = !search.value;
+        const key = glossarySearchKey(search.value);
+        const matches = terms.map(term => ({ term, rank: key ? glossaryMatchRank(term, key) : 0 }))
+            .filter(item => item.rank >= 0 && item.rank < 3).sort((a,b) => a.rank - b.rank);
+        chosen = matches.find(({ term }) => term.ref === chosen?.ref)?.term || matches[0]?.term;
+        results.innerHTML = matches.map(({term}) => `<button type="button" data-term-id="${catalogAttribute(term.ref)}" aria-pressed="${term.ref === chosen?.ref}">
+            <span class="description-term-result-title">${renderGlossaryTermHeading(term)}</span>
+            <small>${term.local ? 'В новелле' : 'Общий'}</small></button>`).join('');
+        showArticle();
+        find('[data-retry-terms]').hidden = !failed.length;
+        status.textContent = [matches.length ? '' : (key ? 'Совпадений нет.' : 'Терминов пока нет.'), ...failed].filter(Boolean).join(' ');
     };
-    const applyTerm = value => {
-        if (!selection?.length) return;
-        const { index, length } = selection;
-        runNovelDescriptionEdit(quill, () => quill.formatText(index, length, 'descriptionTerm', value, 'user'));
-        dismiss?.(true);
-    };
+    function showArticle() {
+        find('[data-term-article]').hidden = !chosen;
+        if (!chosen) return;
+        find('[data-article-title]').textContent = chosen.term;
+        find('[data-article-source]').textContent = [chosen.local ? 'Глоссарий новеллы' : 'Общий глоссарий', chosen.original_language].filter(Boolean).join(' · ');
+        find('[data-article-definition]').textContent = chosen.definition;
+        find('[data-bind-term]').hidden = !selection?.length;
+    }
+    function updateTarget() {
+        const proposed = target.value === 'common' && !direct;
+        send.textContent = proposed ? 'Отправить заявку' : (selection?.length ? 'Создать и привязать' : 'Создать термин');
+        const notes = [];
+        if (!novel) notes.push('Глоссарий новеллы появится после первого сохранения.');
+        if (proposed) notes.push(selection?.length
+            ? 'После одобрения слово в сохранённом описании получит пояснение автоматически.'
+            : 'Решение придёт в уведомления на сайте.');
+        find('[data-target-note]').textContent = notes.join(' ');
+    }
+    const resetDuplicates = () => { confirmed = []; similar.replaceChildren(); };
     trigger.addEventListener('mousedown', event => event.preventDefault());
-    trigger.addEventListener('click', async () => {
-        if (dismiss) return dismiss(true);
-        if (!selection?.length) return;
-        const { index, length } = selection;
-        selectionLabel.textContent = quill.getText(index, length).trim();
-        remove.hidden = !quill.getContents(index, length).ops.some(op => op.attributes?.descriptionTerm);
-        search.value = '';
-        dismiss = openGlossaryFlyout(picker, trigger, restoreFocus => {
-            dismiss = null;
-            if (restoreFocus) quill.setSelection(index, length, 'silent');
-        }, true);
-        if (!dismiss) return;
-        search.focus({ preventScroll: true });
-        if (terms) {
+    trigger.addEventListener('click', openPicker);
+    find('[data-retry-terms]').onclick = () => openPicker(true);
+    async function openPicker(retry) {
+        if (picker.open && retry !== true) return;
+        const selected = selection?.length ? quill.getText(selection.index, selection.length).trim().replace(/\s+/g,' ') : '';
+        selectionLabel.textContent = selected ? `Пояснение для «${selected}»` : 'Чтобы привязать пояснение, выделите слово в описании.';
+        remove.hidden = !selection?.length || !quill.getContents(selection.index, selection.length).ops.some(op => op.attributes?.descriptionTerm);
+        lookup.hidden = false;
+        compose.hidden = true;
+        if (retry !== true) search.value = selected;
+        find('[data-retry-terms]').hidden = true;
+        clear.hidden = !search.value;
+        results.replaceChildren();
+        status.textContent = 'Ищем термины…';
+        const version = ++lookupVersion;
+        terms = []; failed = []; chosen = null; showArticle(); localAllowed = false;
+        addTerm.hidden = !canUseCommon;
+        if (!picker.open) picker.showModal();
+        search.focus(); search.select();
+        const load = async (local) => {
+            try {
+                const response = local ? await apiRequest('getNovelGlossary', { id: novel }, true) : await apiRequest('getCommonGlossary', {}, true);
+                if (version !== lookupVersion) return;
+                if (!response.success) throw new Error(response.error || 'Ошибка загрузки');
+                if (local) {
+                    localAllowed = response.can_add_terms;
+                    target.options[0].disabled = !localAllowed;
+                    addTerm.hidden = !localAllowed && !canUseCommon;
+                }
+                terms.push(...response.terms.map(term => ({ ...term, local, ref: local ? 'novel:' + term.term_id : String(term.term_id) })));
+            } catch (error) {
+                if (version !== lookupVersion) return;
+                const reconnect = local && error.message?.includes('повторного подключения');
+                failed.push(reconnect ? 'Глоссарий новеллы недоступен до повторного подключения Google Диска владельцем сайта.'
+                    : (local ? 'Не удалось загрузить глоссарий новеллы.' : 'Не удалось загрузить общий глоссарий.'));
+            }
             renderTerms();
-            return;
-        }
-        status.textContent = '';
-        loading.hidden = false;
-        try {
-            const response = await apiRequest('getCommonGlossary');
-            if (!response.success) throw new Error(response.error);
-            terms = response.terms || [];
-            if (!picker.hidden) renderTerms();
-        } catch {
-            status.textContent = 'Не удалось загрузить глоссарий. Откройте список ещё раз.';
-        } finally {
-            loading.hidden = true;
-        }
+        };
+        await Promise.all([load(false), ...(novel ? [load(true)] : [])]);
+    }
+    picker.addEventListener('click', event => { if (!busy) closeDialogOnBackdrop(event); });
+    picker.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    picker.addEventListener('close', () => {
+        lookupVersion++;
+        if (selection) quill.setSelection(selection.index, selection.length, 'silent');
     });
-    search.addEventListener('input', () => { if (terms) renderTerms(); });
-    results.addEventListener('click', event => {
-        const button = event.target.closest('[data-term-id]');
-        if (button) applyTerm(button.dataset.termId);
-    });
-    search.addEventListener('keydown', event => {
-        if (event.key !== 'Enter') return;
+    find('[data-close-picker]').onclick = () => { if (!busy) picker.close(); };
+    clear.onclick = () => { search.value = ''; renderTerms(); search.focus(); };
+    search.oninput = renderTerms;
+    picker.addEventListener('keydown', event => {
+        if (event.isComposing || event.key !== 'Enter' || !event.target.matches('input')) return;
         event.preventDefault();
-        results.querySelector('button')?.click();
+        if (event.target === search && results.childElementCount === 1) results.firstElementChild.click();
     });
-    remove.addEventListener('click', () => applyTerm(false));
-    picker.querySelector('[data-close-picker]').addEventListener('click', () => dismiss?.(true));
+    results.onclick = event => {
+        const button = event.target.closest('[data-term-id]');
+        if (!button) return;
+        chosen = terms.find(term => term.ref === button.dataset.termId);
+        for (const entry of results.children) entry.setAttribute('aria-pressed', String(entry === button));
+        showArticle();
+    };
+    find('[data-bind-term]').onclick = () => { if (chosen && selection?.length) apply(chosen.ref); };
+    remove.onclick = () => apply(false);
+    addTerm.onclick = () => {
+        lookup.hidden = true; compose.hidden = false;
+        target.options[0].disabled = !localAllowed;
+        target.value = localAllowed ? 'novel' : 'common';
+        draftId = crypto.randomUUID();
+        title.value = search.value.trim(); definition.value = ''; feedback.textContent = '';
+        resetDuplicates(); updateTarget(); title.focus();
+    };
+    target.onchange = () => { resetDuplicates(); updateTarget(); };
+    title.oninput = () => { resetDuplicates(); updateTarget(); };
+    find('[data-term-back]').onclick = () => { compose.hidden = true; lookup.hidden = false; search.focus(); };
+    send.onclick = async () => {
+        if (busy) return;
+        if (!title.value.trim() || !definition.value.trim()) {
+            feedback.textContent = 'Заполните название и пояснение.';
+            (title.value.trim() ? definition : title).focus(); return;
+        }
+        busy = true;
+        const controls = [...compose.querySelectorAll('input,select,textarea,button')];
+        controls.forEach(control => { control.disabled = true; });
+        const local = target.value === 'novel';
+        const proposed = !local && !direct;
+        feedback.textContent = proposed ? 'Отправляем заявку…' : 'Сохраняем термин…';
+        try {
+            const action = local ? 'addNovelGlossaryTerm' : proposed ? 'submitGlossaryRequest' : 'saveCommonGlossaryTerm';
+            const data = { term: title.value.trim(), definition: definition.value.trim(),
+                original_language: editor.closest('form')?.querySelector('[name="language"]')?.value || editor.dataset.language || '' };
+            const response = await apiPostRequest(action, { ...data, ...(local ? { id: novel, term_id: draftId } :
+                proposed ? { request_id: draftId } : { confirmed_duplicate_ids: confirmed }) });
+            if (!response.success) {
+                if (response.duplicates) {
+                    confirmed = response.duplicates.map(term => String(term.term_id));
+                    similar.innerHTML = response.duplicates.map(term => `<button type="button" class="btn btn-ghost btn-sm" data-existing="${catalogAttribute(term.term_id)}">${escapeHtml(term.term)} · ${escapeHtml(term.definition)}</button>`).join('');
+                    send.textContent = 'Создать другое значение';
+                }
+                throw new Error(response.error);
+            }
+            apply(local ? 'novel:' + response.term.term_id : proposed ? 'request:' + response.request_id : String(response.term_id));
+            showToast(proposed ? 'Заявка отправлена' : 'Термин сохранён', 'success');
+        } catch (error) { feedback.textContent = error.message; }
+        finally { busy = false; controls.forEach(control => { control.disabled = false; }); }
+    };
+    similar.onclick = event => { const button = event.target.closest('[data-existing]'); if (button) apply(button.dataset.existing); };
 }
 
 function renderNovelEditorOptions(values, current) {

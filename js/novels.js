@@ -6,7 +6,12 @@
 console.log('📦 novels.js загружен');
 
 function renderUiIcon(name) {
-    return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261124rich-editor#icon-${name}"></use></svg>`;
+    const sprite = { 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors' }[name] || '20261124rich-editor';
+    return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=${sprite}#icon-${name}"></use></svg>`;
+}
+
+function renderNovelCoverPlaceholder({ hidden = false } = {}) {
+    return `<span class="novel-cover-placeholder"${hidden ? ' hidden' : ''}>Обложки пока нет</span>`;
 }
 
 function renderNovelProgress(novel, chapters, canEdit) {
@@ -47,49 +52,70 @@ function toggleNovelProgress(button) {
     button.textContent = showReading ? 'К переводу' : 'К чтению';
 }
 
+function showNovelDetailsSkeleton(container, novelId) {
+    const editionPreview = new URLSearchParams(window.location.search).get('layout') === 'edition';
+    const knownNovel = novelId && STATE.novels.find(novel => String(novel.novel_id) === String(novelId) || novel.slug === novelId);
+    const bars = (widths) => widths.map(width => `<span class="skeleton novel-skeleton-line" style="width: ${width}%"></span>`).join('');
+    const breadcrumbs = knownNovel
+        ? getBreadcrumbs('novel-details', { title: knownNovel.title })
+        : `<div class="novel-skeleton-breadcrumbs">${bars([68, 44])}</div>`;
+    const actions = knownNovel
+        ? renderNovelPageActions(knownNovel.novel_id, novelId, canOpenNovelEditor(knownNovel))
+        : `<div class="novel-page-actions">
+            <span class="action-btn skeleton"></span><span class="action-btn skeleton"></span><span class="action-btn skeleton"></span>
+        </div>`;
+    const cover = `<div class="novel-cover-open skeleton"></div>`;
+    const reading = `<div class="start-reading-container"><div class="btn btn-primary start-reading-btn skeleton"></div></div>`;
+    const coverGroup = `<div class="novel-cover-float">${cover}${editionPreview ? '' : reading}</div>`;
+    const heading = `<div class="novel-header-center">${bars([62, 26])}${editionPreview ? reading : ''}</div>`;
+    const info = `<div class="info-table">${Array.from({ length: 6 }, () => `<div>${bars([70, 55])}</div>`).join('')}</div>`;
+    const description = bars([98, 96, 84, 100, 79, 92, 65]);
+    container.innerHTML = `
+        <div class="page-content novel-details-page novel-details-page-skeleton${editionPreview ? ' is-edition-preview' : ''}" aria-busy="true" aria-label="Загрузка новеллы">
+            <div aria-hidden="true" inert class="page-header">${breadcrumbs}${actions}</div>
+            ${editionPreview ? '' : `<div aria-hidden="true" class="fixed-mobile-novel-panels">
+                <div class="fixed-mobile-novel-panel fixed-mobile-overview-panel">
+                    <div class="fixed-mobile-overview-cover">${cover}${reading}</div>
+                    <div class="fixed-mobile-overview-description"><h2>${bars([60])}</h2>${description}</div>
+                </div>
+            </div>`}
+            <div aria-hidden="true" class="novel-content-wrapper">
+                ${editionPreview ? `<div class="novel-edition-hero">${coverGroup}${heading}</div>` : coverGroup}
+                <aside class="novel-info-desktop"><h3>${bars([68])}</h3>${info}</aside>
+                <div class="novel-description-float">
+                    <div class="description-tabs">
+                        <span class="tab-btn skeleton"></span>
+                        <span class="tab-btn skeleton" id="info-tab-button"></span>
+                    </div>
+                    ${description}
+                </div>
+                <div class="novel-float-clear"></div>
+            </div>
+            <div aria-hidden="true" class="novel-taxonomy novel-taxonomy-top"><div class="tags-list">${bars([46])}</div></div>
+            ${editionPreview ? '' : `<hr class="section-divider">${heading}`}
+            <hr class="section-divider">
+            <div aria-hidden="true" class="chapters-section-v2">
+                <div class="chapters-header-v2"><div class="chapters-primary-controls">
+                    <span class="skeleton skeleton-button"></span><span class="skeleton skeleton-button"></span>
+                </div></div>
+                <div class="chapters-list-container-v2">${bars([95, 87, 94])}</div>
+            </div>
+        </div>`;
+    return container.firstElementChild;
+}
+
 async function renderNovelDetailsPage(novelId) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
 
-    // Каждая страница новеллы открывается в обычном режиме.
     STATE.isChapterEditMode = false;
     window.currentReadingProgress = null;
-
     window.scrollTo({ top: 0, behavior: 'instant' });
-    
-    // --- Skeleton Loading ---
-    container.innerHTML = `
-        <div class="page-content novel-details-page novel-details-page-skeleton">
-            <div class="breadcrumbs-skeleton skeleton"></div>
-            <div class="page-header-skeleton">
-                <div class="skeleton" style="width: 150px; height: 36px;"></div>
-                <div class="skeleton" style="width: 250px; height: 36px;"></div>
-            </div>
-            <div class="novel-content-wrapper-skeleton">
-                <div class="novel-cover-float-skeleton skeleton"></div>
-                <aside class="novel-info-desktop-skeleton skeleton"></aside>
-                <div class="novel-description-float-skeleton">
-                    <div class="tabs-skeleton skeleton"></div>
-                    <div class="text-skeleton skeleton"></div>
-                    <div class="text-skeleton skeleton" style="width: 80%;"></div>
-                    <div class="text-skeleton skeleton" style="width: 60%;"></div>
-                </div>
-            </div>
-            <hr class="section-divider">
-            <div class="taxonomy-skeleton skeleton"></div>
-            <hr class="section-divider">
-             <div class="chapters-header-skeleton skeleton"></div>
-             <div class="chapters-list-skeleton">
-                <div class="skeleton" style="height: 40px; margin-bottom: 5px;"></div>
-                <div class="skeleton" style="height: 40px; margin-bottom: 5px;"></div>
-                <div class="skeleton" style="height: 40px; margin-bottom: 5px;"></div>
-             </div>
-        </div>
-    `;
-    // --- End Skeleton ---
+    const skeleton = container.querySelector('.novel-details-page-skeleton') || showNovelDetailsSkeleton(container, novelId);
     
     try {
         const response = await apiRequest('getNovel', { id: novelId });
+        if (!skeleton.isConnected) return;
         
         if (response.success && response.novel) {
             setPageTitle(response.novel.title);
@@ -116,16 +142,14 @@ async function renderNovelDetailsPage(novelId) {
             throw new Error(response.error || 'Новелла не найдена');
         }
     } catch (error) {
-        // Render error message (replaces skeleton)
-         container.innerHTML = `
-             <div class="error-page">
-                 <h3>❌ Ошибка загрузки</h3>
-                 <p>${error.message}</p>
-                 <button class="btn btn-primary" onclick="goBackInHistory()">
-                     ← Вернуться
-                 </button>
-             </div>
-         `;
+        if (!skeleton.isConnected) return;
+        if (!error.apiRequest) reportBrowserIncident('RENDER_FAILED');
+        const inaccessible = [400, 403, 404].includes(error.status);
+        renderReadingError(container, {
+            title: inaccessible ? 'Новелла недоступна' : 'Не удалось загрузить новеллу',
+            description: inaccessible ? 'Проверьте ссылку или найдите новеллу в каталоге.' : 'Попробуйте загрузить страницу ещё раз.',
+            retry: inaccessible ? null : retryReadingPage
+        });
     }
     // No showLoading(false) needed
 }
@@ -266,8 +290,8 @@ function renderGlossaryEmptyState(forAdmin = false) {
     </div>`;
 }
 
-function renderGlossaryLoading({ label = 'Загрузка глоссария', workspace = false } = {}) {
-    return `<div class="glossary-loading${workspace ? ' glossary-loading-workspace' : ''}" data-glossary-loading role="status" hidden>
+function renderGlossaryLoading({ label = 'Загрузка глоссария', workspace = false, visible = false } = {}) {
+    return `<div class="glossary-loading${workspace ? ' glossary-loading-workspace' : ''}" data-glossary-loading role="status"${visible ? '' : ' hidden'}>
         ${workspace ? renderUiIcon('dictionary') : ''}
         <span class="${workspace ? 'glossary-loading-label' : 'visually-hidden'}">${escapeHtml(label)}</span>
         <span class="glossary-loading-track" aria-hidden="true"></span>
@@ -533,54 +557,238 @@ async function renderCommonGlossaryPage(params = {}) {
     await load();
 }
 
-async function renderNovelGlossaryPage(novelId) {
+function showNovelGlossaryLoading(container, label) {
+    if (container.firstElementChild?.classList.contains('novel-glossary-loading')) return;
+    container.innerHTML = `<section class="page-content novel-glossary-page novel-glossary-loading">
+        ${renderGlossaryLoading({ workspace: true, visible: true, label })}
+    </section>`;
+}
+
+function renderNovelGlossaryTerms(terms, canEdit) {
+    if (!terms.length) return '<p class="novel-glossary-status novel-glossary-empty">Терминов пока нет</p>';
+    const groups = new Map();
+    const tree = glossaryTopicTree([]);
+    const sorted = [...terms].sort((a, b) => a.term.localeCompare(b.term, 'ru'));
+    for (const term of sorted) {
+        const key = glossarySearchKey(term.category);
+        if (!groups.has(key)) groups.set(key, { label: term.category, terms: [] });
+        groups.get(key).terms.push(term);
+    }
+    const renderGroup = entries => `<div class="glossary-articles">${entries.map(term => `<div class="novel-glossary-entry">
+        ${renderGlossaryArticle(term, tree, { preview: true })}
+        ${canEdit ? `<button class="btn btn-ghost btn-sm" type="button" data-edit-novel-term="${catalogAttribute(term.term_id)}"
+            aria-label="${catalogAttribute(`Редактировать «${term.term}»`)}">${renderUiIcon('edit')}</button>` : ''}
+    </div>`).join('')}</div>`;
+    if (groups.size === 1 && groups.has('')) return renderGroup(sorted);
+    const uncategorized = groups.get('');
+    groups.delete('');
+    const entries = [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+    if (uncategorized) entries.push(uncategorized);
+    return entries.map(group => `<section class="novel-glossary-group">
+        <h2>${escapeHtml(group.label || 'Без категории')}</h2>${renderGroup(group.terms)}
+    </section>`).join('');
+}
+
+function renderNovelGlossaryEditor() {
+    return `<form class="novel-glossary-editor admin-glossary-form" autocomplete="off">
+        <header class="admin-glossary-form-heading">
+            <h2 data-novel-term-title tabindex="-1">Новый термин</h2>
+            <button type="button" class="btn btn-ghost btn-sm admin-glossary-form-back" data-close-novel-term>
+                ${renderUiIcon('arrow-left')} К списку
+            </button>
+        </header>
+        <div class="glossary-editor-body">
+            <div class="glossary-editor-fields">
+                <fieldset class="glossary-field-group">
+                    <legend>Словарная статья</legend>
+                    <label>Название в переводе<input name="term" class="form-input" maxlength="160" required placeholder="Например, Заклинатель"></label>
+                    <label>Пояснение<textarea name="definition" class="form-textarea" rows="5" maxlength="3000" required placeholder="Что означает термин?"></textarea></label>
+                </fieldset>
+                <fieldset class="glossary-field-group">
+                    <legend>Написание и перевод</legend>
+                    <div class="admin-glossary-original-fields">
+                        <label>Оригинал<input name="original_text" class="form-input" maxlength="300" dir="auto"></label>
+                        <div class="glossary-language-field">
+                            <label for="novel-glossary-language">Язык оригинала</label>
+                            <div class="glossary-language-picker">
+                                <input id="novel-glossary-language" class="form-input" name="original_language" role="combobox" aria-autocomplete="list"
+                                    aria-controls="novel-glossary-language-suggestions" aria-expanded="false" autocomplete="off" maxlength="80" placeholder="Введите язык">
+                                <button type="button" tabindex="-1" aria-label="Показать варианты языка">${renderUiIcon('chevron-down')}</button>
+                                <ul id="novel-glossary-language-suggestions" role="listbox" aria-label="Языки оригинала" hidden></ul>
+                            </div>
+                        </div>
+                    </div>
+                    <label>Другие названия<input name="alt_names" class="form-input" maxlength="300" placeholder="Варианты перевода через запятую"></label>
+                </fieldset>
+                <fieldset class="glossary-field-group">
+                    <legend>Категория</legend>
+                    <div class="glossary-language-field"><label for="novel-term-category">Название категории</label>
+                        <div class="glossary-language-picker">
+                            <input id="novel-term-category" name="category" class="form-input" maxlength="80" placeholder="Например, Персонажи" role="combobox" aria-autocomplete="list" aria-controls="novel-category-suggestions" aria-expanded="false">
+                            <button type="button" tabindex="-1" aria-label="Показать категории">${renderUiIcon('chevron-down')}</button>
+                            <ul id="novel-category-suggestions" role="listbox" aria-label="Категории этой новеллы" hidden></ul>
+                        </div>
+                    </div>
+                </fieldset>
+            </div>
+            <aside class="glossary-proof" aria-label="Предпросмотр статьи">
+                <h5>${renderUiIcon('eye')} Как увидит читатель</h5>
+                <div data-novel-term-preview></div>
+            </aside>
+        </div>
+        <p role="alert" data-novel-term-error></p>
+        <footer class="novel-glossary-editor-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-delete-novel-term hidden>Удалить термин</button>
+            <button type="submit" class="btn btn-primary btn-sm">Добавить термин</button>
+        </footer>
+    </form>
+    <dialog class="glossary-delete-dialog" aria-labelledby="novel-term-delete-title" data-novel-term-confirm>
+        <h4 id="novel-term-delete-title">Удалить термин?</h4>
+        <p data-novel-term-confirm-text></p>
+        <p role="alert" data-novel-term-error></p>
+        <div class="novel-glossary-editor-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-novel-term-cancel autofocus>Отмена</button>
+            <button type="button" class="btn btn-danger btn-sm" data-novel-term-remove>Удалить</button>
+        </div>
+    </dialog>`;
+}
+
+function setupNovelGlossaryEditor(page, novelId, terms, current, language) {
+    const form = page.querySelector('.novel-glossary-editor');
+    const dialog = page.querySelector('[data-novel-term-confirm]');
+    const error = form.querySelector('[role="alert"]');
+    const save = form.querySelector('[type="submit"]');
+    const close = form.querySelector('[data-close-novel-term]');
+    const remove = form.querySelector('[data-delete-novel-term]');
+    const heading = form.querySelector('[data-novel-term-title]');
+    const confirm = dialog.querySelector('[data-novel-term-remove]');
+    const cancel = dialog.querySelector('[data-novel-term-cancel]');
+    const preview = form.querySelector('[data-novel-term-preview]');
+    const tree = glossaryTopicTree([]);
+    const termId = current?.term_id || crypto.randomUUID();
+    let busy = false;
+    setupGlossaryLanguagePicker(form, () => glossaryLanguageLabels(terms));
+    const categories = new Map(terms.filter(term => term.category?.trim()).map(term => [glossarySearchKey(term.category), term.category.trim()]));
+    setupGlossarySuggestions(form.elements.category, () => [...categories.values()]);
+    form.elements.category.nextElementSibling.hidden = !categories.size;
+
+    function renderPreview() {
+        const article = Object.fromEntries(new FormData(form));
+        preview.innerHTML = article.term.trim() || article.definition.trim()
+            ? renderGlossaryArticle({ ...article, term: article.term.trim() || 'Название термина' }, tree, { preview: true })
+            : '<p class="glossary-proof-empty">Предпросмотр появится, когда вы введёте название или пояснение.</p>';
+    }
+    for (const field of ['term', 'definition', 'original_text', 'original_language', 'alt_names', 'category']) {
+        form.elements[field].value = current?.[field] || '';
+    }
+    if (!current) form.elements.original_language.value = language || '';
+    heading.textContent = current ? 'Редактировать термин' : 'Новый термин';
+    save.textContent = current ? 'Сохранить' : 'Добавить термин';
+    remove.hidden = !current;
+    renderPreview();
+    heading.focus({ preventScroll: true });
+    const closeEditor = () => navigateTo('novel-glossary', { id: novelId });
+    async function commit(action, data, output) {
+        if (busy) return;
+        busy = true;
+        for (const control of [save, close, remove, confirm, cancel]) control.disabled = true;
+        output.textContent = '';
+        try {
+            const result = await apiPostRequest(action, { ...data, id: novelId, term_id: termId });
+            if (!result.success) throw new Error(result.error || 'Не удалось сохранить изменения.');
+            if (!page.isConnected) return;
+            if (dialog.open) dialog.close();
+            closeEditor();
+            showToast(result.term ? (current ? 'Термин сохранён' : 'Термин добавлен') : 'Термин удалён', 'success');
+        } catch (failure) {
+            output.textContent = failure.message || 'Не удалось сохранить изменения.';
+        } finally {
+            busy = false;
+            for (const control of [save, close, remove, confirm, cancel]) control.disabled = false;
+        }
+    }
+    close.addEventListener('click', () => closeEditor());
+    form.addEventListener('input', renderPreview);
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        commit(current ? 'updateNovelGlossaryTerm' : 'addNovelGlossaryTerm', Object.fromEntries(new FormData(form)), error);
+    });
+    const deleteError = dialog.querySelector('[role="alert"]');
+    remove.addEventListener('click', () => {
+        dialog.querySelector('[data-novel-term-confirm-text]').textContent = `«${current.term}» исчезнет из глоссария новеллы.`;
+        deleteError.textContent = '';
+        dialog.showModal();
+    });
+    cancel.addEventListener('click', () => dialog.close());
+    confirm.addEventListener('click', () => commit('deleteNovelGlossaryTerm', {}, deleteError));
+    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+}
+
+async function renderNovelGlossaryPage(novelId, editor = null) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
 
-    container.innerHTML = '<div class="page-content novel-glossary-page"><div class="loading-spinner"><div class="spinner"></div></div></div>';
+    showNovelGlossaryLoading(container);
 
     try {
-        const response = await apiRequest('getNovel', { id: novelId });
+        if (!novelId) throw new Error('Новелла не найдена.');
+        const response = await apiRequest('getNovelGlossary', { id: novelId }, true);
         if (!response.success || !response.novel) {
             throw new Error(response.error || 'Новелла не найдена');
         }
 
-        const novel = response.novel;
+        const { novel, terms } = response;
+        if (editor) {
+            if (!response.can_add_terms) throw new Error('У вас нет доступа к редактированию этого глоссария.');
+            const current = terms.find(term => term.term_id === editor.termId);
+            if (editor.termId && !current) throw new Error('Термин не найден.');
+            setPageTitle(`${current ? 'Редактирование термина' : 'Новый термин'} · ${novel.title}`);
+            container.innerHTML = `<section class="page-content novel-glossary-page">${renderNovelGlossaryEditor()}</section>`;
+            setupNovelGlossaryEditor(container.firstElementChild, novelId, terms, current, novel.language);
+            return;
+        }
         setPageTitle(`Глоссарий · ${novel.title}`);
-        const useNovelSlug = (novel.access_type === 'link_only' || novel.access_type === 'private') && novel.slug;
-        const novelReference = useNovelSlug ? novel.slug : novel.novel_id;
         const breadcrumbs = getBreadcrumbs('novel-glossary', {
-            id: novelReference,
+            id: novelId,
             title: novel.title
         });
 
         container.innerHTML = `
             <section class="page-content novel-glossary-page">
-                ${breadcrumbs}
-                <div class="novel-glossary-heading">
-                    ${renderUiIcon('dictionary')}
-                    <div>
-                        <p class="eyebrow">Глоссарий новеллы</p>
-                        <h2>${escapeHtml(novel.title)}</h2>
-                    </div>
-                </div>
-                <a class="novel-glossary-common" href="?page=glossary" onclick="handleLinkClick(event)">Общий глоссарий</a>
-                <div class="empty-state novel-glossary-empty">
-                    ${renderUiIcon('book')}
-                    <h3>Терминов пока нет</h3>
-                    <p>Позже здесь появятся понятия, имена и другие пояснения именно для этой новеллы.</p>
-                    <button class="btn btn-secondary" onclick="navigateTo('novel-details', {id: '${novelReference}'})">Вернуться к новелле</button>
+                <header class="novel-glossary-topbar">
+                    ${breadcrumbs}
+                    <nav class="novel-glossary-links" aria-label="Разделы">
+                    <a class="novel-glossary-common" href="?page=novel-gallery&amp;id=${encodeURIComponent(novelId)}" aria-label="Галерея новеллы" onclick="handleLinkClick(event)">
+                        ${renderUiIcon('image')} <span>Галерея</span>
+                    </a>
+                    <a class="novel-glossary-common" href="?page=glossary" aria-label="Общий глоссарий" onclick="handleLinkClick(event)">
+                        ${renderUiIcon('dictionary')} <span>Общий глоссарий</span>
+                    </a>
+                    </nav>
+                </header>
+                <div class="novel-glossary-list" data-novel-glossary-library>
+                    ${response.can_add_terms ? `<div class="novel-glossary-actions">
+                        <button type="button" class="novel-glossary-action" data-add-novel-term>Новый термин</button>
+                    </div>` : ''}
+                    <div class="novel-glossary-list" data-novel-glossary-list>${renderNovelGlossaryTerms(terms, response.can_add_terms)}</div>
                 </div>
             </section>
         `;
+        const page = container.firstElementChild;
+        if (response.can_add_terms) page.addEventListener('click', event => {
+            const trigger = event.target.closest('[data-add-novel-term], [data-edit-novel-term]');
+            if (trigger) navigateTo('novel-term-editor', { id: novelId, term: trigger.dataset.editNovelTerm });
+        });
     } catch (error) {
         container.innerHTML = `
-            <div class="page-content error-page">
-                <h3>Не удалось открыть глоссарий</h3>
-                <p>${escapeHtml(error.message)}</p>
-                <button class="btn btn-secondary" onclick="goBackInHistory()">Вернуться</button>
-            </div>
+            <section class="page-content novel-glossary-page">
+                ${getBreadcrumbs('novel-glossary', { id: novelId })}
+                <p class="novel-glossary-status" role="status">${escapeHtml(error.message || 'Не удалось открыть глоссарий.')}</p>
+                ${editor ? `<a href="?page=novel-glossary&amp;id=${encodeURIComponent(novelId)}" onclick="handleLinkClick(event)">К списку терминов</a>` : ''}
+                ${novelId ? '<button type="button" class="btn btn-secondary btn-sm" data-retry-novel-glossary>Повторить</button>' : ''}
+            </section>
         `;
+        container.querySelector('[data-retry-novel-glossary]')?.addEventListener('click', () => renderNovelGlossaryPage(novelId, editor));
     }
 }
 
@@ -591,6 +799,7 @@ function canOpenNovelEditor(novel) {
 
 function renderNovelPageActions(novelId, novelReference, canEdit) {
     const glossaryHref = `?page=novel-glossary&amp;id=${encodeURIComponent(novelReference)}`;
+    const galleryHref = `?page=novel-gallery&amp;id=${encodeURIComponent(novelReference)}`;
     const editorHref = `?page=edit-novel&amp;id=${encodeURIComponent(novelId)}`;
     return `
         <div class="novel-page-actions${canEdit ? ' has-editor' : ''}">
@@ -600,18 +809,22 @@ function renderNovelPageActions(novelId, novelReference, canEdit) {
             <a class="action-btn novel-action-direct" href="${glossaryHref}" onclick="handleLinkClick(event)" title="Глоссарий" aria-label="Глоссарий">
                 ${renderUiIcon('dictionary')}
             </a>
+            <a class="action-btn novel-action-gallery" href="${galleryHref}" onclick="handleLinkClick(event)" title="Галерея" aria-label="Галерея">
+                ${renderUiIcon('image')}
+            </a>
             ${canEdit ? `
                 <a class="action-btn novel-action-direct" href="${editorHref}" onclick="handleLinkClick(event)" title="Редактор новеллы" aria-label="Редактор новеллы">
                     ${renderUiIcon('edit')}
                 </a>
-                <details class="novel-actions-menu">
-                    <summary class="action-btn" aria-label="Действия с новеллой">${renderUiIcon('more')}</summary>
-                    <div class="novel-actions-menu-list">
-                        <a href="${glossaryHref}" onclick="handleLinkClick(event)">${renderUiIcon('dictionary')} Глоссарий</a>
-                        <a href="${editorHref}" onclick="handleLinkClick(event)">${renderUiIcon('edit')} Редактор</a>
-                    </div>
-                </details>
             ` : ''}
+            <details class="novel-actions-menu">
+                <summary class="action-btn" aria-label="Действия с новеллой">${renderUiIcon('more')}</summary>
+                <div class="novel-actions-menu-list">
+                    ${canEdit ? `<a href="${glossaryHref}" onclick="handleLinkClick(event)">${renderUiIcon('dictionary')} Глоссарий</a>` : ''}
+                    <a href="${galleryHref}" onclick="handleLinkClick(event)">${renderUiIcon('image')} Галерея</a>
+                    ${canEdit ? `<a href="${editorHref}" onclick="handleLinkClick(event)">${renderUiIcon('edit')} Редактор</a>` : ''}
+                </div>
+            </details>
         </div>
     `;
 }
@@ -652,6 +865,9 @@ function renderNovelFacetRow(label, key, value) {
 function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     const container = document.querySelector('.novel-details-page');
     if (!container) return;
+    container.classList.remove('novel-details-page-skeleton');
+    container.removeAttribute('aria-busy');
+    container.removeAttribute('aria-label');
 
     const editionPreview = new URLSearchParams(window.location.search).get('layout') === 'edition';
     container.classList.toggle('is-edition-preview', editionPreview);
@@ -745,8 +961,9 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
         <button type="button" class="novel-cover-open" aria-label="Открыть обложки новеллы «${escapeHtml(novel.title)}»">
             <img src="${escapeHtml(coverUrls[0])}" alt="Обложка новеллы «${escapeHtml(novel.title)}»"
                 onerror="handleCoverError(this)" onload="handleCoverLoad(this)">
+            ${renderNovelCoverPlaceholder({ hidden: true })}
         </button>
-    ` : '<div class="no-cover">Нет обложки</div>';
+    ` : renderNovelCoverPlaceholder();
 
     const headingHtml = `
         <div class="novel-header-center" data-debug="header-container">
@@ -755,7 +972,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             ` : escapeHtml(novel.title)}</h1>
             <div class="author-container">
                 <span class="author-label">Автор:</span>
-                <span class="author-name"><a href="${getAuthorHref(novel.authors?.[0] || { name: authorName })}" onclick="handleLinkClick(event)">${escapeHtml(authorName)}${readableAuthorName ? ` <span class="novel-author-alias" lang="zh-Latn">(${escapeHtml(readableAuthorName)})</span>` : ''}</a></span>
+                <span class="author-name"><a href="${getAuthorHref(novel.authors?.[0] || { name: authorName })}" onclick="handleLinkClick(event)">${escapeHtml(authorName)}${readableAuthorName ? ` <span lang="zh-Latn">(${escapeHtml(readableAuthorName)})</span>` : ''}</a></span>
             </div>
             ${alternateTitles.length ? `
                 <dialog id="novel-alt-titles" class="novel-alt-titles-dialog" aria-labelledby="novel-alt-titles-heading" onclick="closeDialogOnBackdrop(event)">
@@ -1063,7 +1280,8 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     // АВТОМАТИЧЕСКОЕ ПЕРЕКЛЮЧЕНИЕ НА ОПИСАНИЕ ПРИ ПОЯВЛЕНИИ САЙДБАРА
     if (!editionPreview) setupAutoTabSwitching();
     setupFixedMobilePanels();
-    setupDescriptionGlossaryLinks(container);
+    setupDescriptionGlossaryLinks(container, novelReference);
+    resolveDescriptionRequests(container);
 
     if (STATE.currentUser && STATE.currentUser.user_id != null) {
         loadAndDisplayReadingProgress(novel.novel_id);
@@ -1282,7 +1500,7 @@ function switchDescriptionTab(tabName) {
         btn.classList.remove('active');
     });
     document.querySelector(`.tab-btn[onclick*="${tabName}"]`).classList.add('active');
-    
+
     document.querySelectorAll('.novel-description-float .tab-content').forEach(content => {
         content.classList.remove('active');
     });
@@ -1301,7 +1519,7 @@ function renderCollapsibleNovelDescription(description, id) {
         <div data-description-preview>${renderNovelDescription(description, previewLength)}</div>
         <div id="${id}" hidden>${fullDescription}</div>
         <button type="button" class="novel-description-toggle" aria-expanded="false" aria-controls="${id}" onclick="toggleNovelDescription(this)">
-            <span>Читать далее</span>${renderUiIcon('chevron-down')}
+            <span>Развернуть</span>${renderUiIcon('chevron-down')}
         </button>
     `;
 }
@@ -1375,7 +1593,27 @@ function openGlossaryFlyout(panel, anchor, onClose, alignEnd = false) {
     return signal.aborted ? null : close;
 }
 
-function setupDescriptionGlossaryLinks(container) {
+async function resolveDescriptionRequests(container) {
+    const buttons = [...container.querySelectorAll('button[data-glossary-term^="request:"]')];
+    if (!buttons.length) return;
+    for (const button of buttons) button.disabled = true;
+    const ids = [...new Set(buttons.map(button => button.dataset.glossaryTerm.slice(8)))];
+    for (let start = 0; start < ids.length; start += 50) {
+        try {
+            const response = await apiRequest('resolveGlossaryRequests', { ids: ids.slice(start, start + 50).join(',') }, true);
+            const approved = new Map((response.links || []).map(row => [row.request_id, row.term_id]));
+            for (const button of buttons) {
+                const id = approved.get(button.dataset.glossaryTerm.slice(8));
+                if (id) {
+                    button.dataset.glossaryTerm = String(id);
+                    button.disabled = false;
+                }
+            }
+        } catch { /* Pending references stay readable as ordinary text. */ }
+    }
+}
+
+function setupDescriptionGlossaryLinks(container, novelReference) {
     let activeButton;
     let dismiss;
     container.addEventListener('click', async event => {
@@ -1411,9 +1649,12 @@ function setupDescriptionGlossaryLinks(container) {
         closeButton.addEventListener('click', () => dismiss(true));
         closeButton.focus({ preventScroll: true });
         try {
-            const response = await apiRequest('getCommonGlossary', { term_id: button.dataset.glossaryTerm });
+            const reference = button.dataset.glossaryTerm;
+            const local = reference.startsWith('novel:');
+            const response = local ? await apiRequest('getNovelGlossary', { id: novelReference })
+                : await apiRequest('getCommonGlossary', { term_id: reference });
             if (!response.success) throw new Error(response.error);
-            const term = response.terms[0];
+            const term = local ? response.terms.find(entry => entry.term_id === reference.slice(6)) : response.terms[0];
             if (term?.term) title.innerHTML = renderGlossaryTermHeading(term);
             definition.textContent = term?.definition || 'Для этого термина пока нет пояснения.';
         } catch {
@@ -1429,20 +1670,15 @@ function toggleNovelDescription(button) {
     button.parentElement.querySelector('[data-description-preview]').hidden = expanded;
     document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded;
     button.setAttribute('aria-expanded', String(expanded));
-    button.querySelector('span').textContent = expanded ? 'Свернуть' : 'Читать далее';
+    button.querySelector('span').textContent = expanded ? 'Свернуть' : 'Развернуть';
     button.dispatchEvent(new Event('novel-description-toggle', { bubbles: true }));
     if (!expanded) button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function handleCoverError(img) {
-    console.warn('Ошибка загрузки обложки:', img.src);
-    img.style.display = 'none';
-    
-    // Показываем fallback
+    img.hidden = true;
     const fallback = img.nextElementSibling;
-    if (fallback && fallback.classList.contains('no-cover')) {
-        fallback.style.display = 'flex';
-    }
+    if (fallback?.classList.contains('novel-cover-placeholder')) fallback.hidden = false;
     
     // Пробуем альтернативную ссылку если это Google Drive
     if (img.src.includes('googleusercontent.com')) {
@@ -1451,20 +1687,16 @@ function handleCoverError(img) {
             // Пробуем другую форму ссылки
             const alternativeUrl = `https://drive.google.com/thumbnail?id=${fileId}&sz=s1000`;
             setTimeout(() => {
-                img.src = alternativeUrl;
-                img.style.display = 'block';
-                if (fallback) fallback.style.display = 'none';
+                if (img.isConnected) img.src = alternativeUrl;
             }, 1000);
         }
     }
 }
 
 function handleCoverLoad(img) {
-    console.log('Обложка успешно загружена:', img.src);
+    img.hidden = false;
     const fallback = img.nextElementSibling;
-    if (fallback && fallback.classList.contains('no-cover')) {
-        fallback.style.display = 'none';
-    }
+    if (fallback?.classList.contains('novel-cover-placeholder')) fallback.hidden = true;
 }
 
 function setupResponsiveSidebar() {
@@ -1649,31 +1881,11 @@ async function handleNovelSubmit(e) {
         // Отправляем данные
         const response = await apiPostRequest(action, novelData);
 
-        // ==========================================================
-        // ✨ КЛЮЧЕВОЕ ИЗМЕНЕНИЕ ЛОГИКИ ✨
-        // ==========================================================
-
-        // 1. ПРОВЕРЯЕМ ОТВЕТ СЕРВЕРА НА ЛЮБУЮ ОШИБКУ
-        // Сервер сам проверит дубликаты и другие проблемы. Если success: false,
-        // мы просто показываем ошибку и останавливаемся.
-        if (!response.success) {
-            throw new Error(response.error || 'Неизвестная ошибка сервера');
-        }
-
-        // 2. ЕСЛИ ВСЁ УСПЕШНО (даже если сервер ещё обрабатывает в фоне)
-        // Мы показываем сообщение и ПРИНУДИТЕЛЬНО ПЕРЕЗАГРУЖАЕМ СТРАНИЦУ.
-        // Это заставит браузер запросить с сервера самый свежий список новелл,
-        // в котором уже точно будет правильная ссылка на обложку.
-        
-        updateProgress(100, 'Готово!');
-        showToast('Новелла успешно сохранена! Обновление...', 'success');
-        clearCache(); // Очищаем локальный кэш перед перезагрузкой
-        
-        // Переходим на главную страницу через 1.5 секунды
-        setTimeout(() => {
-            window.location.href = window.location.origin + window.location.pathname;
-        }, 1500);
-
+        if (!response.success) throw new Error(response.error || 'Не удалось сохранить новеллу');
+        clearCache();
+        const url = new URL(window.location.pathname, window.location.origin);
+        url.search = new URLSearchParams({ page: 'novel-details', id: response.slug || response.novel_id || novelData.novel_id });
+        window.location.assign(url.href);
     } catch (error) {
         // Этот блок теперь ловит абсолютно все ошибки: и сжатия, и ответа сервера.
         console.error('Ошибка сохранения:', error);
@@ -1681,7 +1893,6 @@ async function handleNovelSubmit(e) {
         STATE.isSubmittingNovel = false; // Снимаем блокировку кнопки
         showLoading(false); // Прячем оверлей загрузки
     }
-    // `finally` блок больше не нужен, т.к. мы уходим на перезагрузку.
 }
 
 async function checkNovelExists(title, author, excludeId = null) {

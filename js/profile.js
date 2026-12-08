@@ -29,9 +29,8 @@ function getProfileStorageKey(name) {
 }
 
 function renderProfileAvatarMarkup(url, alt = 'Аватар') {
-    const placeholder = '<span class="avatar-placeholder-emoji">(_ _*) Z z z</span>';
-    if (!url || url === 'null' || url === 'undefined') return placeholder;
-    return `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" class="profile-avatar-image" onerror="this.hidden=true; this.nextElementSibling.hidden=false;"><span class="avatar-placeholder-emoji" hidden>(_ _*) Z z z</span>`;
+    if (!url || url === 'null' || url === 'undefined') return renderAvatarFallbackStamp();
+    return `<img src="${escapeHtml(url).replaceAll('"', '&quot;')}" alt="${escapeHtml(alt).replaceAll('"', '&quot;')}" class="profile-avatar-image" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">${renderAvatarFallbackStamp({ hidden: true })}`;
 }
 
 function formatProfileDays(days) {
@@ -213,9 +212,6 @@ async function setProfileHeroExpanded(expanded) {
         const flightDisplay = flight.querySelector('.profile-avatar-display');
         flightDisplay.style.borderWidth = sourceDisplayStyle.borderWidth;
         flightDisplay.style.boxShadow = sourceDisplayStyle.boxShadow;
-        const placeholder = flight.querySelector('.avatar-placeholder-emoji');
-        const sourceFontSize = placeholder ? parseFloat(getComputedStyle(frame.querySelector('.avatar-placeholder-emoji')).fontSize) : 0;
-        if (placeholder) placeholder.style.fontSize = sourceFontSize + 'px';
         flight.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
         const relative = rect => ({ left: rect.left - startHero.left - hero.clientLeft, top: rect.top - startHero.top - hero.clientTop, width: rect.width, height: rect.height });
         const start = relative(startAvatar);
@@ -258,10 +254,6 @@ async function setProfileHeroExpanded(expanded) {
                 ], 420)];
                 const dot = flight.querySelector('.profile-presence-dot');
                 if (dot) motions.push(play(dot, [{ transform: 'scale(1)' }, { transform: `scale(${1 / scale})` }], 420));
-                if (placeholder && sourceFontSize) {
-                    const finalFontSize = parseFloat(getComputedStyle(frame.querySelector('.avatar-placeholder-emoji')).fontSize);
-                    motions.push(play(placeholder, [{ transform: 'scale(1)' }, { transform: `scale(${finalFontSize / sourceFontSize / scale})` }], 420));
-                }
                 const finalBorder = parseFloat(getComputedStyle(frame.querySelector('.profile-avatar-display')).borderWidth);
                 motions.push(play(flightDisplay, [{ borderWidth: sourceDisplayStyle.borderWidth }, { borderWidth: (finalBorder / scale) + 'px' }], 420));
                 await Promise.all(motions);
@@ -414,52 +406,60 @@ function setupProfileHeroAutoCollapse() {
 
 async function renderCreatorPage(creatorId) {
     const container = document.getElementById('page-content-container');
-    showLoading(true, { title: 'Загрузка страницы создателя...' });
+    if (!container) return;
+    showLoading(true, { title: 'Загрузка профиля…' });
 
     try {
-        const response = await apiRequest('getUserPublicProfile', { userId: creatorId });
+        const response = await apiRequest('getUserPublicProfile', { userId: creatorId }, true);
         if (!response.success) throw new Error(response.error);
 
         const { user, novels } = response;
-        const visibleNovels = novels.filter(n => !n.is_deleted); // Фильтруем удаленные
+        const visibleNovels = novels.filter(novel => !novel.is_deleted);
+        const username = String(user.username || '').trim() || 'Пользователь';
+        const name = escapeHtml(username);
+        const initials = escapeHtml(Array.from(username)[0].toUpperCase());
+        const avatarUrl = user.avatar_url && !['null', 'undefined'].includes(user.avatar_url)
+            ? escapeHtml(user.avatar_url).replaceAll('"', '&quot;') : '';
+        const bio = user.bio?.trim();
+        const presence = user.is_online ? 'В сети' : ({
+            recent: 'Последний визит недавно',
+            hours: 'Последний визит несколько часов назад',
+            days: 'Последний визит несколько дней назад',
+            older: 'Последний визит больше недели назад'
+        })[user.last_seen_period];
+        const breadcrumbs = getBreadcrumbs('creator');
+        setPageTitle(username);
 
-        const breadcrumbs = getBreadcrumbs('creator', { name: user.username });
-
-        // ✨ ОБНОВЛЕННЫЙ HTML ✨
         container.innerHTML = `
-            <div class="page-content creator-page">
-                ${breadcrumbs}
-                <div class="profile-header creator-header">
-                    <button class="btn btn-ghost btn-sm creator-back-btn" onclick="goBackInHistory()">
-                        ← Назад
+            <div class="page-content public-profile-page">
+                <div class="public-profile-nav">
+                    ${breadcrumbs}
+                    <button type="button" class="profile-icon-action" onclick="goBackInHistory()" aria-label="Назад" title="Назад">
+                        ${renderUiIcon('arrow-left')}
                     </button>
-                    <div class="profile-avatar-placeholder">
-                        <span>${escapeHtml(user.username[0] || '?')}</span>
+                </div>
+                <section class="public-profile-identity" aria-labelledby="public-profile-title">
+                    <div class="public-profile-avatar" aria-hidden="true">
+                        ${avatarUrl ? `<img src="${avatarUrl}" alt="" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">` : ''}
+                        <span${avatarUrl ? ' hidden' : ''}>${initials}</span>
                     </div>
-                    <div class="profile-info">
-                        <h1 class="profile-username">
-                            ${escapeHtml(user.username)}
-                            <span class="profile-user-id">(id: ${user.user_id})</span>
-                        </h1>
-
-                        <div class="author-novel-count">
-                             <span class="count-value">${visibleNovels.length}</span>
-                             <span class="count-separator">•</span>
-                             <span class="count-label">${getNounEnding(visibleNovels.length, 'Новелла', 'Новеллы', 'Новелл')}</span>
-                         </div>
-                        </div>
-                </div>
-
-                <div class="creator-novels">
-                    <h2>Произведения создателя</h2>
-                     ${visibleNovels.length > 0 ? renderNovelCollection(visibleNovels) : `
-                        <p class="text-muted">У этого создателя пока нет добавленных произведений.</p>
-                    `}
-                </div>
+                    <div class="public-profile-description">
+                        <h1 id="public-profile-title">${name}</h1>
+                        ${presence ? `<p class="public-profile-presence${user.is_online ? ' is-online' : ''}">${presence}</p>` : ''}
+                    </div>
+                    ${bio ? `<p class="public-profile-bio">${escapeHtml(bio)}</p>` : ''}
+                </section>
+                <section class="public-profile-library" aria-labelledby="public-profile-library-title">
+                    <div class="public-profile-library-heading">
+                        <h2 id="public-profile-library-title">Новеллы</h2>
+                        ${visibleNovels.length ? `<span>${visibleNovels.length}</span>` : ''}
+                    </div>
+                    ${visibleNovels.length ? renderNovelCollection(visibleNovels) : '<p class="public-profile-empty">Пока нет доступных новелл</p>'}
+                </section>
             </div>
         `;
     } catch (error) {
-        container.innerHTML = `<div class="error-page"><h3>Ошибка</h3><p>${error.message}</p></div>`;
+        container.innerHTML = `<div class="error-page"><h3>Не удалось открыть профиль</h3><p>${escapeHtml(error.message)}</p></div>`;
     } finally {
         showLoading(false);
     }
@@ -493,6 +493,7 @@ async function renderProfilePage(tab) {
     document.body.classList.add('profile-page-open');
     const canCreate = ['creator', 'admin', 'owner'].includes(STATE.currentUser.role) || checkUserPermission('create');
     const showCreated = canCreate && tab === 'created';
+    const showRequests = tab === 'requests';
     profileShelfSearch = '';
     activeProfileShelfType = 'all';
     const breadcrumbs = getBreadcrumbs('profile');
@@ -511,10 +512,11 @@ async function renderProfilePage(tab) {
     const novelsContainerHTML = `
         <div class="profile-library-bar">
             <div class="tabs">
-                <button class="tab-btn${showCreated ? '' : ' active'}" onclick="switchProfileTab(this, 'shelves')">Мои полки</button>
+                <button class="tab-btn${showCreated || showRequests ? '' : ' active'}" onclick="switchProfileTab(this, 'shelves')">Мои полки</button>
                 ${createdNovelsTabHtml}
+                <button class="tab-btn${showRequests ? ' active' : ''}" onclick="switchProfileTab(this, 'requests')">Мои заявки</button>
             </div>
-            <div class="profile-library-controls" aria-label="Настройки отображения полок"${showCreated ? ' hidden' : ''}>
+            <div class="profile-library-controls" aria-label="Настройки отображения полок"${showCreated || showRequests ? ' hidden' : ''}>
                 <label class="shelf-sort-control" id="profile-shelf-sort-control" title="Сортировка новелл">
                     <span class="shelf-sort-icon" aria-hidden="true">${renderUiIcon('sort')}</span>
                     <span class="visually-hidden">Сортировка новелл</span>
@@ -606,7 +608,45 @@ async function renderProfilePage(tab) {
         updateProfileHeroDetails(STATE.currentUser);
     }).catch(error => console.warn('Не удалось обновить сведения профиля:', error));
 
-    await Promise.all([showCreated ? renderProfileCreatedNovels() : loadAndRenderReadingLists(), profileRequest]);
+    await Promise.all([showRequests ? renderProfileSubmissions() : showCreated ? renderProfileCreatedNovels() : loadAndRenderReadingLists(), profileRequest]);
+}
+
+function renderAvatarFallbackSetting() {
+    const currentMode = getAvatarFallbackMode();
+    const formats = [['initials', 'Инициалы'], ['silhouette', 'Силуэт']];
+    return `<fieldset class="profile-avatar-fallback-setting" aria-describedby="avatar-fallback-help">
+        <legend>Если нет фото</legend>
+        <div class="profile-avatar-fallback-options">
+            ${formats.map(([mode, label]) => `<label class="profile-avatar-fallback-option">
+                <input type="radio" name="avatar-fallback" value="${mode}" ${mode === currentMode ? 'checked' : ''}
+                    onchange="setProfileAvatarFallbackMode(this.value)">
+                ${renderAvatarFallbackStamp({ mode })}
+                <span>${label}</span>
+            </label>`).join('')}
+        </div>
+        <p class="form-help" id="avatar-fallback-help">Фото останется на месте. Выбор запоминается в этом браузере.</p>
+        <p class="visually-hidden" id="avatar-fallback-status" role="status"></p>
+    </fieldset>`;
+}
+
+function setProfileAvatarFallbackMode(mode) {
+    const key = getAvatarFallbackStorageKey();
+    if (!key || !['initials', 'silhouette'].includes(mode)) return;
+    const status = document.getElementById('avatar-fallback-status');
+    try {
+        localStorage.setItem(key, mode);
+    } catch {
+        const previous = document.querySelector(`input[name="avatar-fallback"][value="${getAvatarFallbackMode()}"]`);
+        if (previous) previous.checked = true;
+        if (status) status.textContent = 'Не удалось сохранить настройку';
+        showToast('Не удалось сохранить настройку', 'error');
+        return;
+    }
+    const headerButton = document.getElementById('profile-btn');
+    if (headerButton?.querySelector('[data-avatar-fallback]')) renderHeaderAvatarFallback(headerButton);
+    const placeholder = document.querySelector('#profile-avatar-preview > [data-avatar-fallback]');
+    if (placeholder) placeholder.outerHTML = renderAvatarFallbackStamp({ mode, hidden: placeholder.hidden });
+    if (status) status.textContent = mode === 'silhouette' ? 'Выбран силуэт' : 'Выбраны инициалы';
 }
 
 async function renderProfileSettingsPage() {
@@ -660,6 +700,7 @@ async function renderProfileSettingsPage() {
                              <small id="avatar-upload-hint" class="form-help"></small>
                         </div>
                       </div>
+                      ${renderAvatarFallbackSetting()}
                       <hr class="section-divider">
                       <div class="profile-bio-settings">
                           <div>
@@ -893,7 +934,7 @@ function setupAvatarUpload() {
                     localStorage.setItem('currentUser', JSON.stringify(STATE.currentUser));
                     // Обновляем отображение
                     updateUserDisplay(); // Обновит шапку
-                    previewContainer.innerHTML = '<span class="avatar-placeholder-emoji">(_ _*) Z z z</span>'; // Показываем заглушку
+                    previewContainer.innerHTML = renderAvatarFallbackStamp();
                     deleteBtn.style.display = 'none'; // Прячем кнопку удаления
                     fileInput.value = ''; // Сбрасываем input file
                     currentBase64 = null; // Сбрасываем Base64
@@ -1219,7 +1260,8 @@ async function getInitialProfileShelfWidth() {
 async function switchProfileTab(button, tabName) {
     const url = new URL(window.location.href);
     if (url.searchParams.get('page') === 'profile') {
-        if (tabName === 'created') url.searchParams.set('tab', 'created');
+        url.searchParams.delete('submission');
+        if (tabName !== 'shelves') url.searchParams.set('tab', tabName);
         else url.searchParams.delete('tab');
         const route = readPageRoute(url.searchParams);
         window.history.replaceState({ ...window.history.state, ...route }, '', url);
@@ -1237,10 +1279,217 @@ async function switchProfileTab(button, tabName) {
     if (tabName === 'shelves') {
         // Вызываем ВАШУ существующую функцию
         await loadAndRenderReadingLists();
+    } else if (tabName === 'requests') {
+        await renderProfileSubmissions();
     } else if (tabName === 'created') {
         // Вызываем нашу новую функцию
         await renderProfileCreatedNovels();
     }
+}
+
+async function renderProfileSubmissions() {
+    const container = document.querySelector('.reading-lists-container');
+    const request = ++profileLibraryRequest;
+    const categories = { author: 'Авторы', tag: 'Теги', novel_request: 'Новеллы', glossary: 'Термины', other: 'Другие' };
+    const statuses = { pending: 'На рассмотрении', approved: 'Одобрено', rejected: 'Отклонено', cancelled: 'Отозвано' };
+    try {
+        const response = await apiRequest('getMySubmissions', {}, true);
+        if (request !== profileLibraryRequest || !container?.isConnected) return;
+        if (!response.success) throw new Error(response.error);
+        const entries = response.requests;
+        const selectedId = new URLSearchParams(location.search).get('submission');
+        const root = document.createElement('section');
+        root.className = 'profile-submissions';
+        root.innerHTML = `<div class="profile-submissions-toolbar">
+            ${entries.length ? `<nav aria-label="Категории заявок">${Object.entries({ all: 'Все', ...categories })
+            .filter(([key]) => key === 'all' || entries.some(row => row.category === key))
+            .map(([key,label]) => `<button type="button" class="btn btn-ghost btn-sm" data-category="${key}" aria-pressed="${key === 'all'}">${label}</button>`).join('')}</nav>` : ''}
+            ${renderProfileSubmissionForm()}
+            </div><div data-submissions-list></div>`;
+        const render = category => {
+            root.querySelector('[data-submissions-list]').innerHTML = entries.filter(row => category === 'all' || category === row.category).map(row => {
+                const status = row.status === 'pending' && row.latest === 'question' ? 'Нужно уточнение' : statuses[row.status] || 'На рассмотрении';
+                return `<details data-submission="${catalogAttribute(row.submission_id)}"${String(row.submission_id) === selectedId ? ' open' : ''}>
+                    <summary><strong>${escapeHtml(row.title)}</strong> <small>${categories[row.category] || 'Другие'} · <span data-profile-submission-status>${status}</span></small></summary>
+                    ${row.body ? `<p>${escapeHtml(row.body)}</p>` : ''}
+                    ${row.review_comment ? `<p><strong>Комментарий</strong> · ${escapeHtml(row.review_comment)}</p>` : ''}
+                    ${row.category === 'glossary' && row.request_id ? `<a href="?page=glossary-request&amp;id=${encodeURIComponent(row.request_id)}" onclick="handleLinkClick(event)">Открыть переписку</a>`
+                        : row.category !== 'glossary' ? '<div data-profile-submission-thread></div>' : ''}
+                    <small>Подана ${escapeHtml(formatDate(row.created_at))}</small></details>`;
+            }).join('') || '<p class="profile-empty-state">Вы пока не подавали заявок.</p>';
+        };
+        root.addEventListener('click', event => {
+            const retry = event.target.closest('[data-profile-submission-retry]');
+            if (retry) {
+                loadProfileSubmissionThread(retry.closest('details'), true);
+                return;
+            }
+            const clicked = event.target.closest('[data-category]');
+            if (!clicked) return;
+            for (const button of root.querySelectorAll('[data-category]')) button.setAttribute('aria-pressed', String(button === clicked));
+            render(clicked.dataset.category);
+        });
+        root.addEventListener('toggle', event => {
+            if (event.target.matches('details[data-submission][open]')) loadProfileSubmissionThread(event.target);
+        }, true);
+        render('all');
+        container.replaceChildren(root);
+        setupProfileSubmissionForm(root);
+        const initiallyOpen = root.querySelector('details[open]');
+        if (initiallyOpen) {
+            loadProfileSubmissionThread(initiallyOpen);
+            requestAnimationFrame(() => initiallyOpen.scrollIntoView({ block: 'nearest' }));
+        } else if (selectedId) {
+            showToast('Эта заявка недоступна в вашем профиле.', 'error');
+        }
+    } catch (error) {
+        if (request !== profileLibraryRequest || !container?.isConnected) return;
+        container.innerHTML = `<p>${escapeHtml(error.message)}</p><button class="btn btn-secondary" onclick="renderProfileSubmissions()">Повторить</button>`;
+    }
+}
+
+async function loadProfileSubmissionThread(card, force = false) {
+    const panel = card?.querySelector('[data-profile-submission-thread]');
+    if (!panel || panel.dataset.state === 'loading' || (!force && panel.dataset.state)) return;
+    panel.dataset.state = 'loading';
+    panel.innerHTML = '<p role="status">Загружаем переписку…</p>';
+    const id = card.dataset.submission;
+    try {
+        const result = await apiRequest('getSubmission', { submission_id: id }, true);
+        if (!panel.isConnected) return;
+        if (!result?.success) throw new Error(result?.error || 'Не удалось загрузить переписку.');
+        const row = result.request;
+        const messages = Array.isArray(row.messages) ? row.messages : [];
+        const visibleMessages = messages.filter(message => message.text &&
+            (!['approved', 'rejected'].includes(message.action) || message.text !== row.comment));
+        const canReply = row.status === 'pending' && row.can_reply;
+        panel.dataset.state = 'ready';
+        card.querySelector('[data-profile-submission-status]').textContent =
+            canReply ? 'Нужно уточнение' : glossaryDecisionLabels[row.status] || 'Закрыто';
+        panel.innerHTML = `
+            ${row.aliases?.length ? `<p><small>Другие имена</small> ${escapeHtml(row.aliases.join(' · '))}</p>` : ''}
+            ${row.author_id ? `<a href="${getAuthorHref({id: row.author_id, name: row.title})}" onclick="handleLinkClick(event)">Карточка автора</a>` : ''}
+            ${visibleMessages.length ? `<ol class="profile-submission-messages" aria-label="Переписка по заявке">
+                ${visibleMessages.map(message => `<li><small>${glossaryDecisionLabels[message.action] || 'Сообщение'}
+                    ${message.at ? ' · ' + escapeHtml(formatDate(message.at)) : ''}</small>
+                    <p>${escapeHtml(message.text)}</p></li>`).join('')}
+                </ol>` : ''}
+            ${canReply ? `<form class="profile-submission-reply">
+                <label>Ответ модератору<textarea class="form-textarea" name="message" maxlength="2000" rows="3" required></textarea></label>
+                <button class="btn btn-primary btn-sm" type="submit">Ответить</button>
+                <p role="status"></p>
+            </form>` : ''}`;
+        const form = panel.querySelector('.profile-submission-reply');
+        form?.addEventListener('submit', async event => {
+            event.preventDefault();
+            const button = form.querySelector('button');
+            const input = form.elements.message;
+            const status = form.querySelector('[role="status"]');
+            const message = input.value.trim();
+            if (button.disabled) return;
+            if (!message) {
+                input.focus();
+                return;
+            }
+            button.disabled = true;
+            try {
+                const saved = await apiPostRequest('reviewSubmission', { submission_id: id,
+                    decision: 'reply', message, revision: messages.length });
+                if (!saved?.success) throw new Error(saved?.error || 'Не удалось отправить ответ.');
+                if (panel.isConnected) {
+                    showToast('Ответ отправлен.', 'success');
+                    card.querySelector('summary').focus({ preventScroll: true });
+                    await loadProfileSubmissionThread(card, true);
+                }
+            } catch (error) {
+                status.textContent = error.message;
+            } finally {
+                button.disabled = false;
+            }
+        });
+    } catch (error) {
+        if (!panel.isConnected) return;
+        panel.dataset.state = 'error';
+        panel.innerHTML = `<p role="alert">${escapeHtml(error.message)}</p>
+            <button type="button" class="btn btn-secondary btn-sm" data-profile-submission-retry>Повторить</button>`;
+    }
+}
+
+function renderProfileSubmissionForm() {
+    const types = [
+        ['author', 'Автор', 'book-open', 'submit_author', 'Имя автора', 200,
+            '<label>Другие имена<input name="aliases" class="form-input" maxlength="500" placeholder="Через запятую"></label><label>Об авторе<textarea name="bio" class="form-textarea" maxlength="3000" rows="3"></textarea></label>'],
+        ['tag', 'Тег', 'bookmark', 'submit_tag', 'Название тега', 80, ''],
+        ['glossary', 'Термин', 'dictionary', 'submit_glossary', 'Название термина', 160,
+            '<label>Пояснение<textarea name="definition" class="form-textarea" maxlength="3000" rows="3" required></textarea></label><label>Язык оригинала<input name="original_language" class="form-input" maxlength="80"></label>']
+    ].filter(([, , , permission]) => hasUserPermission(permission, Boolean(STATE.currentUser?.user_id != null)));
+    if (!types.length) return '';
+    return `<button type="button" class="btn btn-primary btn-sm" data-open-submission aria-haspopup="dialog">Новая заявка</button>
+        <dialog class="profile-submission-dialog" aria-labelledby="profile-submission-heading">
+            <form autocomplete="off">
+                <header>
+                    <h2 id="profile-submission-heading">Новая заявка</h2>
+                    <button type="button" class="btn btn-ghost btn-icon" aria-label="Закрыть" data-close-submission>${renderUiIcon('close')}</button>
+                </header>
+                <fieldset class="profile-submission-types">
+                    <legend class="visually-hidden">Вид заявки</legend>
+                    ${types.map(([key, label, icon], index) => `<label><input type="radio" name="type" value="${key}"${index === 0 ? ' checked' : ''}>${renderUiIcon(icon)}${label}</label>`).join('')}
+                </fieldset>
+                ${types.map(([key, , , , label, limit, extra], index) => `<fieldset class="profile-submission-fields" data-submission-form="${key}"${index ? ' hidden disabled' : ''}>
+                    <legend class="visually-hidden">${label}</legend>
+                    <label>${label}<input name="name" class="form-input" maxlength="${limit}" required></label>
+                    ${extra}
+                </fieldset>`).join('')}
+                <p role="alert" data-submission-error hidden></p>
+                <button type="submit" class="btn btn-primary">Отправить заявку</button>
+            </form>
+        </dialog>`;
+}
+
+function setupProfileSubmissionForm(root) {
+    const dialog = root.querySelector('.profile-submission-dialog');
+    if (!dialog) return;
+    const form = dialog.querySelector('form');
+    const send = form.querySelector('[type="submit"]');
+    const exit = form.querySelector('[data-close-submission]');
+    const error = form.querySelector('[data-submission-error]');
+    const termId = crypto.randomUUID();
+    root.querySelector('[data-open-submission]').onclick = () => dialog.showModal();
+    exit.onclick = () => dialog.close();
+    dialog.addEventListener('cancel', event => { if (send.disabled) event.preventDefault(); });
+    dialog.addEventListener('click', event => { if (!send.disabled) closeDialogOnBackdrop(event); });
+    form.addEventListener('change', event => {
+        if (event.target.name !== 'type') return;
+        for (const fields of form.querySelectorAll('[data-submission-form]')) {
+            fields.hidden = fields.disabled = fields.dataset.submissionForm !== event.target.value;
+        }
+        error.hidden = true;
+    });
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (send.disabled) return;
+        const { type, name, aliases, bio, definition, original_language } = Object.fromEntries(new FormData(form));
+        const action = { author: 'createAuthorSubmission', tag: 'createTagSubmission', glossary: 'submitGlossaryRequest' }[type];
+        const data = type === 'glossary' ? { request_id: termId, term: name, definition, original_language } : { name, aliases, bio };
+        send.disabled = exit.disabled = true;
+        error.hidden = true;
+        try {
+            const result = await apiPostRequest(action, data);
+            if (!result.success) throw new Error(result.error || 'Не удалось отправить заявку');
+            dialog.close();
+            showToast('Заявка отправлена на модерацию', 'success');
+            const container = root.parentElement;
+            if (container?.isConnected) {
+                await renderProfileSubmissions();
+                container.querySelector('[data-open-submission]')?.focus({ preventScroll: true });
+            }
+        } catch (failure) {
+            error.textContent = failure.message;
+            error.hidden = false;
+        } finally {
+            send.disabled = exit.disabled = false;
+        }
+    });
 }
 
 async function renderProfileCreatedNovels() {

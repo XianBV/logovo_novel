@@ -139,7 +139,7 @@ function createReadingSettingsPanel(chapter) { // Принимаем весь о
         <div class="setting-group">
             <label>Тема</label>
             <button class="btn btn-secondary btn-sm" id="reader-theme-toggle-btn" onclick="toggleThemeMode()" style="width: 100%;">
-                ${currentThemeMode === 'dark' ? 'Тема: Светлая ☀️' : 'Тема: Тёмная 🌙'}
+                ${currentThemeMode === 'dark' ? 'Тема: Светлая' : 'Тема: Тёмная'} ${renderThemeIcon('sun-moon')}
             </button>
         </div>
 
@@ -174,7 +174,7 @@ function getReadingSettings() {
         lineHeight: '1.6',
         autoScroll: false
     };
-
+    
     const saved = localStorage.getItem('reading-settings');
     return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
 }
@@ -186,10 +186,10 @@ function saveReadingSettings(settings) {
 function applyReadingSettings(settings) {
     const text = document.getElementById('chapter-text');
     if (!text) return;
-
+    
     text.style.fontSize = settings.fontSize + 'px';
     text.style.lineHeight = settings.lineHeight;
-
+    
     const fontFamilies = {
         default: 'var(--font-reading)',
         serif: 'Georgia, "Times New Roman", serif',
@@ -197,7 +197,7 @@ function applyReadingSettings(settings) {
         monospace: '"Courier New", monospace'
     };
     text.style.fontFamily = fontFamilies[settings.fontFamily] || fontFamilies.default;
-
+    
     const widths = {
         narrow: '600px',
         medium: '800px',
@@ -210,10 +210,10 @@ function applyReadingSettings(settings) {
 function adjustFontSize(delta) {
     const settings = getReadingSettings();
     settings.fontSize = Math.max(12, Math.min(32, settings.fontSize + delta));
-
+    
     const display = document.getElementById('font-size-display');
     if (display) display.textContent = settings.fontSize + 'px';
-
+    
     saveReadingSettings(settings);
     applyReadingSettings(settings);
 }
@@ -243,7 +243,7 @@ function toggleAutoScroll(enabled) {
     const settings = getReadingSettings();
     settings.autoScroll = enabled;
     saveReadingSettings(settings);
-
+    
     if (enabled) {
         startAutoScroll();
     } else {
@@ -271,13 +271,13 @@ function resetReadingSettings() {
     localStorage.removeItem('reading-settings');
     const settings = getReadingSettings();
     applyReadingSettings(settings);
-
+    
     document.getElementById('font-family-select').value = settings.fontFamily;
     document.getElementById('text-width-select').value = settings.textWidth;
     document.getElementById('line-height-select').value = settings.lineHeight;
     document.getElementById('auto-scroll').checked = settings.autoScroll;
     document.getElementById('font-size-display').textContent = settings.fontSize + 'px';
-
+    
     showToast('Настройки сброшены', 'info');
 }
 
@@ -569,7 +569,7 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
     // 4. Сортируем КЛЮЧИ томов с учетом "Основного тома" и chapterSortOrder
     const sortedVolumeKeys = Object.keys(volumes).sort((keyA, keyB) => {
         const orderMultiplier = chapterSortOrder === 'asc' ? 1 : -1;
-
+        
         // ✨ ФИНАЛЬНОЕ ИСПРАВЛЕНИЕ:
         // Проверяем ключ по имени, а не по номеру "09999"
         const isA_Main = keyA.endsWith('-Основной том');
@@ -580,13 +580,13 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
             // A = "Основной", B = "Номерной"
             // Цель (asc): Основной ПЕРВЫЙ. A должен быть ДО B. -> return -1
             // Цель (desc): Основной ПОСЛЕДНИЙ. A должен быть ПОСЛЕ B. -> return 1
-            return chapterSortOrder === 'asc' ? -1 : 1;
+            return chapterSortOrder === 'asc' ? -1 : 1; 
         }
         if (!isA_Main && isB_Main) {
             // A = "Номерной", B = "Основной"
             // Цель (asc): Основной (B) ПЕРВЫЙ. A должен быть ПОСЛЕ B. -> return 1
             // Цель (desc): Основной (B) ПОСЛЕДНИЙ. A должен быть ДО B. -> return -1
-            return chapterSortOrder === 'asc' ? 1 : -1;
+            return chapterSortOrder === 'asc' ? 1 : -1; 
         }
 
         // Логика для обычных томов (или если оба основные / оба не основные)
@@ -664,8 +664,8 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     } else if (isOwner) {
         // ОБЫЧНЫЙ РЕЖИМ: Показываем "Docs" для владельца
         actionsHtml = `
-            <a href="https://docs.google.com/document/d/${chapter.file_id}/edit"
-               target="_blank"
+            <a href="https://docs.google.com/document/d/${chapter.file_id}/edit" 
+               target="_blank" 
                class="btn btn-sm btn-ghost chapter-docs-link"
                title="Открыть в Google Docs"
                onclick="event.stopPropagation()">
@@ -732,7 +732,7 @@ function toggleChapterOrderV2() {
             window.currentNovelReferenceV2
         );
         // Повторно инициализируем тултипы, так как элементы перерисованы
-        initializeTooltips();
+        initializeTooltips(); 
     }
 }
 
@@ -1565,9 +1565,9 @@ async function renderChapterReadPage(
     if (!container) return;
 
     showLoading(true, { animationType: 'bubbles' });
-
+    
     container.innerHTML = `<div class="page-content chapter-read-page"></div>`;
-
+    
     try {
         // ВАЖНО: Я предполагаю, что твой ответ от 'getChapter'
         // теперь также включает:
@@ -1588,7 +1588,7 @@ async function renderChapterReadPage(
             'getChapter',
             requestParams
         );
-
+        
         if (response.success && response.chapter) {
             const chapter = response.chapter;
             const chapterId = chapter.chapter_id;
@@ -1624,20 +1624,20 @@ async function renderChapterReadPage(
             // Сохраняем данные для оверлея быстрой навигации
             window.currentChapterList = chapter.allChapters || [];
             window.currentNovelIdForNav = novelReference;
-
+            
             // Генерируем хлебные крошки
             // Здесь мы тоже должны опираться на access_type, если сервер его отдает вместе с главой,
             // но главное - текст (novelTitle) должен быть названием.
             const useSlug = (chapter.novel_access_type === 'link_only' || chapter.novel_access_type === 'private') && chapter.novel_slug;
 
             const breadcrumbs = getBreadcrumbs('chapter-read', {
-                novelId: useSlug ? chapter.novel_slug : chapter.novel_id,
+                novelId: useSlug ? chapter.novel_slug : chapter.novel_id, 
                 novelTitle: chapter.novel_title, // <-- Отображается красивое название
                 chapterTitle: `Глава ${chapter.chapter_number}`
             });
 
             // Рендерим всё
-            renderChapterContentV2(chapter, breadcrumbs);
+            renderChapterContentV2(chapter, breadcrumbs); 
 
             // Сначала возвращаем читателя к сохранённому абзацу, затем начинаем
             // запоминать новое место при прокрутке.
@@ -1645,20 +1645,25 @@ async function renderChapterReadPage(
 
             const overlay = document.getElementById('chapter-load-overlay');
             if (overlay) overlay.style.display = 'none';
-
+            
             // Запускаем JS для скролла хедера
             setupReaderHeaderScroll();
         } else {
-            throw new Error(response.error || 'Глава не найдена');
+            const error = new Error(response.error || 'Глава не найдена');
+            error.code = response.code;
+            throw error;
         }
     } catch (error) {
-        container.innerHTML = `
-            <div class="error-page">
-                <h3>❌ Ошибка загрузки главы</h3>
-                <p>${escapeHtml(error.message)}</p>
-                <button class="btn btn-primary" onclick="goBackInHistory()">← Вернуться</button>
-            </div>
-        `;
+        if (!error.apiRequest && !error.code) reportBrowserIncident('RENDER_FAILED');
+        const temporarilyUnavailable = error.code === 'CHAPTER_TEXT_UNAVAILABLE';
+        const inaccessible = [400, 403, 404].includes(error.status);
+        const title = temporarilyUnavailable ? 'Текст главы временно недоступен' :
+            inaccessible ? 'Не удалось открыть главу' : 'Не удалось загрузить главу';
+        const description = temporarilyUnavailable ? 'Попробуйте открыть главу чуть позже.' :
+            inaccessible ? 'Проверьте ссылку или выберите главу в оглавлении.' : 'Проверьте соединение и попробуйте ещё раз.';
+        document.getElementById('main-header')?.classList.remove('is-hidden');
+        renderReadingError(container, { title, description, retry: inaccessible ? null : retryReadingPage,
+            novelId: chapterNumber !== null ? chapterReference : null });
     } finally {
         showLoading(false);
         const overlay = document.getElementById('chapter-load-overlay');
@@ -1667,21 +1672,21 @@ async function renderChapterReadPage(
 }
 
 // Заменяем существующую renderChapterContentV2
-function renderChapterContentV2(chapter, breadcrumbsHtml) {
+function renderChapterContentV2(chapter, breadcrumbsHtml) { 
     const container = document.querySelector('.chapter-read-page');
     if (!container) return;
     const novelReference = getChapterNovelReference(chapter);
-
+    
     // --- 1. HTML для нового хедера ---
     const readerHeaderHtml = `
         <header class="reader-header" id="reader-header">
             <div class="reader-header-left">
-                <a href="/?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn-reader-back" title="К новелле">
+            <a href="?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn-reader-back" title="К новелле">
                     <span>←</span>
                 </a>
             </div>
             <div class="reader-header-center">
-                <button class="btn-reader-title" onclick="toggleChapterQuickNav()">
+                <button type="button" class="btn-reader-title" aria-haspopup="dialog" aria-expanded="false" onclick="openChapterQuickNav(this)">
                     <span>
                         Гл. ${chapter.chapter_number}: ${escapeHtml(chapter.chapter_title)}
                     </span>
@@ -1712,11 +1717,11 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
                     `
                     : '<span></span>'
             }
-
+            
             <a href="/?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn btn-nav-toc">
                 Оглавление
             </a>
-
+            
             ${
                 chapter.nextChapterNumber !== null &&
                 chapter.nextChapterNumber !== undefined
@@ -1737,9 +1742,9 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
     // --- 3. HTML для контента (с крошками) ---
     const contentHtml = `
         <article class="chapter-content-wrapper">
-
-            ${breadcrumbsHtml}
-
+            
+            ${breadcrumbsHtml} 
+            
             <div class="chapter-text" id="chapter-text">
                 ${(chapter.content || chapter.content_rich) ? renderChapterRichContent(chapter.content_rich, chapter.content) : `
                     <div class="no-content">
@@ -1747,15 +1752,15 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
                     </div>
                 `}
             </div>
-
+            
             ${bottomNavHtml}
-
+            
         </article>
     `;
-
+    
     // Сначала вставляем хедер, потом контент
     container.innerHTML = readerHeaderHtml + contentHtml;
-
+    
     // Применяем настройки (если они есть)
     const settings = getReadingSettings();
     setTimeout(() => applyReadingSettings(settings), 100);
@@ -1764,31 +1769,17 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
 /**
  * Показывает или скрывает оверлей быстрой навигации по главам
  */
-function toggleChapterQuickNav() {
-    let overlay = document.getElementById('quick-nav-overlay');
-
-    // Если оверлей еще не создан, создаем его
-    if (!overlay) {
-        overlay = renderChapterQuickNav();
-    }
-
-    // Показываем или скрываем
-    const isVisible = overlay.classList.toggle('show');
-    document.body.style.overflow = isVisible ? 'hidden' : '';
-
-    // Если показали, фокусируемся на поиске
-    if (isVisible) {
-        const searchInput = document.getElementById('quick-nav-search');
-        if (searchInput) {
-            searchInput.focus();
-        }
-    }
+function openChapterQuickNav(opener) {
+    const dialog = document.getElementById('quick-nav-overlay') || renderChapterQuickNav(opener);
+    if (dialog.open) return;
+    dialog.showModal();
+    opener.setAttribute('aria-expanded', 'true');
 }
 
 /**
  * Создает HTML для оверлея быстрой навигации (вызывается 1 раз)
  */
-function renderChapterQuickNav() {
+function renderChapterQuickNav(opener) {
     const chapters = window.currentChapterList || [];
     const novelId = window.currentNovelIdForNav || null;
 
@@ -1801,63 +1792,72 @@ function renderChapterQuickNav() {
 
     });
 
-    const overlay = document.createElement('div');
-    overlay.id = 'quick-nav-overlay';
-
+    const dialog = document.createElement('dialog');
+    dialog.id = 'quick-nav-overlay';
+    dialog.setAttribute('aria-label', 'Переход к главе');
+    
     const listHtml = sortedChaptersForNav.length > 0
         ? sortedChaptersForNav.map(ch => `
-            <a href="/?page=chapter-read&novel=${encodeURIComponent(novelId)}&chapter=${encodeURIComponent(ch.chapter_number)}"
+            <a href="?page=chapter-read&amp;novel=${encodeURIComponent(novelId)}&amp;chapter=${encodeURIComponent(ch.chapter_number)}"
                class="quick-nav-item"
-               onclick="handleLinkClick(event); toggleChapterQuickNav()">
+               onclick="handleLinkClick(event)">
                 <span class="quick-nav-number">Гл. ${ch.chapter_number}</span>
                 <span class="quick-nav-title">${escapeHtml(ch.chapter_title)}</span>
             </a>
           `).join('')
         : '<p class="text-muted">Список глав не загружен</p>';
 
-    overlay.innerHTML = `
+    dialog.innerHTML = `
         <div class="quick-nav-header">
-            <input type="text" id="quick-nav-search" class="form-input"
+            <input type="text" id="quick-nav-search" class="form-input" autofocus
+                   aria-label="Поиск по номеру или названию главы"
                    placeholder="Поиск по номеру или названию..."
                    oninput="filterQuickNav(this.value)">
-            <button class="quick-nav-close" onclick="toggleChapterQuickNav()">×</button>
+            <button type="button" class="quick-nav-close" aria-label="Закрыть поиск по главам">${renderUiIcon('close')}</button>
         </div>
         <div class="quick-nav-list">
             ${listHtml}
+            ${sortedChaptersForNav.length ? '<p class="text-muted" data-no-matches role="status" hidden>Главы не найдены.</p>' : ''}
         </div>
         ${novelId ? `
             <div class="quick-nav-footer">
-                <a href="/?page=novel-details&id=${novelId}"
+                <a href="?page=novel-details&amp;id=${encodeURIComponent(novelId)}"
                    class="btn btn-secondary"
-                   onclick="handleLinkClick(event); toggleChapterQuickNav()">
+                   onclick="handleLinkClick(event)">
                     Перейти к оглавлению
                 </a>
             </div>
         ` : ''}
     `;
-
-    document.body.appendChild(overlay);
-    return overlay;
+    
+    dialog.querySelector('.quick-nav-close').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', closeDialogOnBackdrop);
+    dialog.addEventListener('close', () => {
+        opener.setAttribute('aria-expanded', 'false');
+        if (opener.isConnected) opener.focus({ preventScroll: true });
+    });
+    document.body.appendChild(dialog);
+    return dialog;
 }
 
 /**
  * Фильтрует список в оверлее быстрой навигации
  */
 function filterQuickNav(query) {
-    const list = document.querySelector('.quick-nav-list');
+    const list = document.querySelector('#quick-nav-overlay .quick-nav-list');
     if (!list) return;
-
+    
     const items = list.getElementsByTagName('a');
     const normalizedQuery = query.toLowerCase().trim();
 
-    for (let item of items) {
-        const text = item.textContent.toLowerCase();
-        if (text.includes(normalizedQuery)) {
-            item.style.display = 'flex';
-        } else {
-            item.style.display = 'none';
-        }
+    let found = false;
+    for (const item of items) {
+        const matches = item.textContent.toLowerCase().includes(normalizedQuery);
+        item.hidden = !matches;
+        found ||= matches;
     }
+    const empty = list.querySelector('[data-no-matches]');
+    if (empty) empty.hidden = found;
 }
 
 /**
@@ -1980,7 +1980,7 @@ async function renderChapterFormPage(
     if (!container) return;
 
     const isEdit = !!chapterId || (chapterNumber !== null && chapterNumber !== undefined && chapterNumber !== '');
-
+    
     // ✅ КРИТИЧНО: Объявляем переменные ВНЕ блока try
     let chapterData = null;
     let novelData = null;
@@ -2030,7 +2030,7 @@ async function renderChapterFormPage(
             console.log('🔍 Запрашиваем следующий номер для новеллы:', novelId);
             const nextNumResponse = await apiRequest('getNextChapterNumber', { novel_id: novelId });
             console.log('📥 Ответ от сервера:', nextNumResponse);
-
+            
             if (nextNumResponse.success) {
                 nextChapterNumber = nextNumResponse.next_number;
                 console.log('✅ Следующий номер главы:', nextChapterNumber);
@@ -2038,17 +2038,17 @@ async function renderChapterFormPage(
                 console.warn('⚠️ Не удалось получить следующий номер:', nextNumResponse.error);
             }
         }
-
+        
         // ✨ Автозаполнение тома
         if (!isEdit && novelData.chapters && novelData.chapters.length > 0) {
             console.log('📚 Ищем последний том. Всего глав:', novelData.chapters.length);
-
+            
             // Сортируем главы по номеру и берём последнюю
             const sortedChapters = [...novelData.chapters].sort((a, b) => b.chapter_number - a.chapter_number);
             const lastChapter = sortedChapters[0];
-
+            
             console.log('📖 Последняя глава:', lastChapter);
-
+            
             if (lastChapter.volume_name) {
                 lastVolumeName = lastChapter.volume_name;
                 console.log('✅ Последний том:', lastVolumeName);
@@ -2058,7 +2058,7 @@ async function renderChapterFormPage(
         } else {
             console.log('ℹ️ Нет глав для автозаполнения тома (isEdit:', isEdit, ', глав:', novelData?.chapters?.length || 0, ')');
         }
-
+        
         // Собираем уникальные названия томов для datalist
         existingVolumes = novelData.chapters.map(ch => ch.volume_name).filter(Boolean);
         uniqueVolumes = [...new Set(existingVolumes)];
@@ -2067,14 +2067,14 @@ async function renderChapterFormPage(
                 ${escapeHtml(vol)}
             </button>
         `).join('');
-
+       
     } catch (error) {
         showToast('Ошибка загрузки: ' + error.message, 'error');
         showLoading(false);
         goBackInHistory();
         return;
     }
-
+    
     showLoading(false);
 
     const useNovelSlug = (novelData.access_type === 'link_only' || novelData.access_type === 'private') && novelData.slug;
@@ -2126,7 +2126,7 @@ async function renderChapterFormPage(
             page: 'novel-details',
             params: { id: String(novelReference) }
         };
-
+    
     container.innerHTML = `
         <div class="page-content chapter-form-page">
             <div class="chapter-editor-topbar">
@@ -2153,7 +2153,7 @@ async function renderChapterFormPage(
                     <button type="button" class="btn btn-secondary btn-sm" id="chapter-draft-discard-btn">Удалить</button>
                 </div>
             </div>
-
+            
             <form id="chapter-form" class="chapter-form">
                 <input type="hidden" id="chapter-novel-id" name="novel_id" value="${novelId}">
                 ${chapterId ? `<input type="hidden" name="chapter_id" value="${chapterId}">` : ''}
@@ -2285,7 +2285,7 @@ async function renderChapterFormPage(
             </form>
         </div>
     `;
-
+    
     setupChapterForm(novelId, chapterId);
 }
 
@@ -2294,7 +2294,7 @@ function setupChapterForm(novelId, chapterId) {
     if (form) {
         form.addEventListener('submit', handleChapterSubmit);
     }
-
+    
     // Проверка номера главы на дубликаты
     const numberInput = document.getElementById('chapter-number');
     const hint = document.getElementById('chapter-number-hint'); // Получаем элемент подсказки один раз
@@ -2317,7 +2317,7 @@ function setupChapterForm(novelId, chapterId) {
             }
 
             const currentAttempt = ++checkAttempt; // Увеличиваем счетчик для этой попытки
-
+            
             // Уменьшаем задержку до 500мс
             chapterNumberCheckTimeout = setTimeout(async () => {
                 if (currentAttempt !== checkAttempt) {
@@ -2349,7 +2349,7 @@ function setupChapterForm(novelId, chapterId) {
                      console.log('Результат проверки номера отменен (устарел)');
                      return;
                   }
-
+                  
                   // Проверяем, не изменилось ли значение, пока ждали ответа
                   if (numberInput.value.trim() !== currentNumber) return;
 
@@ -3026,20 +3026,20 @@ async function handleChapterSubmit(e) {
     form.dataset.submitting = 'true';
     const submitButton = document.querySelector(`button[type="submit"][form="${form.id}"]`);
     if (submitButton) submitButton.disabled = true;
-
+    
     showLoading(true, {
         title: 'Сохранение главы',
         description: 'Создание документа в Google Drive...'
     });
-
+    
     syncChapterEditorFields();
     const formData = new FormData(form);
     const chapterData = {};
-
+    
     formData.forEach((value, key) => {
         if (value || key === 'publish_at' || key === 'volume_name') chapterData[key] = value;
     });
-
+    
     // Нормализуем номер главы
     chapterData.chapter_number = normalizeChapterNumber(chapterData.chapter_number);
     if (chapterData.publish_at) {
@@ -3048,16 +3048,16 @@ async function handleChapterSubmit(e) {
             chapterData.publish_at = localPublishDate.toISOString();
         }
     }
-
+    
     try {
         const action = chapterData.chapter_id ? 'updateChapter' : 'addChapter';
         const response = await apiPostRequest(action, chapterData);
-
+        
         if (response.success) {
             clearChapterEditorDraft(chapterData.novel_id, chapterData.chapter_id);
             showToast('Глава сохранена!', 'success');
             clearCache();
-
+            
             setTimeout(() => {
                 returnFromChapterEditor();
             }, 1000);
@@ -3120,13 +3120,13 @@ function handleDeleteChapter(chapterId, chapterTitle) {
 
 async function deleteChapter(chapterId) {
     showLoading(true, { title: 'Удаление главы' });
-
+    
     try {
-        const response = await apiPostRequest('deleteChapter', {
-            chapterId: chapterId,
-            permanent: false
+        const response = await apiPostRequest('deleteChapter', { 
+            chapterId: chapterId, 
+            permanent: false 
         });
-
+        
         if (response.success) {
             showToast('Глава перемещена в корзину', 'success');
             clearCache();

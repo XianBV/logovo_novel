@@ -1,0 +1,78 @@
+[data-theme="hybrid"][data-mode="light"] {
+    --bg-primary: #f2f4f8;
+    --bg-secondary: #e8edf5;
+    --bg-card: #f8faff;
+    --bg-card-rgb: 248, 250, 255;
+    --text-primary: #1b2943;
+    --text-secondary: #526079;
+    --text-inverse: #fff;
+    --border-color: #ccd5e3;
+    --accent-primary: #3e5499;
+    --btn-primary-bg: #394f92;
+}
+
+[data-theme="hybrid"][data-mode="dark"] {
+    --bg-primary: #141c29;
+    --palette-bg-dark-primary-rgb: 20, 28, 41;
+    --bg-secondary: #1d293b;
+    --bg-card: #1a2433;
+    --bg-card-rgb: 26, 36, 51;
+    --text-primary: #ecf0f7;
+    --text-secondary: #b4c1d2;
+    --text-inverse: #122832;
+    --border-color: #34435c;
+    --accent-primary: #9ad7ba;
+    --btn-primary-bg: var(--accent-primary);
+}
+
+[data-theme="hybrid"][data-mode] {
+    --bg-tertiary: color-mix(in srgb, var(--bg-secondary) 74%, var(--border-color));
+    --text-muted: var(--text-secondary);
+    --text-tertiary: var(--text-secondary);
+    --neutral-caption: var(--text-secondary);
+    --link-color: var(--accent-primary);
+    --border-focus: var(--accent-primary);
+    --accent-primary-hover: var(--text-primary);
+    --accent-danger: #ef4444;
+    --accent-warning: #f97316;
+    --accent-success: #22c55e;
+    --accent-highlight: color-mix(in srgb, var(--accent-primary) 20%, transparent);
+    --library-line: var(--border-color);
+    --header-gradient-start: var(--bg-primary);
+    --header-gradient-end: var(--bg-primary);
+    --btn-primary-border: var(--btn-primary-bg);
+    --btn-primary-text: var(--text-inverse);
+    --btn-primary-bg-hover: var(--text-primary);
+    --btn-primary-text-hover: var(--bg-primary);
+    --btn-primary-border-hover: var(--text-primary);
+    --btn-secondary-bg: var(--bg-card);
+    --btn-secondary-text: var(--text-primary);
+    --btn-secondary-border: var(--border-color);
+    --btn-secondary-bg-hover: var(--bg-secondary);
+    --btn-secondary-text-hover: var(--text-primary);
+    --btn-secondary-border-hover: var(--accent-primary);
+    --btn-login-bg: var(--btn-secondary-bg);
+    --btn-login-text: var(--btn-secondary-text);
+    --btn-login-border: var(--btn-secondary-border);
+    --btn-login-bg-hover: var(--btn-secondary-bg-hover);
+    --btn-login-text-hover: var(--btn-secondary-text-hover);
+    --btn-login-border-hover: var(--btn-secondary-border-hover);
+    --overlay-bg: rgb(0 0 0 / 50%);
+}
+
+[data-theme="hybrid"] .novel-details-page { --novel-link-light-accent: var(--accent-primary); }
+[data-theme="hybrid"] .novel-details-page .page-header { padding-block: .22rem .57rem; border-block-end: 1px solid var(--library-line); margin-block-end: 1.1rem; }
+[data-theme="hybrid"] .novel-details-page .novel-cover-open { display: block; border: 1px solid var(--border-color); border-radius: 10px; box-shadow: none; }
+[data-theme="hybrid"] .novel-details-page .novel-cover-open img { border-radius: inherit; border: 0; }
+[data-theme="hybrid"] .novel-details-page .start-reading-btn { border-radius: 4px; box-shadow: none; font-weight: 650; min-height: 2.65rem; }
+[data-theme="hybrid"] .novel-details-page .novel-main-title { font: 600 clamp(1.42rem, 2.45vw, 1.97rem)/1.16 var(--font-display); letter-spacing: -.03em; }
+[data-theme="hybrid"] .novel-details-page .novel-alt-titles-trigger { font: inherit; letter-spacing: inherit; }
+[data-theme="hybrid"] .novel-details-page .novel-info-desktop { padding: 1rem; background: var(--bg-secondary); border: 1px solid var(--library-line); border-radius: 10px; box-shadow: none; }
+[data-theme="hybrid"] .novel-details-page :is(.novel-info-desktop h3, .fixed-mobile-info-panel h2) { margin-block: 0 .5rem; font: 600 1.22rem/1.3 var(--font-display); }
+[data-theme="hybrid"] .novel-details-page .description-tabs .tab-btn.active { color: var(--text-primary); border-color: var(--accent-primary); }
+[data-theme="hybrid"] .novel-details-page :is(#float-description, .fixed-mobile-description) { font: .95rem/1.57 var(--font-body); }
+
+@media (max-width: 699px) {
+    [data-theme="hybrid"] .novel-details-page .page-header { margin-inline: 0; margin-block-end: .85rem; }
+    [data-theme="hybrid"] .novel-details-page .novel-main-title { font-size: 1.45rem; }
+}

@@ -260,6 +260,33 @@ test('доверенный адрес сайта сохраняет путь Git
   assert.equal(getAccountEmailConfig({ AUTH_EMAIL_ENABLED: 'true', AUTH_SITE_URL: 'http://untrusted.test', RESEND_API_KEY: 'x', AUTH_EMAIL_FROM: 'a@b.test' }).configured, false);
 });
 
+test('письмо восстановления использует только адрес текущей разрешённой среды', async () => {
+  const demoOrigin = 'https://demo.example.test';
+  for (const [surface, address] of [
+    [{ hosted: true, origin: 'https://example.test' }, 'https://example.test/library/'],
+    [{ host: '127.0.0.1:3000', port: 3000, origin: 'http://127.0.0.1:3000' }, 'http://127.0.0.1:3000/'],
+    [{ host: 'demo.example.test', port: 3000, origin: demoOrigin }, demoOrigin + '/'],
+    [{ host: '127.0.0.1:3000', port: 3000, origin: demoOrigin }, demoOrigin + '/'],
+    [{ hosted: true, origin: demoOrigin }, null],
+    [{ host: '127.0.0.1:3000', port: 3000, origin: 'https://other.example.test' }, null]
+  ]) {
+    const f = fixture();
+    const response = await requestAccountEmail('password_reset', f.state.user.email, {
+      ...f.options, accountEmailSurface: surface, env: { AUTH_DEMO_SITE_URL: demoOrigin }
+    });
+    await f.drain();
+    if (address) {
+      assert.equal(response.success, true);
+      const link = new URL(f.state.emails[0].link);
+      assert.equal(link.origin + link.pathname, address);
+    } else {
+      assert.equal(response.code, 'RESET_ORIGIN_UNAVAILABLE');
+      assert.equal(f.state.calls.length, 0);
+      assert.equal(f.state.emails.length, 0);
+    }
+  }
+});
+
 test('почтовый HTTP-запрос получает ключ только на сервере и ограничение ожидания', async () => {
   let sent;
   await sendAccountEmail({ to: 'reader@example.test', purpose: 'email_confirm', token: 'a'.repeat(64) }, { accountEmailConfig: configured, emailFetchImpl: async (url, options) => { sent = { url, options }; return { ok: true }; } });

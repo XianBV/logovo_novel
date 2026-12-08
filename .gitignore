@@ -9,3 +9,4 @@ supabase/functions/.env
 *.cmd
 code.gs
 Supabase.gs
+PROJECT_GUIDE.md

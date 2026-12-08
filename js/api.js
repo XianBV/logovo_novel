@@ -5,15 +5,82 @@
 
 const pendingApiReads = new Map();
 const latestApiReads = new Map();
+const pendingBrowserIncidents = new Map();
+const sentBrowserIncidents = new Set();
+let sendingBrowserIncidents = false;
+
+function reportBrowserIncident(code) {
+    if (typeof navigator === 'undefined') return;
+    const route = new URLSearchParams(window.location.search).get('page');
+    const page = typeof PAGE_TITLES !== 'undefined' && PAGE_TITLES.has(route) ? route : 'other';
+    const key = `${page}/${code}`;
+    if (sentBrowserIncidents.has(key) || pendingBrowserIncidents.size >= 12) return;
+    pendingBrowserIncidents.set(key, { page, code });
+    void flushBrowserIncidents();
+}
+
+async function flushBrowserIncidents() {
+    if (!pendingBrowserIncidents.size || sendingBrowserIncidents || navigator.onLine === false) return;
+    sendingBrowserIncidents = true;
+    try {
+        for (const [key, incident] of pendingBrowserIncidents) {
+            const response = await fetch(`${getNormalApiBase()}/browser-incident`, {
+                method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(incident), signal: AbortSignal.timeout(3000)
+            });
+            if (!response.ok && response.status >= 500) break;
+            pendingBrowserIncidents.delete(key);
+            sentBrowserIncidents.add(key);
+        }
+    } catch {
+        // The next successful request or the online event can retry delivery.
+    } finally {
+        sendingBrowserIncidents = false;
+    }
+}
+
+window.addEventListener?.('online', flushBrowserIncidents);
+window.addEventListener?.('error', event => {
+    if (event.error && !event.error.apiRequest) reportBrowserIncident('RENDER_FAILED');
+});
+window.addEventListener?.('unhandledrejection', event => {
+    if (!event.reason?.apiRequest) reportBrowserIncident('RENDER_FAILED');
+});
+
+function createApiError(response, result) {
+    const reference = /^[a-f0-9]{16}$/.test(result?.incident_id || '') ? result.incident_id : undefined;
+    const message = response.status >= 500 && !reference
+        ? 'Сайт временно не смог выполнить запрос. Попробуйте ещё раз.'
+        : result?.error || `Ошибка сервера: HTTP ${response.status}`;
+    return Object.assign(new Error(message), { code: result?.code, status: response.status, reference, apiRequest: true });
+}
+
+function noteApiFailure(error, aborted = false) {
+    if (aborted) reportBrowserIncident('REQUEST_TIMED_OUT');
+    else if (error instanceof SyntaxError) reportBrowserIncident('INVALID_RESPONSE');
+    else if (error instanceof TypeError && !error.apiRequest) reportBrowserIncident('NETWORK_FAILED');
+}
 const AUTHORIZED_READS = new Set([
-    'getNovel', 'getChapter', 'getChapterForEdit', 'getNovelPermissions', 'getAuthor', 'searchUserForPermission',
-    'getAdminContentList', 'getAdminErrors', 'getDashboardData', 'getAllUsers', 'searchUsers',
-    'getTrash', 'getSubmissions', 'getSetting'
+    'getNovel', 'getNovelGlossary', 'getNovelGallery', 'getChapter', 'getChapterForEdit', 'getHomeReading', 'getNovelPermissions', 'getAuthor', 'searchUserForPermission',
+    'getAdminContentList', 'getAdminErrors', 'getAdminDriveConnection', 'getDashboardData', 'getAllUsers', 'searchUsers',
+    'getTrash', 'getSubmission', 'getMySubmissions', 'getGlossaryRequests', 'getSubmissions', 'getSetting', 'getHomeEditorialForEdit', 'getHeaderBrandingForEdit'
 ]);
+
+
+
+
 let apiReadId = 0;
 let apiCacheVersion = 0;
-const CONFIGURED_API_BASE = String(window.LOVO_API_BASE || '').replace(/\/$/, '');
-const IS_LOCAL_SITE = ['127.0.0.1', 'localhost'].includes(window.location.hostname);
+
+const CONFIGURED_API_BASE = String(
+    window.LOVO_API_BASE || ''
+).replace(/\/$/, '');
+
+const IS_LOCAL_SITE = [
+    '127.0.0.1',
+    'localhost'
+].includes(window.location.hostname);
+
 const NORMAL_API_BASE = CONFIGURED_API_BASE || (
     window.location.port === '3000'
         ? `${window.location.origin}/api`
@@ -24,6 +91,8 @@ const NORMAL_GET_ACTIONS = new Set([
     'checkChapterNumber',
     'getTags',
     'getCommonGlossary',
+    'getNovelGlossary',
+    'getNovelGallery',
     'searchAuthors',
     'getAuthor',
     'getAuthorSeries',
@@ -32,21 +101,29 @@ const NORMAL_GET_ACTIONS = new Set([
     'getChapter',
     'getChapterForEdit',
     'getReadingLists',
+    'getHomeReading',
+    'getHomeEditorialForEdit',
+    'getHeaderBrandingForEdit',
     'getProfilePreferences',
     'getReadingProgress',
     'getNotifications',
     'getNotificationShelfSettings',
     'getMyCreatedNovels',
+    'getSubmission',
+    'getMySubmissions',
     'getTrash',
     'getNovelPermissions',
     'searchUserForPermission',
     'getUserPublicProfile',
     'getSubmissions',
+    'getGlossaryRequests',
+    'resolveGlossaryRequests',
     'getDashboardData',
     'getAdminPublicationCalendar',
     'getAdminTranslationContext',
     'getTranslationCalendar',
     'getAdminErrors',
+    'getAdminDriveConnection',
     'getAllUsers',
     'searchUsers',
     'getUserPermissionOverrides',
@@ -57,6 +134,21 @@ const NORMAL_GET_ACTIONS = new Set([
 function getNormalApiBase() {
     if (NORMAL_API_BASE) return NORMAL_API_BASE;
     throw new Error('Адрес серверной функции Supabase ещё не указан в js/config.js');
+}
+
+async function requestGoogleDriveReconnect() {
+    const token = localStorage.getItem('session_token');
+    if (!IS_LOCAL_SITE || !token) throw new Error('Откройте локальную админ-панель под аккаунтом владельца.');
+    const response = await fetch(`${window.location.origin}/api/google/oauth/start`, {
+        method: 'POST', headers: { 'X-Session-Token': token }, signal: AbortSignal.timeout(15000)
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось начать подключение.');
+    const authorizationUrl = new URL(result.authorizationUrl);
+    if (authorizationUrl.origin !== 'https://accounts.google.com' || authorizationUrl.pathname !== '/o/oauth2/v2/auth') {
+        throw new Error('Не удалось открыть подтверждение Google.');
+    }
+    window.location.assign(authorizationUrl.href);
 }
 
 function shouldUseNormalGet(action, data) {
@@ -93,7 +185,7 @@ function apiRequest(action, data = {}, forceFresh = false) {
 
     const cacheKey = `${action}_${JSON.stringify(data)}`;
     const cacheResponse = !sessionToken || !AUTHORIZED_READS.has(action);
-
+    
 // Проверяем кэш, НО игнорируем его для опроса статуса
     if (cacheResponse && !forceFresh && STATE.cache.data[cacheKey]) {
         const cached = STATE.cache.data[cacheKey];
@@ -117,14 +209,17 @@ function apiRequest(action, data = {}, forceFresh = false) {
         const request = Promise.resolve().then(() => fetch(url, { headers, signal: controller.signal }))
             .then(async response => {
                 const result = await response.json();
-                if (!response.ok) throw new Error(result.error || `Ошибка сервера: HTTP ${response.status}`);
+                if (!response.ok) throw createApiError(response, result);
+                void flushBrowserIncidents();
                 if (cacheResponse && result?.success !== false && cacheVersion === apiCacheVersion && latestApiReads.get(cacheKey) === readId && localStorage.getItem('session_token') === sessionToken) {
                     STATE.cache.data[cacheKey] = { data: result, timestamp: Date.now() };
                 }
                 return result;
             })
             .catch(error => {
-                if (controller.signal.aborted) throw new Error('Сервер не ответил вовремя. Повторите загрузку.');
+                noteApiFailure(error, controller.signal.aborted);
+                if (controller.signal.aborted) throw Object.assign(new Error('Сервер не ответил вовремя. Повторите загрузку.'), { apiRequest: true, code: 'REQUEST_TIMED_OUT' });
+                error.apiRequest = true;
                 throw error;
             })
             .finally(() => {
@@ -166,17 +261,18 @@ async function apiPostRequest(action, data = {}, requestOptions = {}) {
         try {
             result = await response.json();
         } catch {
-            throw new Error('Новый сервер вернул некорректный ответ');
+            reportBrowserIncident('INVALID_RESPONSE');
+            throw new Error('Сервер вернул некорректный ответ. Попробуйте ещё раз.');
         }
 
-        if (!response.ok) {
-            throw new Error(result.error || `Ошибка сервера: HTTP ${response.status}`);
-        }
+        if (!response.ok) throw createApiError(response, result);
+        void flushBrowserIncidents();
         
         console.log(`✅ POST успешен: ${action}`);
         return result;
         
     } catch (error) {
+        noteApiFailure(error);
         console.error(`❌ POST ошибка: ${action}`, error);
         if (error instanceof TypeError && /fetch/i.test(error.message)) {
             throw new Error(IS_LOCAL_SITE

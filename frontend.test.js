@@ -12,16 +12,21 @@ const [apiSource, navigationSource, notificationSource] = await Promise.all([
 ]);
 const quietConsole = { log() {}, warn() {}, error() {} };
 const startupSource = await readSource('script.js');
+const uiSource = await readSource('js/ui.js');
 
 function startupHarness(results) {
-    const calls = [], delays = [], container = { innerHTML: '' };
+    const calls = [], delays = [], hidden = [], container = { innerHTML: '', querySelector() { return { addEventListener() {} }; } };
     const context = vm.createContext({ console: quietConsole,
         document: { readyState: 'loading', addEventListener() {}, getElementById() { return container; } },
-        showSection() {}, setTimeout(fn, ms) { delays.push(ms); fn(); },
+        showSection() {}, hideSection(id) { hidden.push(id); }, setTimeout(fn, ms) { delays.push(ms); fn(); }, renderUiIcon() { return ''; },
         async apiRequest(...args) { calls.push(args); const result = results.shift(); if (result instanceof Error) throw result; return result; }
     });
+    vm.runInContext(uiSource, context);
+    context.escapeHtml = value => String(value);
+    context.showSection = () => {};
+    context.hideSection = id => hidden.push(id);
     vm.runInContext(startupSource, context);
-    return { context, calls, delays, container };
+    return { context, calls, delays, hidden, container };
 }
 
 test('начальная загрузка повторяет временный сетевой сбой один раз и сохраняет scope', async () => {
@@ -37,9 +42,11 @@ test('постоянная ошибка загрузки не повторяет
     const h = startupHarness([Error('fetch failed'), Error('fetch failed')]);
     await assert.rejects(h.context.requestInitialData('full'), /fetch failed/);
     assert.equal(h.calls.length, 2);
-    h.context.renderInitialDataError();
+    h.context.renderInitialDataError('catalog');
     assert.match(h.container.innerHTML, /role="alert"/);
+    assert.match(h.container.innerHTML, /Не удалось загрузить каталог/);
     assert.match(h.container.innerHTML, /Повторить загрузку/);
+    assert.deepEqual(h.hidden, ['search-section', 'novels-container']);
     assert.doesNotMatch(h.container.innerHTML, /page-loading-animation/);
     const permanent = startupHarness([{ success: false, error: 'Нет доступа' }]);
     await assert.rejects(permanent.context.requestInitialData('session'), /Нет доступа/);
@@ -73,6 +80,16 @@ function apiHarness() {
     const respond = (index, body, ok = true) => requests[index].resolve({ ok, status: ok ? 200 : 503, json: async () => body });
     return { context, requests, timers, storage, state, respond };
 }
+
+test('авторизованное чтение передаёт токен в заголовке вместо URL', async () => {
+    const h = apiHarness();
+    const result = h.context.apiRequest('getNovel', { id: 7 });
+    await tick();
+    assert.equal(new URL(h.requests[0].url).searchParams.has('session_token'), false);
+    assert.equal(h.requests[0].options.headers['X-Session-Token'], 'test-session');
+    h.respond(0, { success: true });
+    await result;
+});
 
 test('одинаковые чтения используют один сетевой запрос и затем кэш', async () => {
     const h = apiHarness();
@@ -154,7 +171,7 @@ test('ошибки API и HTTP не кэшируются и не блокиру�
         const h = apiHarness();
         const request = h.context.apiRequest('getNovel');
         await tick();
-        const completion = httpError ? assert.rejects(request, /Недоступно/) : request;
+        const completion = httpError ? assert.rejects(request, /временно не смог выполнить запрос/) : request;
         h.respond(0, { success: false, error: 'Недоступно' }, !httpError);
         await completion;
         const retry = h.context.apiRequest('getNovel');
@@ -249,16 +266,19 @@ function navigationHarness() {
         hasLoadedInitialDataScope() { return true; }, loadInitialDataForPage: async () => {},
         updateUserDisplay() {}, showToast(message) { toasts.push(message); }, checkUserPermission() { return true; },
         renderBookLoadingMarkup() { return '<div role="status">Загрузка…</div>'; },
+        showNovelDetailsSkeleton(container) { container.innerHTML = '<div aria-busy="true"></div>'; },
+        showHomeSkeleton(container) { container.innerHTML = '<div aria-busy="true"></div>'; },
         renderInitialDataError() { pageContainer.innerHTML = '<div role="alert">Ошибка загрузки</div>'; },
+        renderReadingError(container, { title }) { container.innerHTML = `<h1>${title}</h1><a href="?page=catalog">В каталог</a>`; },
         showSection() {}, hideSection() {}, saveCatalogHistoryPosition() {}, stopCatalogAutoLoad() {}
     });
     const render = name => async id => { events.push(name); view = { name, id }; };
-    Object.assign(context, { renderCatalogPage: render('catalog'), renderProfilePage: render('profile'), renderCreatorPage: render('creator'), renderNovelDetailsPage: render('novel') });
+    Object.assign(context, { renderHomePage: render('home'), renderCatalogPage: render('catalog'), renderProfilePage: render('profile'), renderCreatorPage: render('creator'), renderNovelDetailsPage: render('novel') });
     vm.runInContext(navigationSource, context);
     return { context, events, toasts, listeners, pageContainer, view: () => view };
 }
 
-test('переход с карточки сохраняет каталог, а «Главная» из новеллы возвращает ту же запись истории', async () => {
+test('переход с карточки сохраняет каталог, а «Каталог» из новеллы возвращает ту же запись истории', async () => {
     const h = navigationHarness();
     const { context } = h;
     const { history, location } = context.window;
@@ -280,7 +300,7 @@ test('переход с карточки сохраняет каталог, а �
     context.navigateTo('novel-details', { id: '17' }, { novelId: '17' });
     await tick();
     assert.equal(history.state.fromCatalog, true);
-    context.navigateTo('home', {}, { returnToCatalog: true });
+    context.navigateTo('catalog', {}, { returnToCatalog: true });
     await back.promise;
     assert.equal(restored.params.p, '2');
     assert.equal(restored.saved, snapshot);
@@ -328,11 +348,33 @@ test('переход во время начальной загрузки не р
     assert.deepEqual(h.events, ['profile']);
 });
 
-test('перенаправление гостя из профиля действительно открывает каталог', async () => {
+test('сбой при переходе из главы в каталог заменяет скелетон состоянием ошибки', async () => {
+    const h = navigationHarness();
+    h.context.hasLoadedInitialDataScope = () => false;
+    h.context.loadInitialDataForPage = async () => { throw Error('Offline'); };
+    await h.context.renderPage('catalog');
+    assert.deepEqual(h.events, ['catalog']);
+    assert.match(h.pageContainer.innerHTML, /Ошибка загрузки/);
+    assert.equal(h.toasts.length, 0);
+});
+
+test('неполные ссылки на новеллу и главу дают выход в каталог без запроса', async () => {
+    const h = navigationHarness();
+    let loads = 0;
+    h.context.loadInitialDataForPage = async () => { loads++; };
+    await h.context.renderPage('novel-details', { id: ' ' });
+    assert.match(h.pageContainer.innerHTML, /Ссылка на новеллу неполная/);
+    await h.context.renderPage('chapter-read', { novel: '1' });
+    assert.match(h.pageContainer.innerHTML, /Ссылка на главу неполная/);
+    assert.match(h.pageContainer.innerHTML, /href="\?page=catalog"/);
+    assert.equal(loads, 0);
+});
+
+test('перенаправление гостя из профиля открывает отдельную главную', async () => {
     const h = navigationHarness();
     h.context.STATE.currentUser = null;
     await h.context.renderPage('profile');
-    assert.deepEqual(h.events, ['catalog']);
+    assert.deepEqual(h.events, ['home']);
     assert.equal(h.context.isRendering, false);
 });
 

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="robots" content="noindex">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Каталог — Логово новелл</title>
+    <title>Главная — Логово новелл</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><style>text { fill: %23333; } @media (prefers-color-scheme: dark) { text { fill: %23f0f0f0; } }</style><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22central%22 text-anchor=%22middle%22 font-size=%2250%22>᥊ìꪖꪀ</text></svg>">
     <!-- <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22central%22 text-anchor=%22middle%22 font-size=%2250%22 fill=%22%23333%22>χ𐌉ᏗᏁ</text></svg>"> -->
     <meta name="description" content="Система управления библиотекой новелл для Логова Солёной Рыбки">
@@ -20,7 +20,12 @@
             document.documentElement.setAttribute('data-novel-editor-boot', '');
         }
         try {
-            const theme = localStorage.getItem('novel-library-theme') || 'classic';
+            const savedPalette = localStorage.getItem('novel-library-palette');
+            const legacyPalette = localStorage.getItem('novel-library-theme');
+            const previewPalette = new URLSearchParams(location.search).get('design');
+            const theme = previewPalette === 'hybrid'
+                ? 'hybrid'
+                : savedPalette || (legacyPalette === 'solar' ? legacyPalette : 'hybrid');
             const mode = localStorage.getItem('novel-library-mode') || 'light';
             document.documentElement.setAttribute('data-theme', theme);
             document.documentElement.setAttribute('data-mode', mode);
@@ -54,20 +59,24 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261126footer">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=20261126glossary-edit">
-    <link rel="stylesheet" href="css/novel-grid.css?v=20261122reading">
+    <link rel="stylesheet" href="style.css?v=20261208drive-overview">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=20261208drive-compact">
+    <link rel="stylesheet" href="css/admin-submissions.css?v=20261208submission-toolbar2">
+    <link rel="stylesheet" href="css/novel-grid.css?v=20261208-card-sizing">
+    <link rel="stylesheet" href="css/home.css?v=20261208-header-alignment">
     <link rel="stylesheet" href="css/profile-library.css?v=20261122reading">
     <link rel="stylesheet" href="vendor/quill-2.0.3.css">
-    <link rel="stylesheet" href="css/novel-editor.css?v=20261124glossary-popup">
+    <link rel="stylesheet" href="css/novel-editor.css?v=20261129reader-requests">
+    <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261130library-palette">
+    <link rel="stylesheet" href="css/header-branding.css?v=20261207header">
     <script type="module">
-        import * as description from './js/novel-description.js?v=20261124glossary-popup';
+        import * as description from './js/novel-description.js?v=20261129term-requests';
         window.NovelDescription = description;
     </script>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400..900&amp;family=Lora:ital,wght@0,400..700;1,400..700&amp;display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&amp;family=Golos+Text:wght@400..900&amp;family=Lora:ital,wght@0,400..700;1,400..700&amp;display=swap" rel="stylesheet">
 
 </head>
 <body>
@@ -78,18 +87,22 @@
         <!-- Header -->
         <header class="header is-hidden" role="banner" id="main-header">
             <div class="header-content">
-                <h1 class="logo">Логово новелл</h1>
+                <h1 class="logo"><a class="brand-link" href="?page=home" aria-label="Логово новелл: на главную">
+                    <span class="brand-word" data-brand-word="lair" aria-hidden="true"></span>
+                    <span class="brand-word" data-brand-word="novels" aria-hidden="true"></span>
+                    <span data-admin-brand-label data-admin-logo="tech">Админ-панель</span>
+                </a></h1>
 
                 <div class="header-actions">
                     <div class="theme-switcher">
-                        <button id="theme-toggle" class="theme-btn" title="Переключить тему" aria-label="Переключить тему">
-                            <span class="theme-icon" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="assets/icons.svg#icon-moon"></use></svg></span>
+                        <button id="theme-toggle" class="theme-btn" title="Переключить тему" aria-label="Переключить тему" aria-controls="theme-menu" aria-expanded="false">
+                            <span class="theme-icon" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="assets/icons.svg?v=20261202theme#icon-sun-moon"></use></svg></span>
                         </button>
                         <div id="theme-menu" class="theme-menu hidden">
                             <h4>Темы</h4>
-                            <button class="theme-option" data-theme="classic">☯ Классика</button>
-                            <button class="theme-option" data-theme="solar">🌅 Солнечная</button>
-                            <button class="theme-option" data-theme="forest">🌲 Лесная</button>
+                            <button type="button" class="theme-option" data-theme="hybrid">Библиотека</button>
+                            <button type="button" class="theme-option" data-theme="classic">Классика</button>
+                            <button type="button" class="theme-option" data-theme="solar">Солнечная</button>
                             <div class="theme-auto">
                                 <label><input type="checkbox" id="auto-theme-toggle"> Автоматически</label>
                             </div>
@@ -97,23 +110,26 @@
                     </div>
 
                     <div id="notification-center" class="notification-center" style="display: none;">
-                        <button id="notification-btn" class="header-icon-btn" type="button" title="Уведомления" aria-label="Открыть уведомления" aria-expanded="false">
+                        <button id="notification-btn" class="header-icon-btn" type="button" title="Уведомления" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="notification-menu">
                             <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg>
                             <span id="notification-badge" class="notification-badge" hidden>0</span>
                         </button>
-                        <div id="notification-menu" class="notification-menu" hidden>
+                        <section id="notification-menu" class="notification-menu" aria-labelledby="notification-title" hidden>
                             <header class="notification-menu-header">
-                                <span>
-                                    <span class="notification-eyebrow">Обновления библиотеки</span>
-                                    <strong>Уведомления</strong>
-                                </span>
+                                <strong id="notification-title">Уведомления</strong>
                                 <button id="notification-read-all" type="button">Прочитать все</button>
+                                <button id="notification-close" type="button" aria-label="Закрыть уведомления">
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
+                                </button>
                             </header>
-                            <div id="notification-list" class="notification-list"></div>
-                            <button class="notification-settings-link" type="button" onclick="closeNotificationMenu(); navigateTo('profile-settings', {tab: 'notifications'})">
-                                Настроить уведомления полок
-                            </button>
-                        </div>
+                            <nav id="notification-categories" class="notification-categories" aria-label="Тип уведомлений"></nav>
+                            <div id="notification-list" class="notification-list" tabindex="0" aria-label="Список уведомлений"></div>
+                            <footer class="notification-menu-footer">
+                                <button class="notification-settings-link" type="button" onclick="closeNotificationMenu(); navigateTo('profile-settings', {tab: 'notifications'})">
+                                    Уведомления полок
+                                </button>
+                            </footer>
+                        </section>
                     </div>
 
                     <button id="admin-btn" class="btn btn-secondary admin-only" style="display: none;" title="Админ-панель" aria-label="Открыть админ-панель">
@@ -124,8 +140,8 @@
                     <div id="user-info" class="user-info-display">
 
                         <!-- ✨ Кнопка профиля -->
-                        <button id="profile-btn" class="btn btn-secondary user-icon" onclick="navigateTo('profile')" title="Мой профиль">
-                            (°ロ°) !
+                        <button id="profile-btn" type="button" class="btn btn-secondary user-icon" onclick="navigateTo('profile')" title="Мой профиль" aria-label="Мой профиль">
+                            <span class="header-avatar-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span>
                         </button>
 
                     </div>
@@ -297,7 +313,6 @@
                      onscrollend="syncCatalogFilterGallery(this, true)"
                      onchange="if (event.target.matches('select, input[type=number]')) applyFiltersAndSort()">
                     <section id="catalog-filter-main" class="catalog-filter-page" aria-label="Основные фильтры">
-                        <h3 class="catalog-filter-section-title">О новелле</h3>
                         <div class="catalog-filter-fields">
                             <div class="filter-group"><label for="language-filter">Язык оригинала</label><select id="language-filter" class="form-select"><option value="">Все</option></select></div>
                             <div class="filter-group"><label for="year-filter">Год</label><select id="year-filter" class="form-select"><option value="">Все</option></select></div>
@@ -438,7 +453,7 @@
                     </div>
                 </div>
             </template>
-            <script src="js/novel-editor.js?v=20261124glossary-popup"></script>
+            <script src="js/novel-editor.js?v=20261130-submission-permissions"></script>
             <script>
                 if (document.documentElement.hasAttribute('data-admin-boot')) {
                     document.getElementById('page-content-container').append(
@@ -456,7 +471,7 @@
         <footer class="footer" role="contentinfo">
             <div class="footer-content">
                 <a class="footer-glossary" href="?page=glossary" onclick="handleLinkClick(event)">Глоссарий</a>
-                <p><span class="footer-name-full">Библиотека Логова Солёной Рыбки</span><span class="footer-name-short">Солёная Рыбка</span> <span class="footer-copyright">© 2025<span id="footer-year-range"></span></span></p>
+                <p><span class="footer-name-full">Библиотека Логова Солёной Рыбки</span><span class="footer-name-short">Логово Солёной Рыбки</span> <span class="footer-copyright">© 2025<span id="footer-year-range"></span></span></p>
             </div>
         </footer>
     </div>
@@ -721,42 +736,281 @@
     <div class="scrollbar-container">
         <div class="custom-scrollbar"></div>
     </div>
+    <template id="admin-branding-template">
+        <div class="admin-branding">
+            <h3 class="brand-sr-only" tabindex="-1" data-brand-page-title>Логотип сайта</h3>
+            <div data-brand-workbench>
+            <div class="admin-branding-hero">
+                <div class="brand-preview-frame" data-proof-view="reader">
+                    <div class="brand-proof-stage" data-fit-stage>
+                        <div class="brand-proof-window">
+                            <div class="brand-proof-track" data-proof-track>
+                                <div class="brand-proof-slide">
+                                <div class="brand-proof-header" role="img" aria-label="Пример логотипа в шапке сайта">
+                                    <div class="header-content">
+                                        <div class="brand-link" aria-hidden="true">
+                                            <span class="brand-word" data-brand-word="lair"></span>
+                                            <span class="brand-word" data-brand-word="novels"></span>
+                                        </div>
+                                        <div class="header-actions" aria-hidden="true">
+                                            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-sun-moon"></use></svg></span>
+                                            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg></span>
+                                            <span class="brand-proof-control"><span class="header-avatar-fallback"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span></span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button type="button" class="brand-text-action brand-proof-reset" data-fit-clear disabled>Сбросить</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" data-preview-cycle class="brand-preview-arrow" aria-label="Показать шапку админ-панели"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                </div>
+            </div>
+            <div class="brand-library">
+                <section class="brand-library-row" aria-labelledby="brand-lair-title">
+                    <div class="brand-strip-heading">
+                        <h4 id="brand-lair-title">Логово</h4>
+                        <div class="brand-strip-nav" data-word-nav="lair" hidden>
+                            <button type="button" data-strip-dir="-1" aria-label="Предыдущие образцы: Логово" aria-controls="brand-strip-lair"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                            <button type="button" data-strip-dir="1" aria-label="Следующие образцы: Логово" aria-controls="brand-strip-lair"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                        </div>
+                    </div>
+                    <div id="brand-strip-lair" class="brand-sample-strip" data-word-list="lair" role="group" aria-labelledby="brand-lair-title"></div>
+                </section>
+                <section class="brand-library-row" aria-labelledby="brand-novels-title">
+                    <div class="brand-strip-heading">
+                        <h4 id="brand-novels-title">новелл</h4>
+                        <div class="brand-strip-nav" data-word-nav="novels" hidden>
+                            <button type="button" data-strip-dir="-1" aria-label="Предыдущие образцы: новелл" aria-controls="brand-strip-novels"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                            <button type="button" data-strip-dir="1" aria-label="Следующие образцы: новелл" aria-controls="brand-strip-novels"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                        </div>
+                    </div>
+                    <div id="brand-strip-novels" class="brand-sample-strip" data-word-list="novels" role="group" aria-labelledby="brand-novels-title"></div>
+                </section>
+                <section class="brand-library-row" aria-labelledby="brand-admin-style-title">
+                    <div class="brand-strip-heading">
+                        <h4 id="brand-admin-style-title">Админ-панель</h4>
+                        <div class="brand-strip-nav" data-word-nav="admin" hidden>
+                            <button type="button" data-strip-dir="-1" aria-label="Предыдущие образцы: админ-панель" aria-controls="brand-strip-admin"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                            <button type="button" data-strip-dir="1" aria-label="Следующие образцы: админ-панель" aria-controls="brand-strip-admin"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                        </div>
+                    </div>
+                    <div id="brand-strip-admin" class="brand-sample-strip" data-word-list="admin" role="group" aria-labelledby="brand-admin-style-title"></div>
+                </section>
+            </div>
+            <section class="brand-file-tools" aria-labelledby="brand-schedule-overview">
+                <h4 id="brand-schedule-overview">Расписание</h4>
+                <div class="admin-branding-grid" data-branding-slots></div>
+            </section>
+            <div class="brand-add-row" data-brand-add-row hidden>
+                <button type="button" class="brand-text-action" data-brand-new>
+                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-plus"></use></svg>
+                    Добавить новый шрифт
+                </button>
+            </div>
+            <footer class="brand-action-dock" data-brand-dock hidden>
+                <p class="admin-branding-feedback" data-pair-feedback role="status"></p>
+                <div class="brand-library-actions">
+                    <span class="brand-action-target" data-brand-action-target hidden>Логотип сайта</span>
+                    <button type="button" class="brand-dock-button" data-pair-enable disabled>Включить</button>
+                    <button type="button" class="brand-dock-button" data-pair-dates aria-haspopup="dialog" aria-expanded="false" aria-controls="brand-change-dates" popovertarget="brand-change-dates" disabled>Запланировать</button>
+                </div>
+            </footer>
+            <div class="brand-schedule-dialog" id="brand-change-dates" role="dialog" popover="auto" aria-labelledby="brand-schedule-title">
+                <form class="brand-side-form" data-pair-schedule>
+                    <header class="brand-schedule-heading">
+                        <h4 id="brand-schedule-title">Запланировать смену</h4>
+                        <button class="icon-btn brand-schedule-close" type="button" data-brand-schedule-close aria-label="Закрыть">
+                            <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
+                        </button>
+                    </header>
+                    <div class="brand-schedule-period">
+                        <fieldset>
+                            <legend>Начало</legend>
+                            <div data-date-picker>
+                                <button class="brand-date-toggle" type="button" aria-label="Дата начала" data-date-toggle
+                                    aria-expanded="false" aria-controls="brand-start-calendar">
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-calendar"></use></svg>
+                                    <span data-date-label>Не задана</span>
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg>
+                                </button>
+                                <input type="date" name="starts" hidden>
+                                <div id="brand-start-calendar" class="admin-date-calendar brand-date-calendar" data-date-calendar hidden></div>
+                            </div>
+                            <label>Время начала <input type="time" name="startsTime" class="form-control" value="00:00" required></label>
+                        </fieldset>
+                        <fieldset>
+                            <legend>Конец</legend>
+                            <div data-date-picker>
+                                <button class="brand-date-toggle" type="button" aria-label="Дата окончания" data-date-toggle
+                                    aria-expanded="false" aria-controls="brand-end-calendar">
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-calendar"></use></svg>
+                                    <span data-date-label>Не задана</span>
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg>
+                                </button>
+                                <input type="date" name="ends" hidden>
+                                <div id="brand-end-calendar" class="admin-date-calendar brand-date-calendar" data-date-calendar hidden></div>
+                            </div>
+                            <label>Время окончания <input type="time" name="endsTime" class="form-control" value="00:00" required></label>
+                        </fieldset>
+                    </div>
+                    <small data-pair-timezone></small>
+                    <p data-brand-schedule-error role="alert" class="admin-branding-feedback"></p>
+                    <button type="submit" class="brand-dock-button brand-save-button">Сохранить</button>
+                </form>
+            </div>
+            <div class="admin-date-calendar brand-date-calendar brand-range-calendar" id="brand-range-calendar"
+                role="dialog" aria-label="Период смены логотипа" popover="auto"></div>
+            </div>
+            <form class="brand-new-form" data-brand-new-form autocomplete="off" hidden>
+                <header class="admin-glossary-form-heading">
+                    <h4>Новый шрифт</h4>
+                    <button type="button" class="btn btn-ghost btn-sm" data-brand-back>
+                        <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-arrow-left"></use></svg> К списку
+                    </button>
+                </header>
+                <div class="brand-new-body">
+                    <div class="brand-new-upload">
+                        <div class="brand-new-preview" role="img" aria-label="Предпросмотр написания">
+                            <span class="brand-word" data-brand-new-preview data-brand-word="lair" aria-hidden="true"></span>
+                        </div>
+                        <label class="brand-new-picker">
+                            <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-plus"></use></svg>
+                            Выбрать SVG
+                            <input aria-label="Файл SVG" type="file" name="svgFile" accept=".svg,image/svg+xml" required>
+                        </label>
+                        <small data-brand-new-file>SVG до 48 КБ</small>
+                    </div>
+                    <div class="brand-new-fields">
+                        <label>Категория
+                            <span class="brand-new-category">
+                                <select class="form-select" name="slot" required>
+                                    <option value="lair">Логово</option>
+                                    <option value="novels">новелл</option>
+                                    <option value="admin">Админ-панель</option>
+                                </select>
+                                <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg>
+                            </span>
+                        </label>
+                        <label>Название нового шрифта
+                            <input class="form-input" name="label" maxlength="70" required>
+                        </label>
+                    </div>
+                </div>
+                <div class="brand-new-actions">
+                    <p data-brand-new-error class="admin-branding-feedback" role="alert"></p>
+                    <button type="submit" class="brand-dock-button brand-save-button">Сохранить</button>
+                </div>
+            </form>
+        </div>
+    </template>
+    <template id="admin-brand-slot-template">
+        <section class="admin-branding-pane">
+            <div class="admin-branding-pane-head">
+                <h3><span class="brand-sr-only"></span><span class="brand-word" aria-hidden="true"></span></h3>
+                <div data-brand-next></div>
+            </div>
+            <p class="admin-branding-feedback" role="status" data-brand-message></p>
+            <details data-brand-library>
+                <summary>Управление вариантами</summary>
+                <div class="admin-branding-mode-actions" data-brand-mode-actions>
+                    <button type="button" class="btn btn-secondary" data-brand-command="default">Вернуть базовый</button>
+                    <button type="button" class="btn btn-secondary" data-brand-command="auto">Возобновить расписание</button>
+                </div>
+                <ul class="admin-branding-list" data-brand-list aria-label="Сохранённые варианты"></ul>
+            </details>
+            <form data-brand-editor hidden novalidate>
+                <header class="brand-edit-heading">
+                    <h4 data-brand-editor-title></h4>
+                    <p data-brand-edit-note></p>
+                </header>
+                <div class="brand-edit-upload">
+                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-image"></use></svg>
+                    <div>
+                        <div class="brand-file-title" data-brand-file-name>Файл не выбран</div>
+                        <small>SVG с контурами букв, до 48 КБ</small>
+                    </div>
+                    <label class="brand-file-picker">
+                        <span data-brand-file-label>Выбрать SVG</span>
+                        <input type="file" name="svgFile" accept=".svg,image/svg+xml">
+                    </label>
+                </div>
+                <div class="brand-edit-proof" data-brand-preview hidden>
+                    <p><small>Видна только тебе</small></p>
+                    <div class="brand-proof-header" role="img" aria-label="Пример логотипа в шапке сайта">
+    <div class="header-content">
+        <div class="brand-link" aria-hidden="true">
+            <span class="brand-word" data-brand-word="lair"></span>
+            <span class="brand-word" data-brand-word="novels"></span>
+        </div>
+        <div class="header-actions" aria-hidden="true">
+            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-sun-moon"></use></svg></span>
+            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg></span>
+            <span class="brand-proof-control"><span class="header-avatar-fallback"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span></span>
+        </div>
+    </div>
+</div>
+                </div>
+                <label>Название варианта <input name="label" class="form-control" maxlength="70" required placeholder="Например, зимнее написание"></label>
+                <details>
+                    <summary>Расписание <span data-brand-editor-dates></span></summary>
+                    <div class="admin-branding-date-fields">
+                        <label>Начало <input type="datetime-local" name="starts" class="form-control"></label>
+                        <label>Конец <input type="datetime-local" name="ends" class="form-control"></label>
+                    </div>
+                    <small data-branding-zone></small>
+                </details>
+                <p class="admin-branding-feedback" role="alert" data-brand-editor-message></p>
+                <div class="admin-branding-editor-actions">
+                    <button type="submit" class="btn btn-primary">Сохранить вариант</button>
+                    <button type="button" class="btn btn-secondary" data-brand-cancel>Отмена</button>
+                    <button type="button" class="btn btn-secondary admin-branding-remove" data-brand-delete>Удалить вариант</button>
+                </div>
+            </form>
+        </section>
+    </template>
     <!-- Публичный адрес серверной функции -->
-    <script src="js/config.js?v=20261108localapi"></script>
+    <script src="js/config.js?v=20261130same-origin"></script>
 
     <!-- Глобальное состояние -->
-    <script src="js/core.js?v=20261123catalog-position"></script>
+    <script src="js/core.js?v=20261208moderator"></script>
 
     <!-- Работа с сервером -->
-    <script src="js/api.js?v=20261130security"></script>
+    <script src="js/api.js?v=20261208drive-reminder"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261123editor-flat"></script>
-    <script src="js/theme.js?v=20260808b"></script>
+    <script src="js/ui.js?v=20261208drive-reminder"></script>
+    <script src="js/theme.js?v=20261202theme"></script>
 
     <!-- Страницы и предметные области -->
-    <script src="js/navigation.js?v=20261125glossary-room"></script>
-    <script src="js/catalog.js?v=20261130security"></script>
-    <script src="js/novels.js?v=20261130security"></script>
-    <script src="js/chapters.js?v=20261130security"></script>
-    <script src="js/profile.js?v=20261123catalog-position"></script>
-    <script src="js/notifications.js?v=20261130security"></script>
+    <script src="js/navigation.js?v=20261208drive-overview"></script>
+    <script src="js/catalog.js?v=20261201cover-reset"></script>
+    <script src="js/home.js"></script>
+    <script src="js/glossary-requests.js?v=20261208submission-redirect"></script>
+    <script src="js/novels.js?v=20261208drive-reminder"></script>
+    <script src="js/novel-gallery.js?v=20261128"></script>
+    <script src="js/chapters.js?v=20261208drive-reminder"></script>
+    <script src="js/profile.js?v=20261208submission-thread"></script>
+    <script src="js/notifications.js?v=20261208drive-overview"></script>
     <script src="js/auth.js?v=20261030b"></script>
     <script src="js/account-email.js?v=20261028e"></script>
     <script src="js/account-links.js?v=20261105a"></script>
     <script src="js/telegram-login.js?v=20261105a"></script>
     <script src="js/authors.js?v=20261123permissions"></script>
     <script src="js/author-editor.js?v=20261123permissions"></script>
-    <script src="js/translation-calendar-controls.js?v=20261118deadlines"></script>
+    <script src="js/translation-calendar-controls.js?v=20261206range"></script>
     <script src="js/admin-translation-plans.js?v=20261118deadlines"></script>
-    <script src="js/admin-overview.js?v=20261123permissions"></script>
-    <script src="js/admin.js?v=20261130security"></script>
+    <script src="js/admin-overview.js?v=20261208drive-compact"></script>
+    <script src="js/header-branding.js?v=20261206-12"></script>
+    <script src="js/admin-submissions.js?v=20261208submission-toolbar"></script>
+    <script src="js/admin.js?v=20261208drive-overview"></script>
 
-    <script src="js/layout.js?v=20261107f"></script>
+    <script src="js/layout.js?v=20261208-card-sizing"></script>
     <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261126footer-year"></script>
+    <script src="script.js?v=20261208drive-overview"></script>
 
 </body>
 </html>

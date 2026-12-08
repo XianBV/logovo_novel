@@ -203,21 +203,53 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
 .novel-editor-description-toolbar .ui-icon { width: 1rem; height: 1rem; }
 .novel-editor-description-toolbar .novel-description-term-tool { justify-self: end; }
 .novel-editor-description-toolbar button:disabled { opacity: .36; background: none; cursor: default; }
-.novel-description-term-picker { display: grid; gap: .45rem; padding: .65rem .75rem; }
-.novel-description-term-picker p, .novel-editor-tag-status { margin: 0; color: var(--text-secondary); font-size: .82rem; }
-.novel-description-term-picker p:empty, .novel-editor-tag-status:empty { display: none; }
-.novel-description-term-picker .novel-description-selection {
-    min-width: 0;
-    color: var(--text-primary);
-    font-size: .9rem;
-    font-weight: 650;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+.editor-glossary-dialog {
+    width: min(44rem, calc(100% - 1.5rem)); max-height: min(42rem, 85dvh);
+    margin: auto; padding: clamp(1rem, 3vw, 1.6rem); box-sizing: border-box;
+    color: var(--text-primary); background: var(--bg-card);
+    border: 1px solid var(--border-color); border-radius: .8rem; overflow: auto;
 }
-.novel-editor-description .novel-description-term-picker .form-input { background: transparent; }
-.novel-editor-description .novel-description-term-picker .form-input:focus { border-color: var(--accent-primary); outline: none; box-shadow: none; }
-.novel-description-term-results { display: grid; gap: .15rem; max-height: 9rem; overflow: auto; }
+.term-picker-book { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; }
+.term-picker-book:has([data-term-article][hidden]) { display: none; }
+.term-picker-book .novel-description-term-results { align-content: start; max-height: 18rem; }
+.term-picker-book button[aria-pressed="true"] { background: var(--bg-secondary); box-shadow: inset 2px 0 var(--accent-primary); }
+.term-picker-article { padding-inline-start: 1rem; border-inline-start: 1px solid var(--border-color); overflow-wrap: anywhere; }
+.term-picker-article h3 { font-size: 1.18rem; margin: 0; }
+.term-picker-article [data-article-definition] { white-space: pre-wrap; max-height: 14rem; overflow-y: auto; color: var(--text-primary); }
+@media (max-width: 35rem) {
+    .term-picker-book { grid-template-columns: 1fr; gap: .6rem; }
+    .term-picker-book .novel-description-term-results { max-height: 9rem; }
+    .term-picker-article { border-inline-start: 0; padding: .7rem 0 0; border-top: 1px solid var(--border-color); }
+}
+.term-target-select { position: relative; }
+.term-target-select select { width: 100%; appearance: none; padding-inline-end: 2.4rem; }
+.term-target-select .ui-icon { position: absolute; inset-inline-end: .8rem; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-secondary); }
+.term-target-select option { background: var(--bg-card); color: var(--text-primary); }
+.editor-glossary-dialog::backdrop { background: rgb(6 13 23 / .48); }
+.editor-glossary-head, .editor-term-actions, .editor-term-search { display: flex; align-items: center; gap: .65rem; }
+.editor-glossary-head, .editor-term-actions { justify-content: space-between; }
+.editor-term-actions { flex-wrap: wrap; margin-top: 1rem; }
+.editor-glossary-head h2, .glossary-request-page h1 { margin: 0; }
+.editor-glossary-dialog p, .editor-glossary-dialog small, .glossary-request-page small { color: var(--text-secondary); font-size: .88rem; }
+.editor-glossary-dialog p { margin: .5rem 0; }
+.editor-glossary-dialog [data-description-selection] { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.editor-glossary-dialog [hidden], .editor-glossary-dialog p:empty { display: none; }
+.editor-glossary-dialog [data-term-compose]:not([hidden]), .editor-glossary-dialog label, .glossary-request-page form, .glossary-request-page label { display: grid; gap: .45rem; }
+.editor-glossary-dialog [data-term-compose]:not([hidden]), .glossary-request-page form { gap: .85rem; }
+.editor-term-search { margin: 1rem 0 .6rem; padding: .25rem .45rem .25rem .7rem; border: 1px solid var(--border-color); border-radius: .45rem; }
+.editor-term-search:focus-within { outline: 2px solid var(--accent-primary); }
+.editor-term-search input { flex: 1; min-width: 0; height: 2.2rem; background: transparent; color: inherit; font: inherit; border: 0; outline: 0; }
+.editor-term-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.editor-icon-button { display: inline-grid; place-items: center; min-width: 2.2rem; min-height: 2.2rem; background: transparent; color: inherit; border: 0; cursor: pointer; }
+.editor-glossary-dialog .ui-icon { width: 1.1rem; height: 1.1rem; }
+.novel-editor-description-toolbar button.novel-description-term-tool { display: flex; align-items: center; gap: .35rem; width: auto; padding-inline: .45rem; }
+.glossary-request-page { width: min(42rem, 100%); margin: auto; overflow-wrap: anywhere; }
+.glossary-request-page header, .glossary-request-page form { margin-block: 1.25rem; }
+.glossary-request-page p { white-space: pre-wrap; }
+.glossary-request-page ol { padding-inline-start: 1.4rem; }
+.glossary-request-row { display: flex; justify-content: space-between; gap: .8rem; padding-block: .7rem; border-bottom: 1px solid var(--border-color); }
+button.novel-description-term:disabled { color: inherit; text-decoration: none; border: 0; cursor: text; }
+.novel-description-term-results { display: grid; gap: .18rem; max-height: 13rem; overflow: auto; }
 .novel-description-term-results:empty { display: none; }
 .novel-description-term-results button {
     padding: .4rem .55rem;
@@ -230,7 +262,19 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
     cursor: pointer;
 }
 .novel-description-term-results button:is(:hover, :focus-visible) { background: var(--editor-accent-wash); }
-.novel-description-term-results button small { display: block; color: var(--text-secondary); font-size: .77rem; overflow-wrap: anywhere; }
+.description-term-result-title { display: block; font-size: .92rem; font-weight: 650; overflow-wrap: anywhere; }
+.description-term-result-title .glossary-term-original { font-weight: 400; }
+.novel-description-term-results button small {
+    color: var(--text-secondary);
+    font-size: .8rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.description-term-result-definition { margin-block-start: .12rem; -webkit-line-clamp: 2; }
+.description-term-result-aliases { margin-block-start: .12rem; -webkit-line-clamp: 1; }
 [data-remove-term] { justify-self: start; }
 .novel-description-term { color: var(--text-secondary); }
 button.novel-description-term {
@@ -255,7 +299,8 @@ button.novel-description-term::after {
     background: var(--text-secondary);
     vertical-align: .48em;
 }
-button.novel-description-term:is(:hover, [aria-expanded="true"]) { color: var(--text-secondary); }
+button.novel-description-term:disabled::after { display: none; }
+button.novel-description-term:enabled:is(:hover, [aria-expanded="true"]) { color: var(--text-secondary); }
 .glossary-flyout {
     position: fixed;
     inset: auto;
@@ -874,3 +919,4 @@ button.novel-description-term:is(:hover, [aria-expanded="true"]) { color: var(--
 }
 html[data-novel-editor-boot] #loading { display: none; }
 html[data-novel-editor-boot] #page-content-container { display: block !important; }
+

@@ -1,9 +1,40 @@
-function setupTranslationDatePicker(root) {
+function renderAdminDateCalendar(month, { value = '', range } = {}) {
+    const first = new Date(month.getFullYear(), month.getMonth(), 1);
+    const lead = (first.getDay() + 6) % 7;
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    const today = adminPlanDateInput(new Date());
+    const arrow = (direction, label) => `<button type="button" data-date-month="${direction}" aria-label="${label}">
+        <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>`;
+    return `<div class="admin-date-heading">
+        ${arrow(-1, 'Предыдущий месяц')}
+        <strong aria-live="polite">${adminMonthFormat.format(first)}</strong>
+        ${arrow(1, 'Следующий месяц')}
+    </div><div class="admin-date-grid">
+        ${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(day => `<span>${day}</span>`).join('')}
+        ${Array.from({ length: lead }, () => '<span></span>').join('')}
+        ${Array.from({ length: days }, (_, index) => {
+            const date = adminPlanDateInput(new Date(first.getFullYear(), first.getMonth(), index + 1));
+            const current = date === today ? 'aria-current="date"' : '';
+            if (range) {
+                const inRange = range.start <= date && date <= range.end;
+                const boundary = date === range.start || date === range.end;
+                return `<time datetime="${date}" ${current} ${inRange ? 'data-date-in-range' : ''}
+                    ${boundary ? 'data-date-boundary' : ''}>${index + 1}</time>`;
+            }
+            return `<button type="button" data-date-value="${date}" aria-pressed="${value === date}" ${current}>${index + 1}</button>`;
+        }).join('')}
+    </div>${range ? '' : `<div class="admin-date-actions">
+        <button type="button" data-date-value="${today}">Сегодня</button>
+        <button type="button" data-date-value="">Сбросить</button>
+    </div>`}`;
+}
+
+function setupTranslationDatePicker(root, { smartPlacement = false } = {}) {
     const input = root.querySelector('input');
     const toggle = root.querySelector('[data-date-toggle]');
     const label = root.querySelector('[data-date-label]');
     const panel = root.querySelector('[data-date-calendar]');
-    const dialog = root.closest('dialog');
+    const dialog = root.closest('dialog, [role="dialog"]');
     let month = new Date();
     panel.setAttribute('popover', 'manual');
 
@@ -11,6 +42,7 @@ function setupTranslationDatePicker(root) {
         if (panel.matches(':popover-open')) panel.hidePopover();
         panel.hidden = true;
         toggle.setAttribute('aria-expanded', 'false');
+        resizeObserver.disconnect();
     }
 
     function position() {
@@ -20,35 +52,21 @@ function setupTranslationDatePicker(root) {
         const minimumLeft = Math.max(8, bounds.left + 8);
         const maximumRight = Math.min(innerWidth - 8, bounds.right - 8);
         const maximumBottom = innerHeight - 8;
-        const top = Math.min(anchor.bottom + 6, maximumBottom - 52);
+        let top = Math.min(anchor.bottom + 6, maximumBottom - 52);
         panel.style.width = Math.min(272, maximumRight - minimumLeft) + 'px';
-        panel.style.maxHeight = Math.max(52, maximumBottom - top) + 'px';
+        let height = Math.max(52, maximumBottom - top);
+        if (smartPlacement && height < 265 && anchor.top - 14 > height) {
+            height = Math.min(panel.scrollHeight + 2, anchor.top - 14);
+            top = anchor.top - 6 - height;
+        }
+        panel.style.maxHeight = height + 'px';
         const { width } = panel.getBoundingClientRect();
         panel.style.left = Math.max(minimumLeft, Math.min(anchor.left, maximumRight - width)) + 'px';
         panel.style.top = top + 'px';
     }
 
     function draw() {
-        const first = new Date(month.getFullYear(), month.getMonth(), 1);
-        const lead = (first.getDay() + 6) % 7;
-        const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-        panel.innerHTML = `<div class="admin-date-heading">
-            <button type="button" data-date-month="-1" aria-label="Предыдущий месяц">‹</button>
-            <strong>${adminMonthFormat.format(first)}</strong>
-            <button type="button" data-date-month="1" aria-label="Следующий месяц">›</button>
-        </div><div class="admin-date-grid">
-            ${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(day => `<span>${day}</span>`).join('')}
-            ${Array.from({ length: lead }, () => '<span></span>').join('')}
-            ${Array.from({ length: days }, (_, index) => {
-                const date = new Date(first.getFullYear(), first.getMonth(), index + 1);
-                const value = adminPlanDateInput(date);
-                return `<button type="button" data-date-value="${value}" aria-pressed="${input.value === value}"
-                    ${value === adminPlanDateInput(new Date()) ? 'aria-current="date"' : ''}>${index + 1}</button>`;
-            }).join('')}
-        </div><div class="admin-date-actions">
-            <button type="button" data-date-value="${adminPlanDateInput(new Date())}">Сегодня</button>
-            <button type="button" data-date-value="">Сбросить</button>
-        </div>`;
+        panel.innerHTML = renderAdminDateCalendar(month, { value: input.value });
     }
 
     function update() {
@@ -63,6 +81,7 @@ function setupTranslationDatePicker(root) {
         panel.hidden = false;
         panel.showPopover();
         position();
+        resizeObserver.observe(dialog);
         toggle.setAttribute('aria-expanded', 'true');
     });
     panel.addEventListener('click', event => {
@@ -88,16 +107,12 @@ function setupTranslationDatePicker(root) {
         toggle.focus();
     });
     dialog.addEventListener('click', event => {
-        if (!root.contains(event.target)) close();
+        if (!event.composedPath().includes(root)) close();
     });
     dialog.addEventListener('scroll', position, true);
     dialog.addEventListener('translation-window-change', position);
     const resizeObserver = new ResizeObserver(position);
-    resizeObserver.observe(dialog);
-    dialog.addEventListener('close', () => {
-        close();
-        resizeObserver.disconnect();
-    }, { once: true });
+    dialog.addEventListener('close', close);
     update();
     return { update };
 }
