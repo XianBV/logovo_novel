@@ -42,11 +42,24 @@ function setAdminHeader(active) {
     header.classList.toggle('is-admin-workspace', active);
     const title = header.querySelector('.logo');
     const button = document.getElementById('admin-btn');
-    title?.querySelector('.brand-link')?.setAttribute('aria-label', active ? 'Админ-панель: обзор' : 'Логово новелл: на главную');
+    const brandLink = title?.querySelector('.brand-link');
+    brandLink?.setAttribute('aria-label', active ? 'Админ-панель: обзор' : 'Логово новелл: в каталог');
+    brandLink?.setAttribute('href', active ? '?page=admin' : '?page=catalog');
+    if (active) {
+        brandLink?.removeAttribute('aria-haspopup');
+        brandLink?.removeAttribute('aria-expanded');
+        const menu = header.querySelector('#brand-navigation-menu');
+        if (menu) menu.hidden = true;
+    } else {
+        brandLink?.setAttribute('aria-haspopup', 'menu');
+        brandLink?.setAttribute('aria-expanded', 'false');
+        const menu = header.querySelector('#brand-navigation-menu');
+        if (menu) menu.hidden = true;
+    }
     if (!button) return;
     button.title = active ? 'На основной сайт' : 'Админ-панель';
     button.setAttribute('aria-label', active ? 'На основной сайт' : 'Открыть админ-панель');
-    button.querySelector('use')?.setAttribute('href', `assets/icons.svg#icon-${active ? 'arrow-left' : 'sliders'}`);
+    button.querySelector('use')?.setAttribute('href', active ? 'assets/icons.svg?v=20261210-site-home#icon-site-home' : 'assets/icons.svg?v=20261210-workstation#icon-admin-workstation');
 }
 
 function openAdminPanel() {
@@ -180,8 +193,8 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
     const content = getAdminContentRoot();
     if (!content) return;
     const groups = [
-        ['', [['stats', 'Обзор', 'grid', 'view_admin_overview'], ['submissions', 'Заявки', 'comment', 'view_submissions'], ['errors', 'Ошибки', 'warning', 'view_admin_errors'], ['library-stats', 'Статистика', 'list', 'view_admin_statistics']]],
-        ['Библиотека', [['novels', 'Новеллы', 'library', 'view_admin_novels'], ['authors', 'Авторы', 'book-open', 'view_admin_authors'], ['tags', 'Теги', 'bookmark', 'view_admin_tags'], ['glossary', 'Глоссарий', 'dictionary', 'manage_common_glossary']]],
+        ['', [['stats', 'Обзор', 'grid', 'view_admin_overview'], ['submissions', 'Заявки', 'comment', 'view_submissions'], ['errors', 'Ошибки', 'error-bug', 'view_admin_errors'], ['library-stats', 'Статистика', 'library-trend', 'view_admin_statistics']]],
+        ['Библиотека', [['novels', 'Новеллы', 'library', 'view_admin_novels'], ['authors', 'Авторы', 'author-writing', 'view_admin_authors'], ['tags', 'Теги', 'bookmark', 'view_admin_tags'], ['glossary', 'Глоссарий', 'glossary-az', 'manage_common_glossary']]],
         ['Управление', [
             ['users', 'Пользователи', 'login', 'view_users'],
             ...(isPermissionManager() ? [['access', 'Разрешения', 'lock']] : []),
@@ -224,16 +237,20 @@ function renderAdminPanel(dashboardData, users, tags, limits, novelDetailsLayout
     });
     const driveWarning = content.querySelector('[data-admin-drive-warning]');
     const driveResource = statsContent?.querySelector('[data-admin-drive-resource]');
-    if (driveWarning) setupAdminDriveConnection(driveWarning, driveResource);
+    const metrics = document.getElementById('admin-tab-library-stats');
+    if (metrics) metrics.innerHTML = renderAdminStatistics(dashboardData?.stats, Boolean(driveWarning));
+    const driveDetail = metrics?.querySelector('[data-admin-drive-detail]');
+    const refreshDrive = driveWarning && setupAdminDriveConnection(driveWarning, driveResource, driveDetail);
+    if (metrics) setupAdminResourceStats(metrics, refreshDrive || undefined);
     driveWarning?.addEventListener('click', event => {
         if (!event.target.closest('[data-drive-open]')) return;
-        const overview = nav.querySelector('[data-admin-tab="stats"]');
-        if (!overview) return;
-        showAdminTab('stats', overview);
-        focusAdminDriveResource(content);
+        const section = driveResource ? 'stats' : 'library-stats';
+        const tab = nav.querySelector(`[data-admin-tab="${section}"]`);
+        if (!tab) return;
+        showAdminTab(section, tab);
+        if (driveResource) focusAdminDriveResource(content);
+        else driveDetail?.focus();
     });
-    const metrics = document.getElementById('admin-tab-library-stats');
-    if (metrics) metrics.innerHTML = adminLibraryMetrics(dashboardData?.stats);
     statsContent?.addEventListener('click', event => {
         const shortcut = event.target.closest('[data-admin-jump]');
         if (!shortcut) return;
@@ -931,6 +948,7 @@ function showAdminTab(tabName, buttonElement) {
     root.querySelectorAll('.admin-tab-content').forEach(content => {
         content.hidden = content.id !== activeId;
         if (content.hidden) return;
+        if (tabName === 'library-stats') content.dispatchEvent(new Event('admin-statistics-visible'));
         if (['authors', 'novels'].includes(tabName) && !content.hasChildNodes()) setupAdminContentList(content, tabName);
         if (tabName === 'errors' && !content.hasChildNodes()) setupAdminErrors(content);
         if (tabName === 'branding' && !content.hasChildNodes()) setupAdminBranding(content);

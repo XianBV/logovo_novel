@@ -62,7 +62,7 @@ function noteApiFailure(error, aborted = false) {
 }
 const AUTHORIZED_READS = new Set([
     'getNovel', 'getNovelGlossary', 'getNovelGallery', 'getChapter', 'getChapterForEdit', 'getHomeReading', 'getNovelPermissions', 'getAuthor', 'searchUserForPermission',
-    'getAdminContentList', 'getAdminErrors', 'getAdminDriveConnection', 'getDashboardData', 'getAllUsers', 'searchUsers',
+    'getAdminContentList', 'getAdminErrors', 'getAdminDriveConnection', 'getAdminResources', 'getDashboardData', 'getAllUsers', 'searchUsers',
     'getTrash', 'getSubmission', 'getMySubmissions', 'getGlossaryRequests', 'getSubmissions', 'getSetting', 'getHomeEditorialForEdit', 'getHeaderBrandingForEdit'
 ]);
 
@@ -124,6 +124,7 @@ const NORMAL_GET_ACTIONS = new Set([
     'getTranslationCalendar',
     'getAdminErrors',
     'getAdminDriveConnection',
+    'getAdminResources',
     'getAllUsers',
     'searchUsers',
     'getUserPermissionOverrides',

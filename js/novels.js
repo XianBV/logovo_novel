@@ -6,7 +6,7 @@
 console.log('📦 novels.js загружен');
 
 function renderUiIcon(name) {
-    const sprite = { 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors' }[name] || '20261124rich-editor';
+    const sprite = { 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors', 'error-bug':'20261210-error-bug-mark', 'glossary-az':'20261210-admin-icon-set', 'library-trend':'20261210-admin-icon-set', 'author-writing':'20261210-author-writing' }[name] || '20261124rich-editor';
     return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=${sprite}#icon-${name}"></use></svg>`;
 }
 
@@ -144,9 +144,11 @@ async function renderNovelDetailsPage(novelId) {
     } catch (error) {
         if (!skeleton.isConnected) return;
         if (!error.apiRequest) reportBrowserIncident('RENDER_FAILED');
-        const inaccessible = [400, 403, 404].includes(error.status);
+        const notFound = error.status === 404 || error.code === 'NOVEL_NOT_FOUND';
+        const inaccessible = notFound || [400, 403].includes(error.status);
         renderReadingError(container, {
-            title: inaccessible ? 'Новелла недоступна' : 'Не удалось загрузить новеллу',
+            title: notFound ? 'Новелла не найдена' : inaccessible ? 'Новелла недоступна' : 'Не удалось загрузить новеллу',
+            notFound,
             description: inaccessible ? 'Проверьте ссылку или найдите новеллу в каталоге.' : 'Попробуйте загрузить страницу ещё раз.',
             retry: inaccessible ? null : retryReadingPage
         });
@@ -780,9 +782,8 @@ async function renderNovelGlossaryPage(novelId, editor = null) {
             if (trigger) navigateTo('novel-term-editor', { id: novelId, term: trigger.dataset.editNovelTerm });
         });
     } catch (error) {
-        container.innerHTML = `
+        container.innerHTML = `${renderCatalogErrorNav(novelId)}
             <section class="page-content novel-glossary-page">
-                ${getBreadcrumbs('novel-glossary', { id: novelId })}
                 <p class="novel-glossary-status" role="status">${escapeHtml(error.message || 'Не удалось открыть глоссарий.')}</p>
                 ${editor ? `<a href="?page=novel-glossary&amp;id=${encodeURIComponent(novelId)}" onclick="handleLinkClick(event)">К списку терминов</a>` : ''}
                 ${novelId ? '<button type="button" class="btn btn-secondary btn-sm" data-retry-novel-glossary>Повторить</button>' : ''}
@@ -1103,14 +1104,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
             </div>
 
             <div class="chapters-list-container-v2">
-                <div class="chapters-list-header${hasSignedInReader ? ' has-read-toggle' : ''}">
-                    ${hasSignedInReader ? '<div class="ch-read-toggle" aria-label="Статус чтения"></div>' : ''}
-                    <div class="ch-num">№</div>
-                    <div class="ch-title">Название</div>
-                    <div class="ch-words">Слов</div>
-                    <div class="ch-updated">Обновлено</div>
-                    ${STATE.currentUser?.role === 'owner' ? '<div class="ch-actions">Действия</div>' : ''}
-                </div>
+                ${novel.has_volumes ? '' : renderChaptersTableHeaderV2()}
                 <div id="chapters-list-v2">
                     ${chapters.length > 0 ? chaptersHtml : `<p class="text-muted no-chapters">${canReadChapters ? 'Пока нет глав' : 'Главы недоступны для этого аккаунта'}</p>`}
                 </div>
@@ -1236,13 +1230,11 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
                 if (!response.success) throw new Error(response.error);
                 updateShelfControl(null);
                 clearCache();
-                showToast('Новелла убрана с полки', 'success');
             } else {
                 const response = await apiPostRequest('addToReadingList', { novel_id: novel.novel_id, list_type: nextShelf });
                 if (!response.success) throw new Error(response.error);
                 updateShelfControl(nextShelf);
                 clearCache();
-                showToast(`Новелла: «${READING_SHELF_TYPES[nextShelf].title}»`, 'success');
             }
             closeShelfMenu();
         } catch (error) {
@@ -1994,7 +1986,7 @@ async function deleteNovel(novelId, permanent = false) {
         if (response.success) {
             showToast(permanent ? 'Новелла удалена навсегда' : 'Новелла перемещена в корзину', 'success');
             clearCache();
-            setTimeout(() => navigateTo('home'), 1000);
+            setTimeout(() => navigateTo('catalog'), 1000);
         } else {
             throw new Error(response.error || 'Ошибка удаления');
         }

@@ -59,16 +59,16 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261208shared-header">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=20261209shared-admin-header">
+    <link rel="stylesheet" href="style.css?v=20261210-full-width-bubbles">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=20261210-resource-renewal">
     <link rel="stylesheet" href="css/admin-submissions.css?v=20261208submission-toolbar2">
-    <link rel="stylesheet" href="css/novel-grid.css?v=20261208-card-sizing">
-    <link rel="stylesheet" href="css/home.css?v=20261208shared-header">
-    <link rel="stylesheet" href="css/profile-library.css?v=20261122reading">
+    <link rel="stylesheet" href="css/novel-grid.css?v=20261209-ui-spacing">
+    <link rel="stylesheet" href="css/home.css?v=20261209-ui-spacing">
+    <link rel="stylesheet" href="css/profile-library.css?v=20261210-compact-actions">
     <link rel="stylesheet" href="vendor/quill-2.0.3.css">
     <link rel="stylesheet" href="css/novel-editor.css?v=20261129reader-requests">
-    <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261130library-palette">
-    <link rel="stylesheet" href="css/header-branding.css?v=20261209shared-admin-header">
+    <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261209-no-novel-rule">
+    <link rel="stylesheet" href="css/header-branding.css?v=20261210-avatar-gap">
     <script type="module">
         import * as description from './js/novel-description.js?v=20261129term-requests';
         window.NovelDescription = description;
@@ -81,17 +81,29 @@
 </head>
 <body>
 
+    <template id="reader-bookmark-loading-template"><div class="bookmark-loader" role="status">
+        <svg class="bookmark-loader-book" viewBox="0 0 72 62" width="86" height="74" aria-hidden="true" focusable="false">
+            <path class="bookmark-loader-pages" d="M33 21Q22 12 7 15v27q15-3 26 5zM39 21q11-9 26-6v27q-15-3-26 5z"/>
+            <path class="bookmark-loader-lines" d="M14 23q7-1 13 2m18 0q6-3 13-2"/>
+            <path class="bookmark-loader-ribbon" d="M31 12h10v42l-5-4-5 4z"/>
+        </svg>
+        <span>Загрузка…</span>
+    </div></template>
     <div id="chapter-load-overlay"></div>
 
     <div id="app" class="app">
         <!-- Header -->
         <header class="header is-hidden" role="banner" id="main-header">
             <div class="header-content">
-                <h1 class="logo"><a class="brand-link" href="?page=home" aria-label="Логово новелл: на главную">
+                <h1 class="logo"><a class="brand-link" href="?page=catalog" aria-label="Логово новелл: в каталог" aria-haspopup="menu" aria-controls="brand-navigation-menu" aria-expanded="false" draggable="false">
                     <span class="brand-word" data-brand-word="lair" aria-hidden="true"></span>
                     <span class="brand-word" data-brand-word="novels" aria-hidden="true"></span>
                     <span data-admin-brand-label data-admin-logo="tech">Админ-панель</span>
                 </a></h1>
+                <nav class="brand-menu" id="brand-navigation-menu" aria-label="Разделы сайта" role="menu" hidden>
+                    <a href="?page=catalog" role="menuitem" tabindex="-1" onclick="handleLinkClick(event)"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261209-brand-ribbons#icon-grid"></use></svg><span>Каталог</span></a>
+                    <a href="?page=home" role="menuitem" tabindex="-1" onclick="handleLinkClick(event)"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261209-brand-ribbons#icon-stacked-cards"></use></svg><span>Подборки</span></a>
+                </nav>
 
                 <div class="header-actions">
                     <div class="theme-switcher">
@@ -133,7 +145,7 @@
                     </div>
 
                     <button id="admin-btn" class="btn btn-secondary admin-only" style="display: none;" title="Админ-панель" aria-label="Открыть админ-панель">
-                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-sliders"></use></svg>
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261210-workstation#icon-admin-workstation"></use></svg>
                     </button>
 
                     <!-- ИНФОРМАЦИЯ О ПОЛЬЗОВАТЕЛЕ -->
@@ -157,60 +169,15 @@
         (function() {
             try {
                 const urlParams = new URLSearchParams(window.location.search);
-                const page = urlParams.get('page') || 'home';
+                const page = urlParams.get('page') || 'catalog';
                 const header = document.getElementById('main-header');
-                // Используем твой ID оверлея из этого скрипта
                 const overlay = document.getElementById('chapter-load-overlay');
-
-                if (page === 'chapter-read') {
-                    if (overlay) {
-                        // 1. ПОКАЗЫВАЕМ ОВЕРЛЕЙ
-                        overlay.style.display = 'block';
-
-                        // ✨ 2. ОБНОВЛЕННАЯ ГЕНЕРАЦИЯ ПУЗЫРЬКОВ ✨
-                        let bubblesHtml = '<div class="bubbles-container">';
-
-                        const bubbleCount = 50;     // Количество
-                        const blurProbability = 0.4; // Шанс размытия (40%)
-                        const blurAmount = '3.5px';    // Сила размытия
-
-                        for (let i = 0; i < bubbleCount; i++) {
-                            const size = 5 + Math.random() * 25;
-                            const left = Math.random() * 100;
-                            const delay = Math.random() * 5;
-                            const duration = 5 + Math.random() * 5;
-                            let opacity = 0.1 + Math.random() * 0.3; // Начальная прозрачность
-
-                            let individualStyle = ''; // Строка для доп. стилей
-
-                            // Решаем, будет ли пузырек размыт
-                            if (Math.random() < blurProbability) {
-                                individualStyle += `filter: blur(${blurAmount});`;
-                                // Затемняем (уменьшаем opacity) размытые
-                                opacity = Math.max(0.02, opacity * 0.4);
-                            }
-
-                            // Добавляем opacity и individualStyle в style
-                            bubblesHtml += `
-                                <div class="bubble" style="
-                                    left: ${left}%;
-                                    width: ${size}px;
-                                    height: ${size}px;
-                                    opacity: ${opacity}; /* Задаем рассчитанную прозрачность */
-                                    animation-delay: ${delay}s;
-                                    animation-duration: ${duration}s;
-                                    ${individualStyle} /* Добавляем размытие, если нужно */
-                                "></div>`;
-                        }
-                        bubblesHtml += '</div>';
-                        // ✨ КОНЕЦ ОБНОВЛЕННОЙ ГЕНЕРАЦИИ ✨
-
-                        // 3. Вставляем HTML в оверлей
-                        overlay.innerHTML = bubblesHtml;
-                    }
+                const isMissing = document.querySelector('meta[name="lovo-not-found"]');
+                if (page === 'chapter-read' && !isMissing && overlay) {
+                    overlay.append(document.getElementById('reader-bookmark-loading-template').content.cloneNode(true));
+                    overlay.style.display = 'grid';
                 } else {
-                    // Другая страница: УБИРАЕМ КЛАСС СКРЫТИЯ С ХЕДЕРА
-                    if (header) header.classList.remove('is-hidden');
+                    header?.classList.remove('is-hidden');
                 }
             } catch (e) {
                 console.error('Inline overlay/header script error:', e);
@@ -361,21 +328,8 @@
                 </div>
             </dialog>
 
-            <!-- Loading State -->
-            <div id="loading" class="loading-container">
-                <div class="loading-spinner">
-                    <div class="spinner" aria-hidden="true"></div>
-                    <p>Загрузка...</p>
-                </div>
-            </div>
-
-            <!-- Novels Container -->
+             <!-- Novels Container -->
             <section id="novels-container" class="novels-container" style="display: none; position: relative;">
-                <!-- Overlay (мягкий фон при загрузке страниц) -->
-                <div class="novels-loading-overlay" id="novels-loading-overlay" style="display: none;">
-                  <div class="spinner"></div>
-                </div>
-
                 <!-- Novels Grid -->
                 <div id="novels-grid" class="novels-grid" role="region" aria-label="Список новелл"></div>
                 <!-- No Results -->
@@ -977,40 +931,40 @@
     <script src="js/core.js?v=20261208moderator"></script>
 
     <!-- Работа с сервером -->
-    <script src="js/api.js?v=20261209hosted-drive"></script>
+    <script src="js/api.js?v=20261210-resource-stats"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261208drive-reminder"></script>
+    <script src="js/ui.js?v=20261210-lit-windows"></script>
     <script src="js/theme.js?v=20261202theme"></script>
 
     <!-- Страницы и предметные области -->
-    <script src="js/navigation.js?v=20261208relative-links"></script>
+    <script src="js/navigation.js?v=20261210-lit-windows"></script>
     <script src="js/catalog.js?v=20261201cover-reset"></script>
     <script src="js/home.js"></script>
-    <script src="js/glossary-requests.js?v=20261208submission-redirect"></script>
-    <script src="js/novels.js?v=20261208relative-links"></script>
-    <script src="js/novel-gallery.js?v=20261128"></script>
-    <script src="js/chapters.js?v=20261208relative-links"></script>
-    <script src="js/profile.js?v=20261208submission-thread"></script>
+    <script src="js/glossary-requests.js?v=20261209-catalog-entry"></script>
+    <script src="js/novels.js?v=20261210-author-writing"></script>
+    <script src="js/novel-gallery.js?v=20261209-catalog-entry"></script>
+    <script src="js/chapters.js?v=20261209-catalog-entry"></script>
+    <script src="js/profile.js?v=20261209-ui-spacing"></script>
     <script src="js/notifications.js?v=20261208drive-overview"></script>
     <script src="js/auth.js?v=20261030b"></script>
     <script src="js/account-email.js?v=20261028e"></script>
     <script src="js/account-links.js?v=20261105a"></script>
     <script src="js/telegram-login.js?v=20261105a"></script>
-    <script src="js/authors.js?v=20261123permissions"></script>
+    <script src="js/authors.js?v=20261209-catalog-entry"></script>
     <script src="js/author-editor.js?v=20261123permissions"></script>
     <script src="js/translation-calendar-controls.js?v=20261206range"></script>
     <script src="js/admin-translation-plans.js?v=20261118deadlines"></script>
-    <script src="js/admin-overview.js?v=20261209hosted-drive"></script>
-    <script src="js/header-branding.js?v=20261206-12"></script>
+    <script src="js/admin-overview.js?v=20261210-resource-renewal"></script>
+    <script src="js/header-branding.js?v=20261210-lit-windows"></script>
     <script src="js/admin-submissions.js?v=20261208submission-toolbar"></script>
-    <script src="js/admin.js?v=20261208drive-overview"></script>
+    <script src="js/admin.js?v=20261210-resource-stats"></script>
 
-    <script src="js/layout.js?v=20261208-card-sizing"></script>
+    <script src="js/layout.js?v=20261209-ui-spacing"></script>
     <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261208drive-overview"></script>
+    <script src="script.js?v=20261210-lit-windows"></script>
 
 </body>
 </html>

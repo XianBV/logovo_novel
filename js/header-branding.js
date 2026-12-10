@@ -116,7 +116,7 @@ function makeAdminProof(track) {
     header.querySelector('.brand-link').replaceChildren(word);
     const actions = header.querySelector('.header-actions');
     const back = actions.firstElementChild.cloneNode(true);
-    back.querySelector('use').setAttribute('href','assets/icons.svg#icon-arrow-left');
+    back.querySelector('use').setAttribute('href','assets/icons.svg?v=20261210-site-home#icon-site-home');
     actions.insertBefore(back,actions.lastElementChild);
     track.append(slide);
     return header;

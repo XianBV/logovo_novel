@@ -156,8 +156,8 @@ async function renderNovelGalleryPage(novelId) {
         setupNovelGallery(container.firstElementChild, novelId, result);
     } catch (error) {
         if (loading !== container.firstElementChild) return;
-        container.innerHTML = `<section class="page-content novel-glossary-page">
-            ${getBreadcrumbs('novel-gallery', { id: novelId })}
+        container.innerHTML = `${renderCatalogErrorNav(novelId)}
+            <section class="page-content novel-glossary-page">
             <p class="novel-glossary-status" role="status">${escapeHtml(error.message || 'Не удалось открыть галерею.')}</p>
             ${novelId ? '<button type="button" class="btn btn-secondary btn-sm" data-gallery-retry>Повторить</button>' : ''}
         </section>`;

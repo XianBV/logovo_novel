@@ -45,7 +45,7 @@ test('общая сетка обновляет колонки при измен�
         classList: { contains: name => classes.has(name) }
     };
     const context = vm.createContext({
-        document: { readyState: 'complete', body: {}, querySelectorAll(selector) { assert.equal(selector, '.novels-grid'); return [grid]; } },
+        document: { readyState: 'complete', body: {}, querySelectorAll(selector) { assert.equal(selector, '.novels-grid, .home-shelf:not(.home-continue-results)'); return [grid]; } },
         ResizeObserver: class { constructor(callback) { resized = callback; } observe() {} unobserve() {} },
         MutationObserver: class { observe() {} },
         getComputedStyle() { return { columnGap: '16px' }; }, requestAnimationFrame() { return 1; }

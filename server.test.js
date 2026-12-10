@@ -828,6 +828,66 @@ test('срок разрешения Диска берётся из подтве�
   assert.equal(getGoogleConfig({ ...dated, GOOGLE_REFRESH_TOKEN_STAMP: 'different' }).expiresAt, null);
 });
 
+test('показатели ресурсов учитывают разрешения и доступны при частичном сбое', async t => {
+  const config = { url: 'https://resources-db.example.invalid', key: 'test', configured: true };
+  const googleConfig = { clientId: 'client', clientSecret: 'secret', refreshToken: 'test-grant', connected: true };
+  let role = 'reader';
+  let permissions = {};
+  let databaseSizeAvailable = true;
+  let driveAvailable = true;
+  let resourceReads = 0;
+  const server = createServer({
+    config, googleConfig,
+    accountEmailConfig: { configured: true, provider: 'apps-script', relayUrl: 'https://script.google.com/macros/s/resources-test/exec', relaySecret: 'test' },
+    emailFetchImpl: async (_url, request) => {
+      const call = JSON.parse(request.body);
+      assert.deepEqual(JSON.parse(call.payload), { action: 'status' });
+      return Response.json({ success: true, remaining: 0 });
+    },
+    fetchImpl: async input => {
+      const url = new URL(input);
+      if (url.pathname === '/rest/v1/sessions') {
+        return Response.json([{ expires_at: '2099-01-01', users: { user_id: 12, role, user_permission_overrides: { permissions } } }]);
+      }
+      resourceReads++;
+      if (url.pathname === '/rest/v1/rpc/admin_database_size') {
+        return databaseSizeAvailable ? Response.json(45321000) : new Response(null, { status: 404 });
+      }
+      if (url.pathname === '/rest/v1/novels') return Response.json([]);
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test-access' });
+      assert.equal(url.pathname, '/drive/v3/about');
+      assert.equal(url.searchParams.get('fields'), 'storageQuota');
+      return driveAvailable
+        ? Response.json({ storageQuota: { usageInDrive: '0', usage: '12000', limit: '15000000000' } })
+        : new Response(null, { status: 503 });
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const read = () => fetch(`http://127.0.0.1:${server.address().port}/api/query?action=getAdminResources`, {
+    headers: { 'X-Session-Token': 'session' }
+  }).then(response => response.json());
+
+  assert.equal((await read()).success, false);
+  assert.equal(resourceReads, 0);
+  permissions = { view_admin_statistics: true, view_admin_errors: false };
+  const statsOnly = await read();
+  assert.deepEqual(statsOnly.database, { state: 'connected', bytes: 45321000 });
+  assert.deepEqual(statsOnly.mail, { state: 'quota-exhausted', remaining: 0 });
+  assert.equal(statsOnly.drive, null);
+  assert.equal(resourceReads, 1);
+
+  role = 'admin';
+  permissions = {};
+  assert.deepEqual((await read()).drive, { state: 'available', driveBytes: 0, accountBytes: 12000, limitBytes: 15000000000 });
+  databaseSizeAvailable = false;
+  driveAvailable = false;
+  const partial = await read();
+  assert.deepEqual(partial.database, { state: 'connected', bytes: null });
+  assert.deepEqual(partial.mail, { state: 'quota-exhausted', remaining: 0 });
+  assert.deepEqual(partial.drive, { state: 'unavailable' });
+});
+
 test('восстановление Диска доступно локальному владельцу и сохраняет только проверенное разрешение', async t => {
   const config = { url: 'https://db.example.invalid', key: 'test', configured: true };
   const googleConfig = { clientId: 'client', clientSecret: 'secret', refreshToken: 'old', connected: true,
@@ -2704,6 +2764,10 @@ test('публичный профиль сообщает примерную ак
   assert.equal(result.user.is_online, true);
   assert.equal(Object.hasOwn(result.user, 'last_active'), false);
   assert.equal(Object.hasOwn(result.user, 'last_seen_period'), false);
+  minutesAgo = 19;
+  assert.equal((await handleDirectQuery('getUserPublicProfile', signedIn, options)).user.is_online, true);
+  minutesAgo = 21;
+  assert.equal((await handleDirectQuery('getUserPublicProfile', signedIn, options)).user.is_online, false);
   minutesAgo = 230;
   const offline = await handleDirectQuery('getUserPublicProfile', signedIn, options);
   assert.equal(offline.user.is_online, false);

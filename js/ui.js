@@ -219,10 +219,8 @@ function showLoading(show, options = {}) {
             overlay.classList.add('custom-animation-mode'); // Добавляем класс для стилизации фона, если нужно
 
             // Вызываем нужную функцию для отрисовки анимации
-            if (options.animationType === 'bubbles') {
-                showBubbleLoadingAnimation(); // Новое имя функции
-            } else if (options.animationType === 'book') {
-                showBookLoadingAnimation(); // Новое имя функции
+            if (options.animationType === 'book') {
+                showWindowLoadingAnimation();
             }
             // Можно добавить другие типы анимации
         } else {
@@ -283,49 +281,31 @@ function getDisplayRoleName(role) {
     return theme[role] || ROLE_THEMES.default[role] || role;
 }
 
-function showBubbleLoadingAnimation() {
-    const container = document.querySelector('#loading-overlay #custom-loading-animation');
-    if (!container){
-        console.error("Контейнер #custom-loading-animation не найден внутри #loading-overlay!");
-        return;
+function setChapterLoading(show) {
+    const overlay = document.getElementById('chapter-load-overlay');
+    if (!overlay?.style) return;
+    if (show && !overlay.firstElementChild) {
+        const template = document.getElementById('reader-bookmark-loading-template');
+        if (template) overlay.append(template.content.cloneNode(true));
     }
+    overlay.style.display = show ? 'grid' : 'none';
+}
 
-    let bubblesHtml = '<div class="bubbles-container">';
+function renderNotFoundBubbles() {
+    const bubbles = [
+        [5, 22, 19, 9, -9], [11, 35, 24, 4, -24], [18, 15, 17, 13, 16],
+        [23, 29, 22, 11, -16], [29, 9, 15, 7, 15], [34, 13, 20, 3, 11],
+        [66, 16, 18, 8, -11], [72, 9, 16, 11, -15], [77, 28, 21, 14, 18],
+        [83, 18, 17, 7, -12], [90, 36, 24, 12, 19], [95, 22, 22, 5, -16]
+    ];
+    return `<div class="not-found-bubbles" aria-hidden="true">${bubbles.map(([x, size, duration, phase, drift]) =>
+        `<i style="--x:${x}%;--size:${size}px;--rise-time:${duration}s;--phase:-${phase}s;--drift:${drift}px"></i>`
+    ).join('')}</div>`;
+}
 
-    const bubbleCount = 50; // Оставляем 50
-    const blurProbability = 0.4; // Оставляем 40%
-    // ✨ 1. Увеличиваем силу размытия ✨
-    const blurAmount = '4px';  // Попробуем 3px (было 1.5px)
-
-    for (let i = 0; i < bubbleCount; i++) {
-        const size = 5 + Math.random() * 25;
-        const left = Math.random() * 100;
-        const delay = Math.random() * 5;
-        const duration = 5 + Math.random() * 5;
-        let opacity = 0.1 + Math.random() * 0.3; // Начальная прозрачность
-
-        let individualStyle = '';
-
-        if (Math.random() < blurProbability) {
-            individualStyle += `filter: blur(${blurAmount});`;
-            // ✨ 2. Затемняем: Уменьшаем opacity еще сильнее для размытых ✨
-            opacity = Math.max(0.02, opacity * 0.4); // Уменьшаем на 60%, минимум 0.02 (было * 0.7)
-        }
-
-        bubblesHtml += `
-            <div class="bubble" style="
-                left: ${left}%;
-                width: ${size}px;
-                height: ${size}px;
-                opacity: ${opacity};
-                animation-delay: ${delay}s;
-                animation-duration: ${duration}s;
-                ${individualStyle}
-            "></div>`;
-    }
-    bubblesHtml += '</div>';
-
-    container.innerHTML = bubblesHtml;
+function renderPageNotFound(container) {
+    if (container) renderReadingError(container, { title: 'Страница не найдена',
+        description: 'Возможно, адрес изменился или в ссылке опечатка.', notFound: true });
 }
 
 function showFishLoading() {
@@ -356,22 +336,21 @@ function showFishLoading() {
     loadingBox.appendChild(fishContainer);
 }
 
-function renderBookLoadingMarkup(compact = false) {
+function renderPageLoadingMarkup(compact = false) {
     return `<div class="page-loading-animation${compact ? ' is-compact' : ''}" role="status" aria-live="polite">
-        <div class="book" aria-hidden="true">
-            <span class="book__shadow"></span>
-            <span class="book__cover book__cover--left"></span><span class="book__cover book__cover--right"></span>
-            <span class="book__page book__page--left"></span><span class="book__page book__page--right"></span>
-            <span class="book__leaf"></span><span class="book__leaf book__leaf--2"></span><span class="book__leaf book__leaf--3"></span>
-            <span class="book__spine"></span>
-        </div>
-        <span class="book-loading-label">Загрузка…</span>
+        <svg class="page-loader-windows" viewBox="0 0 92 48" width="92" height="48" aria-hidden="true" focusable="false">
+            <path class="page-loader-street" d="M7 40h78M15 39V18l12-6 12 6v21m0 0V10l13-6 13 6v29m0 0V23l9-4 9 4v16"/>
+            <path class="page-loader-window" d="M23 23h8v11h-8z"/>
+            <path class="page-loader-window" d="M48 14h8v12h-8z"/>
+            <path class="page-loader-window" d="M71 27h6v8h-6z"/>
+        </svg>
+        <span class="page-loader-label">Загрузка…</span>
     </div>`;
 }
 
-function showBookLoadingAnimation() {
+function showWindowLoadingAnimation() {
     const container = document.getElementById('custom-loading-animation');
-    if (container) container.innerHTML = renderBookLoadingMarkup(true);
+    if (container) container.innerHTML = renderPageLoadingMarkup(true);
 }
 
 function showToast(message, type = 'info', duration = 3600) {
@@ -455,24 +434,39 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
-function renderReadingError(container, { title, description, retry, novelId, illustrate = true }) {
-    const destination = novelId ? `?page=novel-details&amp;id=${encodeURIComponent(novelId)}` : '?page=catalog';
-    const backLink = `<a class="chapter-error-action" href="${destination}" onclick="handleLinkClick(event)">${renderUiIcon('arrow-left')} ${novelId ? 'К оглавлению' : 'В каталог'}</a>`;
-    const illustration = illustrate ? `<svg class="chapter-error-jellyfish" viewBox="0 0 144 110" width="144" height="110" aria-hidden="true" focusable="false">
+function renderCatalogErrorNav(novelId) {
+    if (!novelId) return '';
+    const href = `?page=novel-details&amp;id=${encodeURIComponent(novelId)}`;
+    return `<nav class="page-content reader-error-back" aria-label="Навигация">
+        <a class="chapter-error-action error-toc-link" href="${href}" onclick="handleLinkClick(event)">${renderUiIcon('arrow-left')} К оглавлению</a>
+    </nav>`;
+}
+
+
+function renderReadingError(container, { title, description, retry, novelId, illustrate = true, notFound = false }) {
+    const illustration = notFound ? "<svg class=\"not-found-illustration\" viewBox=\"0 0 200 126\" width=\"200\" height=\"126\" aria-hidden=\"true\" focusable=\"false\">\n        <path class=\"lost-page-water\" d=\"M13 91q24-10 49 0t52 0 49 0m-132 13q17-6 32 0m57 0q18-7 41 0m-78 12q15-5 30 0\"/>\n        <g class=\"lost-page-book\">\n            <ellipse class=\"lost-book-shadow\" cx=\"62\" cy=\"98\" rx=\"44\" ry=\"4\"/>\n            <path class=\"lost-book-cover\" d=\"M17 65q21-7 47 8 14-12 36-13l6 28q-25 1-39 13Q43 89 22 94z\"/>\n            <path class=\"lost-book-edges\" d=\"M20 62q22-5 43 8 13-13 34-13l5 27q-22 1-35 11Q43 85 24 90z\"/>\n            <path class=\"lost-book-paper\" d=\"M20 61q19-5 43 9 11-15 33-14l5 26q-21 0-35 13Q43 83 24 87z\"/>\n            <path class=\"lost-page-lines\" d=\"M63 70l4 25M28 68q13-1 26 5m-24 2q12-1 22 5m19-8q8-6 17-6\"/>\n        </g>\n        <path class=\"lost-page-trail\" d=\"M84 62q18-26 48-26\"/>\n        <g class=\"lost-page-sheet\">\n            <path d=\"M136 26q19 10 45 6l-5 12-5 6-10 29q-24 1-41-7z\"/>\n            <path class=\"lost-page-fold\" d=\"M176 44l-11-1 6 7z\"/>\n            <g transform=\"rotate(10 148 56)\">\n                <text class=\"lost-page-code\" x=\"148\" y=\"56\" text-anchor=\"middle\">404</text>\n                <path class=\"lost-page-rules\" d=\"M134 63h28m-28 5h18\"/>\n            </g>\n        </g>\n        <circle class=\"lost-page-bubble\" cx=\"169\" cy=\"19\" r=\"4\"/><circle class=\"lost-page-bubble\" cx=\"186\" cy=\"9\" r=\"2\"/>\n    </svg>" : illustrate ? `<svg class="chapter-error-jellyfish" viewBox="0 0 144 110" width="144" height="110" aria-hidden="true" focusable="false">
         <path class="chapter-error-current" d="M7 60c16-9 30-11 45-5s32 7 48 1 26-4 37 0M22 82c10-5 19-6 29-2m61-11c9-4 17-4 23-1"/>
         <path class="chapter-error-bell" d="M41 53C37 27 53 14 75 14c22 0 39 16 39 37-10 4-15-3-23-1s-12 9-21 4c-7-4-10-2-16 1-5 3-9 1-13-2Z"/>
         <path class="chapter-error-tentacles" d="M55 55c-7 14 5 16 2 26m14-26c-4 10 6 13 2 21s-3 11 1 19m14-44c-5 13 8 17 4 30m13-28c-4 9 3 13 3 19"/>
         <circle cx="22" cy="41" r="3"/><circle cx="125" cy="33" r="2"/><circle cx="32" cy="70" r="1.5"/>
     </svg>` : '';
-    container.innerHTML = `${novelId ? `<nav class="page-content reader-error-back" aria-label="Навигация по новелле">${backLink}</nav>` : ''}
-        <section class="page-content chapter-read-error${novelId ? ' has-back-link' : ''}" role="alert">
+    container.innerHTML = `${renderCatalogErrorNav(novelId)}
+        <section class="page-content chapter-read-error" role="alert">
         ${illustration}<h1>${escapeHtml(title)}</h1><p>${escapeHtml(description)}</p>
         <div class="chapter-error-actions">
             ${retry ? `<button type="button" class="chapter-error-action" data-retry-page>${renderUiIcon('refresh')} Повторить загрузку</button>` : ''}
-            ${novelId ? '' : backLink}
         </div>
     </section>`;
+    if (notFound) {
+        const panel = container.querySelector('.chapter-read-error');
+        const scene = document.createElement('div');
+        scene.className = 'not-found-scene';
+        panel.before(scene);
+        scene.innerHTML = renderNotFoundBubbles();
+        scene.append(panel);
+    }
     if (retry) container.querySelector('[data-retry-page]').addEventListener('click', retry);
+    setChapterLoading(false);
 }
 
 function retryReadingPage() {

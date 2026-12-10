@@ -1,0 +1,8 @@
+---
+permalink: /404.html
+---
+{%- capture library_shell -%}{% include_relative index.html %}{%- endcapture -%}
+{%- capture error_head -%}
+<head><base href="{{ '/' | relative_url }}"><meta name="lovo-not-found" content="1">
+{%- endcapture -%}
+{{- library_shell | replace_first: '<head>', error_head -}}

@@ -265,9 +265,10 @@ function navigationHarness() {
         document: { body: { style: {}, classList: { toggle() {} } }, documentElement: { style: {} }, querySelector() { return null; }, getElementById(id) { return id === 'page-content-container' ? pageContainer : null; } },
         hasLoadedInitialDataScope() { return true; }, loadInitialDataForPage: async () => {},
         updateUserDisplay() {}, showToast(message) { toasts.push(message); }, checkUserPermission() { return true; },
-        renderBookLoadingMarkup() { return '<div role="status">Загрузка…</div>'; },
+        renderPageLoadingMarkup() { return '<div role="status">Загрузка…</div>'; },
         showNovelDetailsSkeleton(container) { container.innerHTML = '<div aria-busy="true"></div>'; },
         showHomeSkeleton(container) { container.innerHTML = '<div aria-busy="true"></div>'; },
+        showProfileStartup(container, tab) { container.innerHTML = `<div class="profile-startup" data-tab="${tab || "shelves"}"></div>`; },
         renderInitialDataError() { pageContainer.innerHTML = '<div role="alert">Ошибка загрузки</div>'; },
         renderReadingError(container, { title }) { container.innerHTML = `<h1>${title}</h1><a href="?page=catalog">В каталог</a>`; },
         showSection() {}, hideSection() {}, saveCatalogHistoryPosition() {}, stopCatalogAutoLoad() {}
@@ -305,6 +306,18 @@ test('переход с карточки сохраняет каталог, а �
     assert.equal(restored.params.p, '2');
     assert.equal(restored.saved, snapshot);
     assert.deepEqual(h.events, ['novel']);
+});
+
+test('профиль показывает скелетон выбранной вкладки до завершения загрузки', async () => {
+    const h = navigationHarness(), gate = deferred();
+    h.context.loadInitialDataForPage = () => gate.promise;
+    h.context.renderPageLoadingMarkup = () => { throw new Error('Unexpected general loader'); };
+    const navigation = h.context.renderPage('profile', { tab: 'requests' });
+    assert.match(h.pageContainer.innerHTML, /class="profile-startup" data-tab="requests"/);
+    assert.deepEqual(h.events, []);
+    gate.resolve();
+    await navigation;
+    assert.deepEqual(h.events, ['profile']);
 });
 
 test('переход к автору убирает содержимое новеллы до ответа каталога', async () => {
@@ -370,11 +383,11 @@ test('неполные ссылки на новеллу и главу дают �
     assert.equal(loads, 0);
 });
 
-test('перенаправление гостя из профиля открывает отдельную главную', async () => {
+test('перенаправление гостя из профиля открывает каталог', async () => {
     const h = navigationHarness();
     h.context.STATE.currentUser = null;
     await h.context.renderPage('profile');
-    assert.deepEqual(h.events, ['home']);
+    assert.deepEqual(h.events, ['catalog']);
     assert.equal(h.context.isRendering, false);
 });
 
@@ -489,4 +502,86 @@ test('ошибка удаления или отметки старого уве�
     assert.deepEqual(h.draws.at(-1), [8]);
     assert.equal(h.errors.length, 0);
   }
+});
+
+
+
+test('возврат из читалки раскрывает нужный том и прокручивает к главе', async () => {
+    const source = await readSource('js/chapters.js');
+    const functions = ['revealChapterInToc', 'toggleVolumeV2'].map(name =>
+        source.match(new RegExp('function ' + name + '\\([\\s\\S]*?\\n\\}'))[0]
+    );
+    const calls = [];
+    let collapsed = true;
+    const button = { setAttribute(name, value) { calls.push([name, value]); }, closest() { return volume; } };
+    const volume = { classList: { toggle() { collapsed = !collapsed; return collapsed; } },
+        querySelector() { return button; }
+    };
+    const row = { dataset: { tocChapter: '8' }, closest() { return collapsed ? volume : null; },
+        querySelector() { return { focus() { calls.push('focus'); } }; },
+        scrollIntoView(options) { calls.push(options.block); }
+    };
+    const list = { querySelectorAll() { return [row]; }, scrollIntoView() { calls.push('fallback'); } };
+    const context = vm.createContext({ document: { getElementById() { return list; } } });
+    vm.runInContext(functions.join('\n'), context);
+    context.revealChapterInToc('8');
+    assert.deepEqual(calls, [['aria-expanded', 'true'], 'focus', 'center']);
+    context.revealChapterInToc('missing');
+    assert.equal(calls.at(-1), 'fallback');
+});
+
+test('только стрелка несёт якорь главы, а сохранение позиции идёт до сброса прокрутки', async () => {
+    const source = await readSource('js/chapters.js');
+    assert.match(source, /fromChapter=.+class="btn-reader-back"/);
+    assert.match(source, /href="\?page=novel-details&id=[^"]+" onclick="handleLinkClick\(event\)" class="btn btn-nav-toc"/);
+    assert.equal((source.match(/fromChapter=/g) || []).length, 1);
+    assert.ok(navigationSource.indexOf('void window.chapterReadingPositionCleanup();') <
+        navigationSource.indexOf('window.scrollTo(0, 0);'));
+    assert.match(navigationSource, /page === 'novel-details' && params.fromChapter && !pendingPageRender/);
+});
+
+test('позиция читалки привязана к записи истории, а не к главе или абзацу', async () => {
+    const source = await readSource('js/chapters.js');
+    const block = source.slice(source.indexOf('function getChapterHistoryKey('), source.indexOf('function renderChapterRichRuns('));
+    const stored = new Map();
+    const events = new Map();
+    const window = {
+        scrollY: 0,
+        scrollTo({ top }) { this.scrollY = top; },
+        addEventListener(name, fn) { events.set(name, fn); },
+        removeEventListener(name) { events.delete(name); }
+    };
+    const history = { state: { readerEntryId: 'first' } };
+    const context = vm.createContext({
+        window, history, pendingPageRender: null, clearTimeout,
+        document: {}, STATE: { currentUser: { user_id: 11 } },
+        sessionStorage: { getItem: k => stored.get(k) ?? null, setItem: (k,v) => stored.set(k,v) }
+    });
+    vm.runInContext(block, context);
+    await context.setupChapterHistoryScroll('first', false);
+    window.scrollY = 368.5;
+    // popstate has already changed the current history entry at cleanup.
+    history.state.readerEntryId = 'second';
+    window.chapterReadingPositionCleanup();
+    await context.setupChapterHistoryScroll('second', false);
+    assert.equal(window.scrollY, 0);
+    window.scrollY = 721;
+    events.get('pagehide')();
+    window.chapterReadingPositionCleanup();
+    history.state.readerEntryId = 'first';
+    await context.setupChapterHistoryScroll('first', true);
+    assert.equal(window.scrollY, 368.5);
+    history.state.readerEntryId = 'second';
+    await context.setupChapterHistoryScroll('second', true);
+    assert.equal(window.scrollY, 721);
+    assert.doesNotMatch(block, /api(Post)?Request/);
+    assert.match(navigationSource, /scrollToTop && page !== 'chapter-read'/);
+});
+
+
+test('корневой адрес открывает каталог, прежняя главная остаётся доступна по старой ссылке', () => {
+    const { context } = navigationHarness();
+    assert.equal(context.readPageRoute(new URLSearchParams()).page, 'catalog');
+    assert.equal(context.readPageRoute(new URLSearchParams('page=home')).page, 'home');
+    assert.equal(context.readPageRoute(new URLSearchParams('author=4')).page, 'author');
 });

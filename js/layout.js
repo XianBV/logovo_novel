@@ -7,14 +7,15 @@ function getNovelGridColumnCount(width, gap = 16, cardWidth = NOVEL_GRID_MIN_CAR
 
 function setupNovelGridSizing() {
     if (typeof ResizeObserver !== 'function') return;
-    const selector = '.novels-grid';
+    const selector = '.novels-grid, .home-shelf:not(.home-continue-results)';
     const observed = new Set();
     let frame = 0;
     const update = grid => {
         if (grid.classList.contains('list-view')) return;
-        const width = grid.clientWidth;
-        if (!width) return;
-        const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+        const style = getComputedStyle(grid);
+        const width = grid.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+        if (width <= 0) return;
+        const gap = parseFloat(style.columnGap) || 0;
         const columns = String(getNovelGridColumnCount(width, gap));
         if (grid.style.getPropertyValue('--novel-grid-columns') !== columns) {
             grid.style.setProperty('--novel-grid-columns', columns);

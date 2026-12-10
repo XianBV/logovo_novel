@@ -65,10 +65,11 @@
     outline-offset: 2px;
 }
 .home-shelf {
-    --home-shelf-gap: clamp(.65rem, 1.25vw, .95rem);
+    --home-shelf-gap: var(--novel-card-gap);
+    --visible-books: var(--novel-grid-columns, 2);
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: max(80px, min(calc((100cqi - 2 * var(--home-shelf-gap)) / 3), calc(var(--novel-cover-max) - 20px)));
+    grid-auto-columns: min(var(--novel-cover-max), calc((100% - (var(--visible-books) - 1) * var(--home-shelf-gap)) / var(--visible-books)));
     gap: var(--home-shelf-gap);
     overflow-x: auto;
     overscroll-behavior-x: contain;

@@ -179,13 +179,18 @@ async function initializeApp() {
     setupEventListeners();
     if (typeof captureAccountEmailLink === 'function') captureAccountEmailLink();
     updateSortButtonText();
-    const loadingEl = document.getElementById('loading');
-    if (loadingEl) loadingEl.style.display = 'none';
 
     const urlParams = new URLSearchParams(window.location.search);
-    const { page, params } = readPageRoute(urlParams);
+    const { page, params } = document.querySelector('meta[name="lovo-not-found"]')
+        ? { page: 'not-found', params: {} }
+        : readPageRoute(urlParams);
     setPageTitle(PAGE_TITLES.get(page));
     if (page === 'admin') setAdminHeader(true);
+    if (page === 'not-found') {
+        await renderPage(page, params);
+        STATE.isInitialized = true;
+        return;
+    }
 
     const savedViewMode = localStorage.getItem('novel-view-mode');
     STATE.viewMode = savedViewMode === 'list' ? 'list' : 'grid';
@@ -208,8 +213,8 @@ async function initializeApp() {
                 // ✨ НАЧАЛО ИСПРАВЛЕНИЯ ✨
                 if (page === 'chapter-read') {
                     // Если это страница чтения, мы не показываем
-                    // заглушку-книгу. Мы ждём, пока renderChapterReadPage
-                    // сам вызовет оверлей с пузырьками.
+                    // общий индикатор. Мы ждём, пока renderChapterReadPage
+                    // сам покажет загрузчик с закладкой.
                     pageContainer.innerHTML = '';
                 } else if (page === 'admin') {
                     showAdminStartup(pageContainer);
@@ -223,10 +228,12 @@ async function initializeApp() {
                     showNovelDetailsSkeleton(pageContainer, params.id);
                 } else if (page === 'home') {
                     showHomeSkeleton(pageContainer);
+                } else if (page === 'profile') {
+                    showProfileStartup(pageContainer, params.tab);
                 } else {
-                    // Для всех остальных страниц (детали, профиль и т.д.)
-                    // показываем заглушку-книгу, как и раньше.
-                    pageContainer.innerHTML = renderBookLoadingMarkup();
+                    // Для всех остальных страниц
+                    // показываем общий индикатор загрузки.
+                    pageContainer.innerHTML = renderPageLoadingMarkup();
                 }
                 // ✨ КОНЕЦ ИСПРАВЛЕНИЯ ✨
             }
@@ -268,7 +275,13 @@ async function initializeApp() {
         if (isCatalogRoute(page)) {
             await renderCatalogPage(false, params, window.history.state?.catalogState);
         } else {
-            await renderPage(page, params);
+            const navigationType = window.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+            const restoreReaderScroll = page === 'chapter-read' &&
+                (navigationType === 'reload' || navigationType === 'back_forward');
+            await renderPage(page, params, {
+                restoreReaderScroll,
+                readerEntryId: restoreReaderScroll ? window.history.state?.readerEntryId : null
+            });
         }
         
         STATE.isInitialized = true;
@@ -278,6 +291,93 @@ async function initializeApp() {
         console.error('❌ Ошибка инициализации:', error);
         renderInitialDataError(page, error);
     }
+}
+
+
+function setupBrandNavigationMenu(header, link) {
+    const menu = header.querySelector('#brand-navigation-menu');
+    if (!link || !menu) return;
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    let hold = null;
+    let consumedTouch = false;
+    const cancelHold = () => {
+        if (!hold) return;
+        clearTimeout(hold.timer);
+        hold = null;
+    };
+    const inAdmin = () => header.classList.contains('is-admin-workspace');
+    const close = (returnFocus = false) => {
+        if (menu.hidden) return;
+        menu.hidden = true;
+        link.setAttribute('aria-expanded', 'false');
+        if (returnFocus) link.focus({ preventScroll: true });
+    };
+    const open = () => {
+        if (inAdmin()) return;
+        const { page } = readPageRoute(new URLSearchParams(location.search));
+        const current = document.querySelector('meta[name="lovo-not-found"]') ? 'not-found' : page;
+        items.forEach(item => {
+            const target = new URL(item.href).searchParams.get('page');
+            if (target === current) item.setAttribute('aria-current', 'page');
+            else item.removeAttribute('aria-current');
+        });
+        menu.hidden = false;
+        link.setAttribute('aria-expanded', 'true');
+        items[0]?.focus({ preventScroll: true });
+    };
+    link.addEventListener('contextmenu', event => {
+        if (inAdmin() || event.shiftKey) return;
+        event.preventDefault();
+        if (hold || event.pointerType === 'touch' || event.pointerType === 'pen') consumedTouch = true;
+        cancelHold();
+        open();
+    });
+    link.addEventListener('pointerdown', event => {
+        consumedTouch = false;
+        cancelHold();
+        if (inAdmin() || !event.isPrimary || !['touch', 'pen'].includes(event.pointerType)) return;
+        hold = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(() => {
+            consumedTouch = true;
+            open();
+        }, 500) };
+    });
+    window.addEventListener('pointermove', event => {
+        if (hold?.id === event.pointerId && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 9) cancelHold();
+    }, { passive: true });
+    for (const type of ['pointerup', 'pointercancel']) {
+        window.addEventListener(type, event => { if (hold?.id === event.pointerId) cancelHold(); }, { passive: true });
+    }
+    link.addEventListener('click', event => {
+        if (!consumedTouch || !event.detail) return;
+        consumedTouch = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
+    link.addEventListener('keydown', event => {
+        if (inAdmin() || !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10') || event.key === 'ArrowDown')) return;
+        event.preventDefault();
+        open();
+    });
+    menu.addEventListener('keydown', event => {
+        const index = items.indexOf(document.activeElement);
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            close(true);
+        } else if (event.key === 'Tab') {
+            close(true);
+        } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+                (index + (['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : 1) + items.length) % items.length;
+            items[next]?.focus();
+        }
+    });
+    menu.addEventListener('click', event => { if (event.target.closest('a')) close(true); });
+    document.addEventListener('pointerdown', event => {
+        if (!menu.contains(event.target) && !link.contains(event.target)) close();
+    });
+    window.addEventListener('popstate', () => close());
+    window.addEventListener('blur', () => { cancelHold(); close(); });
 }
 
 function setupEventListeners() {
@@ -321,7 +421,7 @@ function setupEventListeners() {
     
     // Кнопки
     bindClick('admin-btn', () => {
-        if (document.getElementById('main-header')?.classList.contains('is-admin-workspace')) navigateTo('home');
+        if (document.getElementById('main-header')?.classList.contains('is-admin-workspace')) navigateTo('catalog');
         else openAdminPanel();
     });
     if (typeof setupNotificationCenter === 'function') setupNotificationCenter();
@@ -332,16 +432,18 @@ function setupEventListeners() {
     bindClick('grid-view', () => toggleViewMode('grid'));
     bindClick('list-view', () => toggleViewMode('list'));
     
-    // Логотип - на главную
-    const logo = document.querySelector('.logo');
+    // Логотип ведёт в каталог; в админ-панели — к обзору.
+    const logo = document.querySelector('#main-header .logo');
     if (logo) {
-        logo.querySelector('.brand-link')?.addEventListener('click', (event) => {
+        const brandLink = logo.querySelector('.brand-link');
+        setupBrandNavigationMenu(logo.closest('#main-header'), brandLink);
+        brandLink?.addEventListener('click', (event) => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
             event.preventDefault();
             if (logo.closest('.is-admin-workspace')) {
                 const overview = document.querySelector('[data-admin-tab="stats"]');
                 if (overview) showAdminTab('stats', overview);
-            } else navigateTo('home');
+            } else navigateTo('catalog');
         });
         if (typeof refreshHeaderBranding === 'function') refreshHeaderBranding();
     }

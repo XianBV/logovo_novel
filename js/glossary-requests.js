@@ -63,7 +63,9 @@ async function renderGlossaryRequestPage(id) {
             } catch (error) { status.textContent = error.message; }
             finally { saving = false; buttons.forEach(button => { button.disabled = false; }); }
         });
-    } catch (error) { page.textContent = error.message || 'Не удалось открыть заявку'; }
+    } catch (error) {
+        if (page.isConnected) renderReadingError(container, { title: 'Не удалось открыть заявку', description: error.message, illustrate: false });
+    }
 }
 
 async function redirectSubmissionPage(id) {

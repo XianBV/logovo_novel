@@ -783,13 +783,16 @@
 
 .profile-library-bar {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.7rem;
     border-bottom: 2px solid var(--border-color);
 }
 
 .profile-library-bar .tabs {
-    flex: 1 1 auto;
+    flex: 1 1 max-content;
+    flex-wrap: wrap;
     min-width: 0;
+    max-width: 100%;
     margin: 0;
     border-bottom: 0;
 }
@@ -880,53 +883,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-.shelf-sort-control {
-    position: relative;
-    display: inline-flex;
-    width: 2.15rem;
-    height: 2.15rem;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: 1px solid var(--border-color);
-    border-radius: 0.65rem;
-    background: transparent;
-    color: var(--text-secondary);
-    transition: color 160ms ease, background 160ms ease, border-color 160ms ease;
-}
-
-.shelf-sort-control:hover {
-    border-color: color-mix(in srgb, var(--text-secondary) 56%, var(--border-color));
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-}
-
-.shelf-sort-control:focus-within {
-    border-color: color-mix(in srgb, var(--text-secondary) 56%, var(--border-color));
-    background: var(--bg-secondary);
-    color: var(--text-primary);
-}
-
-.shelf-sort-icon {
-    display: inline-flex;
-}
-
-.shelf-sort-icon .ui-icon {
-    width: 1rem;
-    height: 1rem;
-}
-
-.shelf-sort-control select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-    border: 0;
-    outline: 0;
-    cursor: pointer;
-}
-
 @media (max-width: 767px) {
     .profile-library-bar {
         gap: 0.3rem;
@@ -944,11 +900,6 @@
         gap: 0.12rem;
     }
 
-    .shelf-sort-control {
-        width: 2rem;
-        height: 2rem;
-    }
-
     .profile-library-control {
         width: 2rem;
         height: 2rem;
@@ -957,11 +908,6 @@
 }
 
 @media (max-width: 430px) {
-    .shelf-sort-control {
-        width: 1.9rem;
-        height: 1.9rem;
-    }
-
     .profile-library-control {
         width: 1.9rem;
         height: 1.9rem;
@@ -978,6 +924,7 @@
 .profile-library-bar .tab-btn {
     padding: 0.9rem 1rem;
     font-size: 0.9rem;
+    white-space: nowrap;
 }
 
 .profile-library-controls[hidden] {
@@ -1028,10 +975,16 @@
         width: auto;
     }
 
+    .profile-library-bar .tabs {
+        flex-wrap: nowrap;
+    }
+
     .profile-library-bar .tab-btn {
-        padding-inline: 0.36rem;
+        min-width: 0;
         padding: 0.8rem 0.45rem;
         font-size: 0.8rem;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 
 }
@@ -1253,3 +1206,76 @@
     flex: 1 0 auto;
 }
 
+.profile-startup .skeleton:not(.skeleton-cover) { cursor: default; }
+.profile-startup .profile-icon-action { margin: 0; }
+.profile-startup .profile-avatar-display { box-shadow: none; }
+.profile-loading-crumb, .profile-loading-name, .profile-loading-role,
+.profile-loading-tab, .profile-loading-request .skeleton { display: block; height: .72rem; }
+.profile-loading-crumb { width: 6rem; }
+.profile-loading-name { width: min(72%, 10rem); height: 1.25rem; }
+.profile-loading-role { width: min(42%, 5rem); margin-top: .65rem; }
+.profile-loading-tab { width: min(4.2rem, 100%); min-width: 3.5rem; }
+.profile-loading-tab.is-wide { width: 7rem; }
+.profile-loading-request { display: grid; gap: .55rem; padding: 1rem; border-bottom: 1px solid var(--border-color); }
+.profile-loading-request .skeleton { width: min(70%, 14rem); }
+.profile-loading-request .skeleton + .skeleton { width: min(40%, 7rem); }
+
+/* Shelf actions belong to the search row, not the profile navigation. */
+.profile-page .profile-header-actions .profile-icon-action {
+    width: 2.15rem; height: 2.15rem; border-color: transparent; background: transparent; box-shadow: none;
+}
+.profile-page .profile-header-actions .profile-icon-action:is(:hover, :focus-visible) {
+    border-color: var(--accent-primary); background: transparent; box-shadow: none;
+}
+.profile-shelf-tools { display: flex; flex: 0 1 19rem; min-width: 0; gap: .45rem; align-items: center; justify-content: flex-end; }
+.profile-page .profile-shelf-tools .profile-shelf-search { flex: 1 1 0; }
+.profile-library-controls { align-items: center; gap: .28rem; padding: 0; }
+.profile-library-controls .profile-library-control {
+    position: relative; background: var(--library-surface, var(--bg-secondary)); color: var(--text-secondary);
+}
+.profile-library-controls .profile-library-control:is(:hover, :focus-visible),
+.profile-shelf-sort[open] > summary { border-color: var(--accent-primary); color: var(--text-primary); }
+.profile-shelf-sort { position: relative; }
+.profile-shelf-sort summary { list-style: none; }
+.profile-shelf-sort summary::-webkit-details-marker { display: none; }
+.profile-sort-options {
+    position: absolute; z-index: 15; inset-block-start: calc(100% + .3rem); inset-inline-end: 0;
+    width: max-content; max-width: min(16rem, calc(100vw - 4rem)); padding: .32rem;
+    border: 1px solid var(--border-color); border-radius: .75rem;
+    background: var(--bg-primary); color: var(--text-primary);
+    box-shadow: 0 .4rem 1rem color-mix(in srgb, #101424 14%, transparent);
+}
+.profile-sort-heading { display: block; padding: .4rem .55rem; color: var(--text-secondary); font-size: .75rem; }
+.profile-sort-options button {
+    display: flex; align-items: center; justify-content: space-between; gap: .7rem; width: 100%;
+    min-height: 2.25rem; padding: .36rem .55rem; border: 1px solid transparent; border-radius: .45rem;
+    text-align: start; background: none; color: inherit; font: inherit; font-size: .83rem; cursor: pointer;
+}
+.profile-sort-options button:is(:hover, :focus-visible, [aria-pressed="true"]) { background: var(--bg-secondary); }
+.profile-sort-options button:focus-visible { outline: 1px solid var(--accent-primary); outline-offset: -1px; }
+.profile-sort-options .ui-icon { width: .9rem; height: .9rem; visibility: hidden; color: var(--accent-primary); }
+.profile-sort-options [aria-pressed="true"] .ui-icon { visibility: visible; }
+@media (hover: hover) {
+    .profile-library-control[data-tooltip]:is(:hover, :focus-visible)::after {
+        content: attr(data-tooltip); position: absolute; z-index: 16; inset-inline-end: 0;
+        inset-block-end: calc(100% + .4rem); padding: .32rem .55rem; white-space: nowrap; pointer-events: none;
+        border: 1px solid var(--border-color); border-radius: .38rem; background: var(--bg-primary);
+        color: var(--text-primary); font: 500 .75rem/1.35 var(--font-body, sans-serif);
+    }
+    .profile-shelf-sort[open] > summary[data-tooltip]::after { content: none; }
+}
+@media (max-width: 480px) {
+    .profile-page .shelves-content-tools { flex-wrap: wrap; gap: .4rem; }
+    .profile-page .active-shelf-heading { flex: 1 1 auto; }
+    .profile-shelf-tools { flex: 1 1 min(100%, 13rem); }
+}
+
+.profile-shelves-skeleton .profile-shelf-search { height: 2.15rem; }
+.profile-shelves-skeleton .profile-library-control { display: inline-block; cursor: default; }
+
+@media (max-width: 767px) {
+    .profile-page .profile-header-actions .profile-icon-action { width: 2rem; height: 2rem; border-radius: .65rem; }
+}
+@media (max-width: 430px) {
+    .profile-page .profile-header-actions .profile-icon-action { width: 1.9rem; height: 1.9rem; }
+}

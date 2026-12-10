@@ -523,6 +523,20 @@ async function loadAndDisplayReadingProgress(novelId) {
 // ==========================================
 
 
+function renderChaptersTableHeaderV2() {
+    const hasSignedInReader = Boolean(STATE.currentUser && STATE.currentUser.user_id != null);
+    return `
+        <div class="chapters-list-header${hasSignedInReader ? ' has-read-toggle' : ''}">
+            ${hasSignedInReader ? '<div class="ch-read-toggle" aria-label="Статус чтения"></div>' : ''}
+            <div class="ch-num">№</div>
+            <div class="ch-title">Название</div>
+            <div class="ch-words">Слов</div>
+            <div class="ch-updated">Обновлено</div>
+            ${STATE.currentUser?.role === 'owner' ? '<div class="ch-actions">Действия</div>' : ''}
+        </div>
+    `;
+}
+
 function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = [], novelReference = null) {
     if (!chapters || chapters.length === 0) {
         return '<p class="text-muted no-chapters">Пока нет глав</p>';
@@ -596,7 +610,7 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
 
 
     // 5. Рендерим секции томов в ПРАВИЛЬНОМ ПОРЯДКЕ
-    return sortedVolumeKeys.map(volKey => {
+    return sortedVolumeKeys.map((volKey, volumeIndex) => {
         const volume = volumes[volKey]; // Получаем имя тома
 
         // ФИЛЬТРУЕМ УЖЕ ОТСОРТИРОВАННЫЙ список глав sortedChapters для текущего тома
@@ -610,15 +624,20 @@ function renderChaptersListV2(chapters, hasVolumes, canEdit, readChapterIds = []
         // Если для этого тома нет глав (не должно случиться, но на всякий случай)
         if (chaptersForVolume.length === 0) return '';
 
+        const volumePanelId = `chapter-volume-panel-${volumeIndex}`;
+
         // Рендерим секцию тома с УЖЕ отсортированными главами
         return `
             <div class="volume-section-v2">
-                <div class="volume-header-v2" onclick="toggleVolumeV2(this)">
+                <button type="button" class="volume-header-v2" aria-expanded="true" aria-controls="${volumePanelId}" onclick="toggleVolumeV2(this)">
                     <span class="volume-title">${escapeHtml(volume.name)}</span>
-                    <span class="volume-chapter-count">(${chaptersForVolume.length} ${getNounEnding(chaptersForVolume.length, 'глава', 'главы', 'глав')})</span>
-                    <span class="volume-toggle-icon">▼</span>
-                </div>
-                <div class="volume-chapters-v2">
+                    <span class="volume-header-meta">
+                        <span class="volume-chapter-count">${chaptersForVolume.length} ${getNounEnding(chaptersForVolume.length, 'глава', 'главы', 'глав')}</span>
+                        <span class="volume-toggle-icon" aria-hidden="true">${renderUiIcon('chevron-down')}</span>
+                    </span>
+                </button>
+                <div class="volume-chapters-v2" id="${volumePanelId}">
+                    ${renderChaptersTableHeaderV2()}
                     ${chaptersForVolume.map(ch => renderChapterItemV2(ch, canEdit, readChapterIdSet.has(String(ch.chapter_id)), novelReference)).join('')}
                 </div>
             </div>
@@ -676,7 +695,7 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     // -----------------------------
 
     return `
-        <div class="chapter-item-v2 ${readClass}${canTrackReading ? ' has-read-toggle' : ''}">
+        <div class="chapter-item-v2 ${readClass}${canTrackReading ? ' has-read-toggle' : ''}" data-toc-chapter="${encodeURIComponent(chapter.chapter_id ?? '')}">
             ${canTrackReading ? `
                 <div class="ch-read-toggle">
                     <button type="button"
@@ -739,10 +758,27 @@ function toggleChapterOrderV2() {
 /**
  * НОВАЯ ВЕРСИЯ: Сворачивает/разворачивает том V2
  */
+function revealChapterInToc(chapterId) {
+    const list = document.getElementById('chapters-list-v2');
+    if (!list || !chapterId) return;
+    const encoded = encodeURIComponent(chapterId);
+    const row = Array.from(list.querySelectorAll('[data-toc-chapter]')).find(item => item.dataset.tocChapter === encoded);
+    if (!row) {
+        list.scrollIntoView({ behavior: 'instant', block: 'center' });
+        return;
+    }
+    const volume = row.closest('.volume-section-v2.collapsed');
+    const button = volume?.querySelector('.volume-header-v2');
+    if (button) toggleVolumeV2(button);
+    row.querySelector('.ch-title a')?.focus({ preventScroll: true });
+    row.scrollIntoView({ behavior: 'instant', block: 'center' });
+}
+
 function toggleVolumeV2(headerElement) {
     const volumeSection = headerElement.closest('.volume-section-v2');
     if (volumeSection) {
-        volumeSection.classList.toggle('collapsed');
+        const collapsed = volumeSection.classList.toggle('collapsed');
+        headerElement.setAttribute('aria-expanded', String(!collapsed));
     }
 }
 
@@ -843,6 +879,7 @@ async function renderChapterManagerPage(novelReference) {
         initializeChapterManagerInteractions();
     } catch (error) {
         container.innerHTML = `
+            ${renderCatalogErrorNav()}
             <div class="page-content error-page">
                 <h3>Не удалось открыть управление главами</h3>
                 <p>${escapeHtml(error.message)}</p>
@@ -1098,32 +1135,21 @@ function startReading() {
     }
 }
 
-async function trackOpenedChapter(chapterId, novelId, lastParagraphIndex = 0) {
+async function trackOpenedChapter(chapter, entryId) {
     if (!STATE.currentUser) return;
-
     try {
         const response = await apiPostRequest('updateReadingProgress', {
-            chapter_id: chapterId,
-            novel_id: novelId,
-            last_paragraph_index: lastParagraphIndex
+            chapter_id: chapter.chapter_id,
+            novel_id: chapter.novel_id
         });
         if (!response.success) throw new Error(response.error || 'Не удалось сохранить прогресс');
-
-        if (!window.readChapterIds) window.readChapterIds = [];
-        if (!window.readChapterIds.some(id => String(id) === String(chapterId))) {
-            window.readChapterIds.push(chapterId);
+        if (history.state?.readerEntryId === entryId) {
+            chapter.isRead = true;
+            if (!(window.readChapterIds ||= []).includes(chapter.chapter_id)) window.readChapterIds.push(chapter.chapter_id);
+            updateMarkReadUnreadButtons(chapter.chapter_id);
         }
-
-        window.currentReadingProgress = {
-            ...(window.currentReadingProgress || {}),
-            last_chapter_id: chapterId,
-            last_chapter_number: response.last_chapter,
-            read_chapters: window.readChapterIds
-        };
-        updateMarkReadUnreadButtons(chapterId);
-        rerenderChapterListFromState();
     } catch (error) {
-        console.error(`Не удалось сохранить последнюю открытую главу ${chapterId}:`, error);
+        console.warn('Не удалось сохранить последнюю открытую главу:', error);
     }
 }
 
@@ -1211,117 +1237,60 @@ function getChapterNovelReference(chapter) {
     return useSlug ? chapter.novel_slug : chapter?.novel_id;
 }
 
-function getCurrentChapterParagraphIndex() {
-    const paragraphs = Array.from(document.querySelectorAll('#chapter-text p'));
-    if (!paragraphs.length) return 0;
-
-    const readingLine = Math.max(0, document.getElementById('reader-header')?.offsetHeight || 0) + 24;
-    const index = paragraphs.findIndex(paragraph => paragraph.getBoundingClientRect().bottom > readingLine);
-    return index === -1 ? paragraphs.length - 1 : index;
+function getChapterHistoryKey(entryId) {
+    return 'novel_lair_chapter_scroll_' + (STATE.currentUser?.user_id ?? 'guest') + '_' + entryId;
 }
 
-function getReadingPositionStorageKey(novelId) {
-    const userId = STATE.currentUser?.user_id ?? 'guest';
-    return `novel_lair_reading_position_${userId}_${novelId}`;
-}
-
-function readLocalChapterPosition(novelId, chapterId) {
+function readChapterHistoryScroll(entryId) {
     try {
-        const stored = JSON.parse(localStorage.getItem(getReadingPositionStorageKey(novelId)) || 'null');
-        return stored && String(stored.chapterId) === String(chapterId)
-            ? Math.max(0, Number(stored.paragraphIndex) || 0)
-            : null;
+        const value = sessionStorage.getItem(getChapterHistoryKey(entryId));
+        const y = Number(value);
+        return value !== null && Number.isFinite(y) && y >= 0 ? y : 0;
     } catch {
-        return null;
+        return 0;
     }
 }
 
-function rememberLocalChapterPosition(chapterId, novelId) {
-    const paragraphIndex = getCurrentChapterParagraphIndex();
-    const position = { chapterId, paragraphIndex, savedAt: Date.now() };
-    window.currentChapterReadingPosition = position;
-    try {
-        localStorage.setItem(getReadingPositionStorageKey(novelId), JSON.stringify(position));
-    } catch (error) {
-        console.warn('Не удалось сохранить место чтения в браузере:', error);
+async function setupChapterHistoryScroll(entryId, restoreFromHistory) {
+    const y = restoreFromHistory ? readChapterHistoryScroll(entryId) : 0;
+    if (y > 0 && document.fonts?.status === 'loading') {
+        await Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 300))]);
     }
-    return position;
-}
+    if (history.state?.readerEntryId !== entryId || pendingPageRender) return;
 
-async function saveChapterParagraphPosition(chapterId, novelId, { keepalive = false } = {}) {
-    if (!STATE.currentUser || !chapterId || !novelId) return;
-
-    const position = rememberLocalChapterPosition(chapterId, novelId);
-    const paragraphIndex = position.paragraphIndex;
-    if (
-        window.lastSavedChapterParagraphIndex === paragraphIndex &&
-        String(window.lastSavedChapterId) === String(chapterId)
-    ) return;
-    window.lastSavedChapterParagraphIndex = paragraphIndex;
-
-    try {
-        await apiPostRequest('updateReadingProgress', {
-            chapter_id: chapterId,
-            novel_id: novelId,
-            last_paragraph_index: paragraphIndex
-        }, { keepalive });
-        window.lastSavedChapterId = chapterId;
-    } catch (error) {
-        console.warn('Не удалось сохранить место чтения:', error);
-    }
-}
-
-async function restoreAndTrackChapterPosition(chapter) {
-    const chapterId = chapter.chapter_id;
-    const novelId = chapter.novel_id;
-    let paragraphIndex = readLocalChapterPosition(novelId, chapterId);
-
-    // Если это первое открытие на этом устройстве, берём сохранённую позицию
-    // из базы. Пока она загружается, текст ещё закрыт общим загрузочным слоем.
-    if (paragraphIndex === null && STATE.currentUser) {
+    const body = document.body;
+    const scrollInBody = body && document.scrollingElement !== body && body.scrollHeight > body.clientHeight &&
+        /^(auto|scroll|overlay)$/.test(window.getComputedStyle(body).overflowY);
+    const scroller = scrollInBody ? body : window;
+    scroller.scrollTo({ top: y, behavior: 'instant' });
+    const scrollKey = getChapterHistoryKey(entryId);
+    const rememberScroll = () => {
         try {
-            const progress = await apiRequest('getReadingProgress', { novel_id: novelId });
-            if (progress.success && String(progress.last_chapter_id) === String(chapterId)) {
-                paragraphIndex = Math.max(0, Number(progress.last_paragraph_index) || 0);
-            }
-        } catch (error) {
-            console.warn('Не удалось загрузить сохранённое место чтения:', error);
+            sessionStorage.setItem(scrollKey, String(scrollInBody ? body.scrollTop : window.scrollY));
+        } catch {
+            // Reading still works when browser storage is blocked.
         }
-    }
-    paragraphIndex = paragraphIndex ?? 0;
-
-    const paragraphs = Array.from(document.querySelectorAll('#chapter-text p'));
-    const target = paragraphs[Math.min(paragraphIndex, Math.max(0, paragraphs.length - 1))];
-    if (target && paragraphIndex > 0) {
-        requestAnimationFrame(() => {
-            target.scrollIntoView({ block: 'start' });
-            window.scrollBy(0, -(document.getElementById('reader-header')?.offsetHeight || 0) - 16);
-        });
-    }
-
-    window.lastSavedChapterParagraphIndex = paragraphIndex;
-    window.lastSavedChapterId = null;
-    window.currentChapterReadingPosition = { chapterId, paragraphIndex, savedAt: Date.now() };
-    const rememberPosition = () => {
-        window.currentChapterReadingPosition = {
-            chapterId,
-            paragraphIndex: getCurrentChapterParagraphIndex(),
-            savedAt: Date.now()
-        };
     };
-    const saveNow = (keepalive = false) => saveChapterParagraphPosition(chapterId, novelId, { keepalive });
-    const saveOnPageHide = () => { void saveNow(true); };
-
-    // Прокрутка меняет только значение в памяти браузера. Запроса к Supabase
-    // и записи в localStorage здесь нет.
-    window.addEventListener('scroll', rememberPosition, { passive: true });
-    window.addEventListener('pagehide', saveOnPageHide, { once: true });
+    let timer = null;
+    const checkpointScroll = () => {
+        if (timer !== null) return;
+        timer = setTimeout(() => {
+            timer = null;
+            rememberScroll();
+        }, 200);
+    };
+    const flushScroll = () => {
+        clearTimeout(timer);
+        timer = null;
+        rememberScroll();
+    };
+    scroller.addEventListener('scroll', checkpointScroll, { passive: true });
+    window.addEventListener('pagehide', flushScroll);
     window.chapterReadingPositionCleanup = () => {
-        window.removeEventListener('scroll', rememberPosition);
-        window.removeEventListener('pagehide', saveOnPageHide);
-        const saving = saveNow();
+        flushScroll();
+        scroller.removeEventListener('scroll', checkpointScroll);
+        window.removeEventListener('pagehide', flushScroll);
         window.chapterReadingPositionCleanup = null;
-        return saving;
     };
 }
 
@@ -1559,12 +1528,13 @@ function getChapterPlainText(text) {
 // Заменяем существующую renderChapterReadPage
 async function renderChapterReadPage(
     chapterReference,
-    chapterNumber = null
+    chapterNumber = null,
+    { previousReaderEntryId = null, restoreFromHistory = false } = {}
 ) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
 
-    showLoading(true, { animationType: 'bubbles' });
+    setChapterLoading(true);
     
     container.innerHTML = `<div class="page-content chapter-read-page"></div>`;
     
@@ -1590,6 +1560,7 @@ async function renderChapterReadPage(
         );
         
         if (response.success && response.chapter) {
+            if (pendingPageRender) return;
             const chapter = response.chapter;
             const chapterId = chapter.chapter_id;
 
@@ -1609,8 +1580,11 @@ async function renderChapterReadPage(
                 chapter.chapter_number
             );
 
+            const entryId = previousReaderEntryId || (window.crypto?.randomUUID?.() ?? (Date.now() + '-' + Math.random()));
+            window.history.scrollRestoration = 'manual';
             window.history.replaceState(
                 {
+                    readerEntryId: entryId,
                     page: 'chapter-read',
                     params: {
                         novel: String(novelReference),
@@ -1623,6 +1597,7 @@ async function renderChapterReadPage(
 
             // Сохраняем данные для оверлея быстрой навигации
             window.currentChapterList = chapter.allChapters || [];
+            window.readChapterIds = window.currentChapterList.filter(item => item.isRead).map(item => item.chapter_id);
             window.currentNovelIdForNav = novelReference;
             
             // Генерируем хлебные крошки
@@ -1639,12 +1614,9 @@ async function renderChapterReadPage(
             // Рендерим всё
             renderChapterContentV2(chapter, breadcrumbs); 
 
-            // Сначала возвращаем читателя к сохранённому абзацу, затем начинаем
-            // запоминать новое место при прокрутке.
-            await restoreAndTrackChapterPosition(chapter);
+            await setupChapterHistoryScroll(entryId, restoreFromHistory);
+            if (!pendingPageRender && !restoreFromHistory) void trackOpenedChapter(chapter, entryId);
 
-            const overlay = document.getElementById('chapter-load-overlay');
-            if (overlay) overlay.style.display = 'none';
             
             // Запускаем JS для скролла хедера
             setupReaderHeaderScroll();
@@ -1656,18 +1628,17 @@ async function renderChapterReadPage(
     } catch (error) {
         if (!error.apiRequest && !error.code) reportBrowserIncident('RENDER_FAILED');
         const temporarilyUnavailable = error.code === 'CHAPTER_TEXT_UNAVAILABLE';
-        const inaccessible = [400, 403, 404].includes(error.status);
+        const notFound = error.status === 404 || error.code === 'CHAPTER_NOT_FOUND';
+        const inaccessible = notFound || [400, 403].includes(error.status);
         const title = temporarilyUnavailable ? 'Текст главы временно недоступен' :
-            inaccessible ? 'Не удалось открыть главу' : 'Не удалось загрузить главу';
+            notFound ? 'Глава не найдена' : inaccessible ? 'Не удалось открыть главу' : 'Не удалось загрузить главу';
         const description = temporarilyUnavailable ? 'Попробуйте открыть главу чуть позже.' :
             inaccessible ? 'Проверьте ссылку или выберите главу в оглавлении.' : 'Проверьте соединение и попробуйте ещё раз.';
         document.getElementById('main-header')?.classList.remove('is-hidden');
-        renderReadingError(container, { title, description, retry: inaccessible ? null : retryReadingPage,
+        renderReadingError(container, { title, description, notFound, retry: inaccessible ? null : retryReadingPage,
             novelId: chapterNumber !== null ? chapterReference : null });
     } finally {
-        showLoading(false);
-        const overlay = document.getElementById('chapter-load-overlay');
-        if (overlay) overlay.style.display = 'none';
+        setChapterLoading(false);
     }
 }
 
@@ -1681,7 +1652,7 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
     const readerHeaderHtml = `
         <header class="reader-header" id="reader-header">
             <div class="reader-header-left">
-            <a href="?page=novel-details&id=${encodeURIComponent(novelReference)}" onclick="handleLinkClick(event)" class="btn-reader-back" title="К новелле">
+            <a href="?page=novel-details&amp;id=${encodeURIComponent(novelReference)}&amp;fromChapter=${encodeURIComponent(chapter.chapter_id ?? '')}" onclick="handleLinkClick(event)" class="btn-reader-back" title="К этой главе в оглавлении" aria-label="К этой главе в оглавлении">
                     <span>←</span>
                 </a>
             </div>
@@ -1763,7 +1734,7 @@ function renderChapterContentV2(chapter, breadcrumbsHtml) {
     
     // Применяем настройки (если они есть)
     const settings = getReadingSettings();
-    setTimeout(() => applyReadingSettings(settings), 100);
+    applyReadingSettings(settings);
 }
 
 /**

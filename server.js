@@ -107,7 +107,7 @@ const DIRECT_MUTATION_ACTIONS = new Set([
 ]);
 const GOOGLE_DRIVE_ROOT_FOLDER_ID = '1QNtdwGiVZFS4FI9MS-scFv3x-KLeb7OK';
 const GOOGLE_DRIVE_USERS_FOLDER_ID = '1X1JHzUNGnf0hJIt0dUguGkhl_W_zO4u5';
-const USER_ONLINE_WINDOW_MS = 15 * 60 * 1000;
+const USER_ONLINE_WINDOW_MS = 20 * 60 * 1000;
 const USER_ACTIVITY_INTERVAL_MS = 10 * 60 * 1000;
 const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/drive',
@@ -189,6 +189,7 @@ export function getGoogleConfig(env = process.env, grant) {
     credentialsConfigured: Boolean(clientId && clientSecret),
     connected: Boolean(clientId && clientSecret && refreshToken),
     oauthMode: mode,
+    confirmedAt: Number.isFinite(issuedAt) ? issuedAt : null,
     expiresAt,
     estimatedExpiry: expiresAt !== null && expiresAt !== exactExpiry
   };
@@ -259,7 +260,8 @@ async function googleJsonRequest(url, options = {}) {
   const response = await fetchImpl(url, {
     method,
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body)
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.googleSignal
   });
   const payload = await response.json().catch(() => ({}));
   if (response.status === 404 && options.allowNotFound) return null;
@@ -982,9 +984,68 @@ async function getAdminDriveConnection(params, options) {
   }
   const canReconnectHere = options.hostedDriveOAuth ||
     (options.localOAuthOrigin && matchesLocalOAuthCallback(config, options.localOAuthOrigin));
-  return { success: true, state, mode: config.oauthMode, expiresAt: config.expiresAt ?? null, canManage,
+  return { success: true, state, mode: config.oauthMode, expiresAt: config.expiresAt ?? null,
+    confirmedAt: config.confirmedAt ?? null, canManage,
     estimatedExpiry: Boolean(config.estimatedExpiry), canReconnect: Boolean(canManage && config.credentialsConfigured &&
       canReconnectHere) };
+}
+
+function resourceByteCount(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+$/.test(value))) return null;
+  const bytes = Number(value);
+  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null;
+}
+
+async function getAdminDatabaseResource(options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  try {
+    const size = await db('rpc/admin_database_size', {}, {
+      ...options, method: 'POST', body: {}, signal: AbortSignal.timeout(4000)
+    });
+    return { state: 'connected', bytes: resourceByteCount(size) };
+  } catch {
+    const result = await db('novels', { select: 'novel_id', limit: 1 }, { ...options, supabaseReadTimeoutMs: 3000 });
+    return { state: Array.isArray(result) ? 'connected' : 'unavailable', bytes: null };
+  }
+}
+
+async function getAdminMailResource(options) {
+  const config = options.accountEmailConfig || getAccountEmailConfig(options.env || process.env);
+  if (!config.configured) return { state: 'not-configured' };
+  const result = await getAccountMailAvailability({
+    ...options, accountEmailConfig: config, includeMailQuota: true, mailTimeoutMs: 8000
+  });
+  const state = result.success ? (config.provider === 'apps-script' ? 'ready' : 'configured')
+    : result.code === 'MAIL_DAILY_LIMIT' ? 'quota-exhausted' : 'unavailable';
+  return { state, remaining: result.code === 'MAIL_DAILY_LIMIT' ? 0 : result.remaining ?? null };
+}
+
+async function getAdminDriveStorage(options) {
+  const config = await resolveGoogleDriveConfig(options);
+  if (!config.connected) return { state: 'not-connected' };
+  const { storageQuota } = await googleJsonRequest('https://www.googleapis.com/drive/v3/about?fields=storageQuota', {
+    ...options, googleConfig: config, googleSignal: AbortSignal.timeout(10000)
+  });
+  return {
+    state: 'available',
+    driveBytes: resourceByteCount(storageQuota?.usageInDrive),
+    accountBytes: resourceByteCount(storageQuota?.usage),
+    limitBytes: resourceByteCount(storageQuota?.limit)
+  };
+}
+
+async function getAdminResources(params, options) {
+  const user = await resolveSessionUser(params, { ...options, withPermissions: true });
+  const accessError = requireSitePermission(user, 'view_admin_statistics');
+  if (accessError) return accessError;
+  const canViewDrive = !requireSitePermission(user, 'view_admin_errors');
+  const [database, mail, drive] = await Promise.allSettled([
+    getAdminDatabaseResource(options),
+    getAdminMailResource(options),
+    canViewDrive ? getAdminDriveStorage(options) : null
+  ]);
+  const resource = result => result.status === 'fulfilled' ? result.value : { state: 'unavailable' };
+  return { success: true, database: resource(database), mail: resource(mail), drive: resource(drive) };
 }
 
 function getHostedDriveOAuth(options) {
@@ -2437,7 +2498,7 @@ async function touchPresenceDirect(user, options = {}) {
   if (authError) return authError;
   const db = options.dbRequest || supabaseRestRequest;
   const lastActive = new Date().toISOString();
-  const previous = new Date(Date.now() - USER_ACTIVITY_INTERVAL_MS).toISOString();
+  const previous = options.chapterOpened ? lastActive : new Date(Date.now() - USER_ACTIVITY_INTERVAL_MS).toISOString();
   await db('users', {
     user_id: `eq.${user.user_id}`,
     or: `(last_active.is.null,last_active.lte.${previous})`
@@ -3052,7 +3113,9 @@ async function updateReadingProgressDirectMutation(data, user, options = {}) {
       last_chapter_number: lastChapterNumber,
       read_chapters: updatedReadChapters,
       progress_percent: percent,
-      last_paragraph_index: lastParagraphIndex,
+      // Older clients may still send a paragraph; the reader no longer does.
+      ...((preserveLastChapter || Object.hasOwn(data, 'last_paragraph_index') || Object.hasOwn(data, 'paragraph_index'))
+        && { last_paragraph_index: lastParagraphIndex }),
       updated_at: new Date().toISOString()
     }
   });
@@ -5260,7 +5323,7 @@ export async function handleDirectMutation(action, data = {}, options = {}) {
   const user = await resolveSessionUser(data, {
     ...options,
     withPermissions: action !== 'saveTranslationPlan',
-    recordActivity: action === 'updateReadingProgress' || action === 'markChapterRead'
+    recordActivity: action === 'markChapterRead'
   });
   if (action === 'saveTranslationPlan') return saveTranslationPlan(data, user, options.dbRequest || supabaseRestRequest, options);
   if (action === 'saveHomeEditorial') return saveHomeEditorialDirect(data, user, options);
@@ -5581,7 +5644,7 @@ function galleryImageHeaders(mimeType) {
 
 async function getNovelDirect(params, options = {}) {
   const requestedId = String(params.id || '').trim();
-  if (!requestedId) return { success: false, error: 'Новелла не найдена' };
+  if (!requestedId) return { success: false, code: 'NOVEL_NOT_FOUND', error: 'Новелла не найдена' };
   const lookup = /^\d+$/.test(requestedId)
     ? { novel_id: `eq.${Number(requestedId)}` }
     : { slug: `eq.${requestedId}` };
@@ -5591,7 +5654,7 @@ async function getNovelDirect(params, options = {}) {
     select: '*,creator:creator_id(user_id,username),novel_authors(authors(*)),novel_tags(tags(tag_id,name))',
     limit: 1
   }, options);
-  if (!rows.length) return { success: false, error: 'Новелла не найдена' };
+  if (!rows.length) return { success: false, code: 'NOVEL_NOT_FOUND', error: 'Новелла не найдена' };
 
   const novelDb = rows[0];
   const user = await resolveSessionUser(params, { ...options, withPermissions: true });
@@ -5769,13 +5832,13 @@ function mapNovelForEditor(novel, chapters) {
 }
 
 async function getChapterDirect(params, options = {}, forEdit = false) {
-  const userPromise = resolveSessionUser(params, { ...options, withPermissions: true, recordActivity: !forEdit });
+  const userPromise = resolveSessionUser(params, { ...options, withPermissions: true });
   const resolvedPromise = resolveChapterRecordDirect(params, options);
   const [user, resolved] = await Promise.all([userPromise, resolvedPromise]);
   if (!forEdit && (!hasSitePermission(user, 'read_chapter', true) || !hasSitePermission(user, 'read_novel', true))) {
     return { success: false, error: 'Доступ к этой новелле ограничен' };
   }
-  if (!resolved) return { success: false, error: 'Глава не найдена' };
+  if (!resolved) return { success: false, code: 'CHAPTER_NOT_FOUND', error: 'Глава не найдена' };
   const { chapter, novel, requestedNovelReference } = resolved;
 
   if (forEdit) {
@@ -5789,7 +5852,7 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
   const chapterIsFuture = Boolean(chapter.publish_at && new Date(chapter.publish_at) > new Date());
   const maySeeFuture = forEdit || hasSitePermission(user, 'view_scheduled_chapters', user.role === 'admin' ||
     String(user.user_id) === String(novel.creator_id));
-  if (chapterIsFuture && !maySeeFuture) return { success: false, error: 'Глава не найдена' };
+  if (chapterIsFuture && !maySeeFuture) return { success: false, code: 'CHAPTER_NOT_FOUND', error: 'Глава не найдена' };
 
   const publicChapter = novel.access_type === 'public' && !chapterIsFuture && Number.isSafeInteger(Number(novel.novel_id)) &&
     Number.isFinite(Number(chapter.chapter_number)) ? `${Number(novel.novel_id)} / ${Number(chapter.chapter_number)}` : null;
@@ -5855,6 +5918,13 @@ async function getChapterDirect(params, options = {}, forEdit = false) {
       chapter: chapterResult,
       novel: mapNovelForEditor(novel, allChapters)
     };
+  }
+  if (user.user_id != null) {
+    try {
+      await touchPresenceDirect(user, { ...options, chapterOpened: true });
+    } catch (error) {
+      console.warn('Не удалось обновить статус присутствия:', error.message);
+    }
   }
   return { success: true, chapter: chapterResult };
 }
@@ -6058,6 +6128,7 @@ export async function handleDirectQuery(action, params = {}, options = {}) {
   }
 
   if (action === 'getAdminDriveConnection') return getAdminDriveConnection(params, options);
+  if (action === 'getAdminResources') return getAdminResources(params, options);
 
   if (action === 'getAdminTranslationContext') {
     const user = await resolveSessionUser(params, { ...options, withPermissions: true });
@@ -6578,6 +6649,13 @@ async function serveStatic(request, response) {
   relativePath = relativePath.replace(/^\/+/, '');
 
   if (!PUBLIC_ROOT_FILES.has(relativePath) && !PUBLIC_ASSET.test(relativePath)) {
+    if (request.headers.accept?.includes('text/html') && !/^(?:js|css|assets|vendor)\//i.test(relativePath)) {
+      const index = await readFile(path.join(ROOT_DIR, 'index.html'), 'utf8');
+      const page = index.replace('<head>', '<head><base href="/"><meta name="lovo-not-found" content="1">');
+      response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+      response.end(page);
+      return;
+    }
     sendJson(response, 404, { success: false, error: 'Файл не найден' });
     return;
   }

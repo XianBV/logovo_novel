@@ -51,7 +51,7 @@ async function renderAuthorPage(params) {
         author = { name: params.name };
     }
     if (!author) {
-        container.innerHTML = '<div class="page-content"><p class="text-muted">Автор не найден.</p></div>';
+        renderReadingError(container, { title: 'Автор не найден', description: 'Проверьте ссылку или вернитесь в каталог.', illustrate: false });
         return;
     }
 

@@ -8,7 +8,12 @@ console.log('📦 profile.js загружен');
 function renderProfileCalendarButton() {
     return `<button class="profile-icon-action" type="button" onclick="navigateTo('translation-calendar')" title="Календарь перевода" aria-label="Календарь перевода">${renderUiIcon('calendar')}</button>`;
 }
-const PROFILE_SHELF_SORTS = new Set(['added_desc', 'title_asc', 'title_desc']);
+const PROFILE_SHELF_SORT_LABELS = Object.freeze({
+    added_desc: 'По добавлению',
+    title_asc: 'Название А–Я',
+    title_desc: 'Название Я–А'
+});
+const PROFILE_SHELF_SORTS = new Set(Object.keys(PROFILE_SHELF_SORT_LABELS));
 const PROFILE_SHELF_VIEWS = new Set(['grid', 'list']);
 const PROFILE_SHELF_WIDTH_DEFAULT = 180;
 const PROFILE_SHELF_WIDTH_MIN = 64;
@@ -459,7 +464,7 @@ async function renderCreatorPage(creatorId) {
             </div>
         `;
     } catch (error) {
-        container.innerHTML = `<div class="error-page"><h3>Не удалось открыть профиль</h3><p>${escapeHtml(error.message)}</p></div>`;
+        renderReadingError(container, { title: 'Не удалось открыть профиль', description: error.message, illustrate: false });
     } finally {
         showLoading(false);
     }
@@ -480,6 +485,75 @@ function updateAllAvatars(avatarUrl) {
 
     if (headerAvatar) headerAvatar.src = finalUrl;
     if (profileAvatar) profileAvatar.src = finalUrl;
+}
+
+function renderProfileShelvesSkeleton(view) {
+    const localShelfWidth = clampProfileShelfWidth(localStorage.getItem(getProfileStorageKey('shelf_nav_width')));
+    const placement = getProfileShelfPlacement();
+    const isCompactShelfNav = placement === 'side' && localShelfWidth <= 104;
+    const gridClass = getNovelGridClassName('shelves-content', view);
+
+    return `
+        <section class="profile-shelves profile-shelves-skeleton" aria-hidden="true">
+            <div class="shelves-layout ${isCompactShelfNav ? 'is-compact' : ''}" data-placement="${placement}" style="--shelf-nav-width: ${localShelfWidth}px">
+                <nav class="shelves-nav"><div class="shelf-nav-items">
+                    ${Array.from({ length: Object.keys(READING_SHELF_TYPES).length }, () => `
+                        <div class="shelf-nav-btn">
+                            <span class="shelf-nav-icon skeleton skeleton-shelf-icon"></span>
+                            <span class="shelf-nav-label skeleton skeleton-shelf-label"></span>
+                            <span class="shelf-count skeleton skeleton-shelf-count"></span>
+                        </div>
+                    `).join('')}
+                </div></nav>
+                <div class="shelves-resizer"></div>
+                <div class="shelves-main">
+                    <div class="shelves-content-tools">
+                        <span class="skeleton profile-loading-crumb"></span>
+                        <div class="profile-shelf-tools">
+                            <span class="skeleton profile-shelf-search"></span>
+                            <span class="skeleton profile-library-control"></span><span class="skeleton profile-library-control"></span>
+                        </div>
+                    </div>
+                    <div class="${gridClass}">
+                        ${Array(6).fill(null).map(() => renderShelfSkeletonCard()).join('')}
+                    </div>
+                </div>
+            </div>
+        </section>
+    `;
+}
+
+function renderProfileTabSkeleton(tab) {
+    if (tab === "requests") return `<div class="profile-loading-requests" aria-hidden="true">
+        ${Array.from({ length: 3 }, () => `<div class="profile-loading-request"><span class="skeleton"></span><span class="skeleton"></span></div>`).join("")}
+    </div>`;
+    if (tab === "created") return `<div class="novels-grid profile-created-novels" aria-hidden="true">
+        ${Array.from({ length: 6 }, renderShelfSkeletonCard).join("")}
+    </div>`;
+    const savedView = localStorage.getItem(getProfileStorageKey("shelf_view"));
+    return renderProfileShelvesSkeleton(PROFILE_SHELF_VIEWS.has(savedView) ? savedView : "grid");
+}
+
+function showProfileStartup(container, tab) {
+    if (container.querySelector(".profile-startup")) return;
+    container.innerHTML = `<div class="page-content profile-page profile-startup">
+        <span class="visually-hidden" role="status">Загрузка профиля</span>
+        <div aria-hidden="true">
+            <div class="page-header profile-page-header">
+                <span class="skeleton profile-loading-crumb"></span>
+                <div class="profile-header-actions"><span class="skeleton profile-icon-action"></span><span class="skeleton profile-icon-action"></span></div>
+            </div>
+            <div class="profile-header profile-hero">
+                <div class="profile-avatar-panel"><span class="skeleton profile-avatar-display"></span></div>
+                <div class="profile-info"><span class="skeleton profile-loading-name"></span><span class="skeleton profile-loading-role"></span></div>
+            </div>
+            <div class="profile-library-bar">
+                <div class="tabs"><span class="tab-btn"><span class="skeleton profile-loading-tab"></span></span><span class="tab-btn"><span class="skeleton profile-loading-tab is-wide"></span></span><span class="tab-btn"><span class="skeleton profile-loading-tab"></span></span></div>
+
+            </div>
+            ${renderProfileTabSkeleton(tab)}
+        </div>
+    </div>`;
 }
 
 async function renderProfilePage(tab) {
@@ -516,26 +590,8 @@ async function renderProfilePage(tab) {
                 ${createdNovelsTabHtml}
                 <button class="tab-btn${showRequests ? ' active' : ''}" onclick="switchProfileTab(this, 'requests')">Мои заявки</button>
             </div>
-            <div class="profile-library-controls" aria-label="Настройки отображения полок"${showCreated || showRequests ? ' hidden' : ''}>
-                <label class="shelf-sort-control" id="profile-shelf-sort-control" title="Сортировка новелл">
-                    <span class="shelf-sort-icon" aria-hidden="true">${renderUiIcon('sort')}</span>
-                    <span class="visually-hidden">Сортировка новелл</span>
-                    <select onchange="changeProfileShelfSort(this.value)" aria-label="Сортировка новелл">
-                        <option value="added_desc" ${activeProfileShelfSort === 'added_desc' ? 'selected' : ''}>По добавлению</option>
-                        <option value="title_asc" ${activeProfileShelfSort === 'title_asc' ? 'selected' : ''}>Название А–Я</option>
-                        <option value="title_desc" ${activeProfileShelfSort === 'title_desc' ? 'selected' : ''}>Название Я–А</option>
-                    </select>
-                </label>
-                <div class="profile-view-toggle" aria-label="Вид карточек">
-                    <button class="profile-library-control active" id="profile-shelf-view-toggle" type="button" onclick="toggleProfileShelfView()" title="${activeProfileShelfView === 'grid' ? 'Показать списком' : 'Показать сеткой'}" aria-label="${activeProfileShelfView === 'grid' ? 'Показать списком' : 'Показать сеткой'}">
-                        ${renderUiIcon(activeProfileShelfView === 'grid' ? 'list' : 'grid')}
-                    </button>
-                </div>
-            </div>
         </div>
-        <div class="reading-lists-container">
-            <div class="loading-spinner"><div class="spinner"></div></div>
-        </div>
+        <div class="reading-lists-container"></div>
     `;
 
     container.innerHTML = `
@@ -653,7 +709,7 @@ async function renderProfileSettingsPage() {
     if (profileHeroInteractionCleanup) profileHeroInteractionCleanup();
     const container = document.getElementById('page-content-container');
     if (!container || !STATE.currentUser) {
-        navigateTo('home'); // Перенаправляем, если нет пользователя
+        navigateTo('catalog'); // Перенаправляем, если нет пользователя
         return;
     }
 
@@ -1021,7 +1077,7 @@ function renderActiveProfileShelf() {
     const novels = allNovels.filter(novel => !query || novel.title.toLocaleLowerCase('ru').includes(query));
     contentContainer.innerHTML = novels.length
         ? novels.map(novel => renderShelfNovelCard(novel)).join('')
-        : `<div class="profile-empty-state">${renderUiIcon(query ? 'search' : 'book-open')}<h3>${query ? 'Ничего не найдено' : 'На полке пока нет новелл'}</h3><p>${query ? 'Попробуйте другое название или очистите поиск.' : 'Добавляйте новеллы на эту полку со страницы произведения.'}</p>${query ? '<button class="btn btn-secondary btn-sm" type="button" onclick="clearProfileShelfSearch()">Очистить поиск</button>' : '<button class="btn btn-secondary btn-sm" type="button" onclick="navigateTo(\'home\')">Найти новеллу</button>'}</div>`;
+        : `<div class="profile-empty-state">${renderUiIcon(query ? 'search' : 'book-open')}<h3>${query ? 'Ничего не найдено' : 'На полке пока нет новелл'}</h3><p>${query ? 'Попробуйте другое название или очистите поиск.' : 'Добавляйте новеллы на эту полку со страницы произведения.'}</p>${query ? '<button class="btn btn-secondary btn-sm" type="button" onclick="clearProfileShelfSearch()">Очистить поиск</button>' : '<button class="btn btn-secondary btn-sm" type="button" onclick="navigateTo(\'catalog\')">Найти новеллу</button>'}</div>`;
     const heading = document.getElementById('active-shelf-title');
     const count = document.getElementById('active-shelf-count');
     if (heading) heading.textContent = READING_SHELF_TYPES[activeProfileShelfType].title;
@@ -1051,18 +1107,66 @@ function switchShelfView(shelfType) {
     renderActiveProfileShelf();
 }
 
+function renderProfileShelfControls() {
+    const nextView = activeProfileShelfView === 'grid' ? 'list' : 'grid';
+    const label = nextView === 'grid' ? 'Показать сеткой' : 'Показать списком';
+    return `<div class="profile-library-controls" aria-label="Настройки отображения полок">
+        <details class="profile-shelf-sort" id="profile-shelf-sort-control">
+            <summary class="profile-library-control" aria-label="Сортировка новелл" data-tooltip="Сортировка: ${PROFILE_SHELF_SORT_LABELS[activeProfileShelfSort]}">
+                ${renderUiIcon('sort')}
+            </summary>
+            <div class="profile-sort-options" role="group" aria-label="Порядок сортировки">
+                <span class="profile-sort-heading" aria-hidden="true">Сортировка</span>
+                ${Object.entries(PROFILE_SHELF_SORT_LABELS).map(([key, text]) => `<button type="button" data-shelf-sort="${key}" aria-pressed="${key === activeProfileShelfSort}">
+                    <span>${text}</span> ${renderUiIcon('check')}
+                </button>`).join('')}
+            </div>
+        </details>
+        <button class="profile-library-control" id="profile-shelf-view-toggle" type="button" onclick="toggleProfileShelfView()" aria-label="${label}" data-tooltip="${label}">${renderUiIcon(nextView)}</button>
+    </div>`;
+}
+
+let profileSortDismissBound = false;
+function setupProfileShelfSortMenu(control) {
+    if (!control) return;
+    if (!profileSortDismissBound) {
+        profileSortDismissBound = true;
+        document.addEventListener('pointerdown', event => {
+            const sort = document.querySelector('.profile-shelf-sort[open]');
+            if (sort && !sort.contains(event.target)) sort.open = false;
+        });
+    }
+    const summary = control.querySelector('summary');
+    const buttons = [...control.querySelectorAll('[data-shelf-sort]')];
+    buttons.forEach(button => button.addEventListener('click', () => changeProfileShelfSort(button.dataset.shelfSort)));
+    control.addEventListener('focusout', event => {
+        if (event.relatedTarget && !control.contains(event.relatedTarget)) control.open = false;
+    });
+    control.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && control.open) {
+            event.preventDefault(); event.stopPropagation();
+            control.open = false; summary.focus();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault(); control.open = true;
+            const index = buttons.indexOf(document.activeElement);
+            const delta = event.key === 'ArrowDown' ? 1 : -1;
+            buttons[index < 0 ? (delta > 0 ? 0 : buttons.length - 1) : (index + delta + buttons.length) % buttons.length]?.focus();
+        }
+    });
+}
+
 function changeProfileShelfSort(sortType) {
     if (!PROFILE_SHELF_SORTS.has(sortType)) return;
     activeProfileShelfSort = sortType;
     localStorage.setItem(getProfileStorageKey('shelf_sort'), sortType);
-    const sortControl = document.getElementById('profile-shelf-sort-control');
-    if (sortControl) {
-        const sortLabels = {
-            added_desc: 'По добавлению',
-            title_asc: 'Название А–Я',
-            title_desc: 'Название Я–А'
-        };
-        sortControl.title = `Сортировка: ${sortLabels[sortType]}`;
+    const control = document.getElementById('profile-shelf-sort-control');
+    if (control) {
+        control.querySelector('summary').dataset.tooltip = `Сортировка: ${PROFILE_SHELF_SORT_LABELS[sortType]}`;
+        control.querySelectorAll('[data-shelf-sort]').forEach(button => {
+            button.setAttribute('aria-pressed', String(button.dataset.shelfSort === sortType));
+        });
+        control.open = false;
+        control.querySelector('summary').focus({ preventScroll: true });
     }
     renderActiveProfileShelf();
 }
@@ -1079,7 +1183,7 @@ function changeProfileShelfView(viewType) {
         const nextView = viewType === 'grid' ? 'list' : 'grid';
         const nextLabel = nextView === 'grid' ? 'Показать сеткой' : 'Показать списком';
         toggle.innerHTML = renderUiIcon(nextView);
-        toggle.title = nextLabel;
+        toggle.dataset.tooltip = nextLabel;
         toggle.setAttribute('aria-label', nextLabel);
     }
 }
@@ -1270,12 +1374,6 @@ async function switchProfileTab(button, tabName) {
     document.querySelectorAll('.profile-page .tab-btn').forEach(btn => btn.classList.remove('active'));
     button.classList.add('active');
 
-    const libraryControls = document.querySelector('.profile-library-controls');
-    if (libraryControls) libraryControls.hidden = tabName !== 'shelves';
-
-    const contentContainer = document.querySelector('.reading-lists-container');
-    contentContainer.innerHTML = '<div class="loading-spinner"><div class="spinner"></div></div>';
-
     if (tabName === 'shelves') {
         // Вызываем ВАШУ существующую функцию
         await loadAndRenderReadingLists();
@@ -1289,6 +1387,8 @@ async function switchProfileTab(button, tabName) {
 
 async function renderProfileSubmissions() {
     const container = document.querySelector('.reading-lists-container');
+    if (!container) return;
+    container.innerHTML = renderProfileTabSkeleton("requests");
     const request = ++profileLibraryRequest;
     const categories = { author: 'Авторы', tag: 'Теги', novel_request: 'Новеллы', glossary: 'Термины', other: 'Другие' };
     const statuses = { pending: 'На рассмотрении', approved: 'Одобрено', rejected: 'Отклонено', cancelled: 'Отозвано' };
@@ -1494,6 +1594,8 @@ function setupProfileSubmissionForm(root) {
 
 async function renderProfileCreatedNovels() {
     const container = document.querySelector('.reading-lists-container');
+    if (!container) return;
+    container.innerHTML = renderProfileTabSkeleton("created");
     const requestId = ++profileLibraryRequest;
     try {
         const response = await apiRequest('getMyCreatedNovels', {});
@@ -1520,33 +1622,8 @@ async function loadAndRenderReadingLists() {
     const container = document.querySelector('.reading-lists-container');
     if (!container) return;
     const requestId = ++profileLibraryRequest;
-    const localShelfWidth = clampProfileShelfWidth(localStorage.getItem(getProfileStorageKey('shelf_nav_width')));
-    const placement = getProfileShelfPlacement();
-    const isCompactShelfNav = placement === 'side' && localShelfWidth <= 104;
-    const gridClass = getNovelGridClassName('shelves-content', activeProfileShelfView);
-
-    // Сразу показываем скелетоны, пока грузятся данные
-    container.innerHTML = `
-        <section class="profile-shelves profile-shelves-skeleton" aria-hidden="true">
-            <div class="shelves-layout ${isCompactShelfNav ? 'is-compact' : ''}" data-placement="${placement}" style="--shelf-nav-width: ${localShelfWidth}px">
-                <nav class="shelves-nav"><div class="shelf-nav-items">
-                    ${Array.from({ length: Object.keys(READING_SHELF_TYPES).length }, () => `
-                        <div class="shelf-nav-btn">
-                            <span class="shelf-nav-icon skeleton skeleton-shelf-icon"></span>
-                            <span class="shelf-nav-label skeleton skeleton-shelf-label"></span>
-                            <span class="shelf-count skeleton skeleton-shelf-count"></span>
-                        </div>
-                    `).join('')}
-                </div></nav>
-                <div class="shelves-resizer"></div>
-                <div class="shelves-main">
-                    <div class="${gridClass}">
-                        ${Array(6).fill(null).map(() => renderShelfSkeletonCard()).join('')}
-                    </div>
-                </div>
-            </div>
-        </section>
-    `;
+    const localShelfWidth = clampProfileShelfWidth(localStorage.getItem(getProfileStorageKey("shelf_nav_width")));
+    container.innerHTML = renderProfileShelvesSkeleton(activeProfileShelfView);
 
     try {
         const syncedShelfWidth = getInitialProfileShelfWidth();
@@ -1582,7 +1659,10 @@ async function loadAndRenderReadingLists() {
                     <div class="shelves-main">
                         <div class="shelves-content-tools">
                             <div class="active-shelf-heading"><h2 id="active-shelf-title"></h2><span id="active-shelf-count" aria-live="polite"></span></div>
-                            <label class="profile-shelf-search">${renderUiIcon('search')}<input id="profile-shelf-search" type="search" placeholder="Найти на полке" aria-label="Поиск на выбранной полке" value="${escapeHtml(profileShelfSearch)}" oninput="searchProfileShelves(this.value)"></label>
+                            <div class="profile-shelf-tools">
+                                <label class="profile-shelf-search">${renderUiIcon('search')}<input id="profile-shelf-search" type="search" placeholder="Найти на полке" aria-label="Поиск на выбранной полке" value="${escapeHtml(profileShelfSearch)}" oninput="searchProfileShelves(this.value)"></label>
+                                ${renderProfileShelfControls()}
+                            </div>
                         </div>
                         <div class="${getNovelGridClassName('shelves-content', activeProfileShelfView)}"></div>
                     </div>
@@ -1591,6 +1671,7 @@ async function loadAndRenderReadingLists() {
         `;
         applyProfileShelfWidth(localShelfWidth);
         renderActiveProfileShelf();
+        setupProfileShelfSortMenu(container.querySelector('.profile-shelf-sort'));
         setupProfileShelfResizer();
         setupProfileShelfOverflow();
         syncedShelfWidth.then(width => {

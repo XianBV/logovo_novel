@@ -61,7 +61,7 @@
 }
 
 [data-theme="hybrid"] .novel-details-page { --novel-link-light-accent: var(--accent-primary); }
-[data-theme="hybrid"] .novel-details-page .page-header { padding-block: .22rem .57rem; border-block-end: 1px solid var(--library-line); margin-block-end: 1.1rem; }
+[data-theme="hybrid"] .novel-details-page .page-header { padding-block: .22rem .57rem; margin-block-end: 1.1rem; }
 [data-theme="hybrid"] .novel-details-page .novel-cover-open { display: block; border: 1px solid var(--border-color); border-radius: 10px; box-shadow: none; }
 [data-theme="hybrid"] .novel-details-page .novel-cover-open img { border-radius: inherit; border: 0; }
 [data-theme="hybrid"] .novel-details-page .start-reading-btn { border-radius: 4px; box-shadow: none; font-weight: 650; min-height: 2.65rem; }

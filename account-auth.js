@@ -102,7 +102,7 @@ function mailAvailabilityKey(config) {
 async function callAccountRelay(payload, config, options) {
   const text = JSON.stringify(payload), issuedAt = Date.now(), nonce = crypto.randomBytes(16).toString('hex');
   const signature = crypto.createHmac('sha256', config.relaySecret).update(`${issuedAt}\n${nonce}\n${text}`, 'utf8').digest('hex');
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 30000);
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), options.mailTimeoutMs ?? 30000);
   try {
     const response = await (options.emailFetchImpl || fetch)(config.relayUrl, { method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ issued_at: issuedAt, nonce, payload: text, signature }) });
     if (!response.ok) throw new Error('Почтовый отправитель недоступен');
@@ -122,17 +122,21 @@ export async function getAccountMailAvailability(options = {}) {
   if (config.provider !== 'apps-script') return { success: true };
   if (options.mailAvailability) return options.mailAvailability;
   const key = mailAvailabilityKey(config), cached = mailAvailabilityCache.get(key);
-  if (cached && cached.until > Date.now()) return cached.result;
+  if (cached && cached.until > Date.now()) {
+    return options.includeMailQuota ? { ...cached.result, remaining: cached.remaining } : cached.result;
+  }
   let result;
+  let remaining;
   try {
     const status = await callAccountRelay({ action: 'status' }, config, options);
-    if (!Number.isFinite(status.remaining)) throw new Error('Invalid quota response');
-    result = status.remaining > 0 ? { success: true } : { success: false, code: 'MAIL_DAILY_LIMIT', retry_after: 60, error: 'Дневной лимит писем закончился. Попробуйте позже: квота обычно восстанавливается в течение 24 часов. Ранее полученные коды и ссылки действуют до своего срока.' };
+    if (!Number.isSafeInteger(status.remaining) || status.remaining < 0) throw new Error('Invalid quota response');
+    remaining = status.remaining;
+    result = remaining > 0 ? { success: true } : { success: false, code: 'MAIL_DAILY_LIMIT', retry_after: 60, error: 'Дневной лимит писем закончился. Попробуйте позже: квота обычно восстанавливается в течение 24 часов. Ранее полученные коды и ссылки действуют до своего срока.' };
   } catch {
     result = { success: false, code: 'MAIL_UNAVAILABLE', retry_after: 60, error: 'Отправка писем временно недоступна. Попробуйте позже.' };
   }
-  mailAvailabilityCache.set(key, { until: Date.now() + 15000, result });
-  return result;
+  mailAvailabilityCache.set(key, { until: Date.now() + 15000, result, remaining });
+  return options.includeMailQuota ? { ...result, remaining } : result;
 }
 
 export async function sendAccountEmail({ to, purpose, token, code, confirmationId }, options = {}) {
