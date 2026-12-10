@@ -1,7 +1,6 @@
-/* В админке прокручивается body. Резервируем место только на этом уровне. */
+/* Шапка использует общий отступ окна, а в админке прокручивается body. */
 html:is([data-admin-boot], :has(#admin-page-content)) {
   overflow: hidden !important;
-  scrollbar-gutter: auto;
 }
 html:is([data-admin-boot], :has(#admin-page-content)) > body { scrollbar-gutter: stable; }
 

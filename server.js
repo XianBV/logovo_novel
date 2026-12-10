@@ -114,6 +114,9 @@ const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/documents'
 ];
 const googleOAuthStates = new Map();
+const PUBLIC_DRIVE_RETURN_URL = 'https://xianbv.github.io/logovo_novel/';
+const DRIVE_OAUTH_CALLBACK = '/google/oauth/callback';
+const DRIVE_OAUTH_TTL_MS = 10 * 60 * 1000;
 const DRIVE_TEST_GRANT_MS = 7 * 24 * 60 * 60 * 1000;
 const DRIVE_RENEWAL_NOTICE_MS = 24 * 60 * 60 * 1000;
 let googleOAuthAttempt = 0;
@@ -161,16 +164,17 @@ function setLocalEnvValues(values) {
   Object.assign(process.env, values);
 }
 
-export function getGoogleConfig(env = process.env) {
+export function getGoogleConfig(env = process.env, grant) {
   const port = Number(env.PORT || 3000);
   const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
   const clientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
-  const refreshToken = String(env.GOOGLE_REFRESH_TOKEN || '').trim();
+  const refreshToken = String(grant?.GOOGLE_REFRESH_TOKEN || env.GOOGLE_REFRESH_TOKEN || '').trim();
   const mode = ['personal', 'production'].includes(env.GOOGLE_DRIVE_OAUTH_MODE) ? env.GOOGLE_DRIVE_OAUTH_MODE : 'testing';
   const tokenStamp = crypto.createHash('sha256').update(refreshToken).digest('hex');
-  const datesMatch = !env.GOOGLE_REFRESH_TOKEN_STAMP || env.GOOGLE_REFRESH_TOKEN_STAMP === tokenStamp;
-  const issuedAt = datesMatch ? Date.parse(env.GOOGLE_REFRESH_TOKEN_ISSUED_AT) : NaN;
-  const exactExpiry = datesMatch ? Date.parse(env.GOOGLE_REFRESH_TOKEN_EXPIRES_AT) : NaN;
+  const dates = grant || env;
+  const datesMatch = !dates.GOOGLE_REFRESH_TOKEN_STAMP || dates.GOOGLE_REFRESH_TOKEN_STAMP === tokenStamp;
+  const issuedAt = datesMatch ? Date.parse(dates.GOOGLE_REFRESH_TOKEN_ISSUED_AT) : NaN;
+  const exactExpiry = datesMatch ? Date.parse(dates.GOOGLE_REFRESH_TOKEN_EXPIRES_AT) : NaN;
   const testExpiry = mode === 'testing' ? issuedAt + DRIVE_TEST_GRANT_MS : NaN;
   const expiresAt = [exactExpiry, testExpiry].filter(Number.isFinite).sort((a, b) => a - b)[0] ?? null;
   return {
@@ -215,9 +219,7 @@ async function exchangeGoogleToken(form, options = {}) {
 }
 
 async function getGoogleAccessToken(options = {}) {
-  const config = options.googleConfig || (
-    options.config?.clientId ? options.config : getGoogleConfig()
-  );
+  const config = await resolveGoogleDriveConfig(options);
   if (!config.connected) throw new Error('Google Диск ещё не подключён');
   const mayUseCache = !options.fetchImpl;
   if (
@@ -853,9 +855,7 @@ async function readChapterGoogleDocument(documentId, options = {}) {
 }
 
 export async function checkGoogleDriveConnection(options = {}) {
-  const config = options.googleConfig || (
-    options.config?.clientId ? options.config : getGoogleConfig()
-  );
+  const config = await resolveGoogleDriveConfig(options);
   if (!config.connected) {
     return {
       success: false,
@@ -887,13 +887,10 @@ export async function checkGoogleDriveConnection(options = {}) {
   };
 }
 
-function createGoogleAuthorizationUrl(config, returnOrigin) {
+function googleAuthorizationUrl(config, state, verifier) {
   if (!config.credentialsConfigured) {
     throw new Error('Сначала заполните GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET в .env');
   }
-  const state = crypto.randomBytes(24).toString('hex');
-  googleOAuthStates.clear();
-  googleOAuthStates.set(state, { expiresAt: Date.now() + 10 * 60 * 1000, returnOrigin, number: ++googleOAuthAttempt });
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.search = new URLSearchParams({
     client_id: config.clientId,
@@ -903,9 +900,20 @@ function createGoogleAuthorizationUrl(config, returnOrigin) {
     access_type: 'offline',
     include_granted_scopes: 'true',
     prompt: 'consent',
-    state
+    state,
+    ...(verifier && {
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256'
+    })
   }).toString();
   return url.toString();
+}
+
+function createGoogleAuthorizationUrl(config, returnOrigin) {
+  const state = crypto.randomBytes(24).toString('hex');
+  googleOAuthStates.clear();
+  googleOAuthStates.set(state, { expiresAt: Date.now() + DRIVE_OAUTH_TTL_MS, returnOrigin, number: ++googleOAuthAttempt });
+  return googleAuthorizationUrl(config, state);
 }
 
 async function completeGoogleAuthorization(requestUrl, options = {}) {
@@ -915,20 +923,27 @@ async function completeGoogleAuthorization(requestUrl, options = {}) {
   if (!attempt || attempt.expiresAt < Date.now()) {
     throw new Error('Ссылка подключения устарела. Начните подключение заново.');
   }
+  const config = await resolveGoogleDriveConfig(options);
+  const grant = await verifyGoogleAuthorization(requestUrl, config, options);
+  if (attempt.number !== googleOAuthAttempt) throw new Error('Открыто более новое окно подключения.');
+  const save = options.saveGoogleAuthorization || setLocalEnvValues;
+  await save(grant);
+  return attempt.returnOrigin;
+}
+
+async function verifyGoogleAuthorization(requestUrl, config, options, verifier) {
   if (requestUrl.searchParams.get('error')) {
     throw new Error('Доступ к Google Диску не был разрешён');
   }
   const code = String(requestUrl.searchParams.get('code') || '');
   if (!code) throw new Error('Google не вернул код авторизации');
-  const config = options.googleConfig || (
-    options.config?.clientId ? options.config : getGoogleConfig()
-  );
   const tokens = await exchangeGoogleToken({
     code,
     client_id: config.clientId,
     client_secret: config.clientSecret,
     redirect_uri: config.redirectUri,
-    grant_type: 'authorization_code'
+    grant_type: 'authorization_code',
+    ...(verifier && { code_verifier: verifier })
   }, options);
   if (!tokens.refresh_token) {
     throw new Error('Google не выдал долгоживущий токен. Повторите подключение с подтверждением доступа.');
@@ -940,17 +955,14 @@ async function completeGoogleAuthorization(requestUrl, options = {}) {
   const newConfig = { ...config, refreshToken: tokens.refresh_token, connected: true };
   const drive = await checkGoogleDriveConnection({ ...options, googleConfig: newConfig });
   if (!drive.connected) throw new Error('Не удалось проверить доступ к папке библиотеки.');
-  if (attempt.number !== googleOAuthAttempt) throw new Error('Открыто более новое окно подключения.');
   const ttl = Number(tokens.refresh_token_expires_in);
   const expiry = new Date(issuedAt + ttl * 1000);
-  const save = options.saveGoogleAuthorization || setLocalEnvValues;
-  await save({
+  return {
     GOOGLE_REFRESH_TOKEN: tokens.refresh_token,
     GOOGLE_REFRESH_TOKEN_ISSUED_AT: new Date(issuedAt).toISOString(),
     GOOGLE_REFRESH_TOKEN_EXPIRES_AT: ttl > 0 && Number.isFinite(expiry.getTime()) ? expiry.toISOString() : '',
     GOOGLE_REFRESH_TOKEN_STAMP: crypto.createHash('sha256').update(tokens.refresh_token).digest('hex')
-  });
-  return attempt.returnOrigin;
+  };
 }
 
 async function getAdminDriveConnection(params, options) {
@@ -958,7 +970,7 @@ async function getAdminDriveConnection(params, options) {
   const accessError = requireSitePermission(user, 'view_admin_errors');
   if (accessError) return accessError;
   const canManage = !requireAdministrator(user, true);
-  const config = options.googleConfig || getGoogleConfig();
+  const config = await resolveGoogleDriveConfig(options);
   let state = 'not-connected';
   if (config.connected) {
     try {
@@ -968,9 +980,89 @@ async function getAdminDriveConnection(params, options) {
       state = error.code === DRIVE_RECONNECT_CODE ? 'reconnect' : 'unavailable';
     }
   }
+  const canReconnectHere = options.hostedDriveOAuth ||
+    (options.localOAuthOrigin && matchesLocalOAuthCallback(config, options.localOAuthOrigin));
   return { success: true, state, mode: config.oauthMode, expiresAt: config.expiresAt ?? null, canManage,
     estimatedExpiry: Boolean(config.estimatedExpiry), canReconnect: Boolean(canManage && config.credentialsConfigured &&
-      options.localOAuthOrigin && matchesLocalOAuthCallback(config, options.localOAuthOrigin)) };
+      canReconnectHere) };
+}
+
+function getHostedDriveOAuth(options) {
+  if (options.hostedDriveOAuth) return options.hostedDriveOAuth;
+  if (process.env.GOOGLE_PUBLIC_OAUTH_ENABLED !== 'true') return null;
+  const { url } = options.config || getSupabaseConfig();
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url)) return null;
+  return { redirectUri: `${url}/functions/v1/api${DRIVE_OAUTH_CALLBACK}`, returnUrl: PUBLIC_DRIVE_RETURN_URL };
+}
+
+function resolveGoogleDriveConfig(options) {
+  if (options.googleConfig) return options.googleConfig;
+  if (options.getHostedGoogleConfig) return options.getHostedGoogleConfig();
+  return options.config?.clientId ? options.config : getGoogleConfig();
+}
+
+async function readHostedDriveConfig(options) {
+  const db = options.dbRequest || supabaseRestRequest;
+  const grant = await db('rpc/read_hosted_drive_grant', {}, {
+    ...options, method: 'POST', body: {}, signal: AbortSignal.timeout(3000)
+  });
+  return getGoogleConfig(process.env, grant?.GOOGLE_REFRESH_TOKEN ? grant : undefined);
+}
+
+async function startHostedDriveOAuth(request, options) {
+  const { hostedDriveOAuth: oauth } = options;
+  if (request.headers.get('origin') !== new URL(oauth.returnUrl).origin) {
+    return edgeJson(request, 403, { success: false, error: 'Откройте публичную админ-панель.' }, options);
+  }
+  try {
+    const user = await resolveSessionUser({ session_token: request.headers.get('x-session-token') }, options);
+    const accessError = requireAdministrator(user, true);
+    if (accessError) return edgeJson(request, 403, accessError, options);
+    const config = { ...await resolveGoogleDriveConfig(options), redirectUri: oauth.redirectUri };
+    if (!config.credentialsConfigured) return edgeJson(request, 503, { success: false, error: 'Подключение Google не настроено.' }, options);
+    const state = crypto.randomBytes(32).toString('hex');
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const db = options.dbRequest || supabaseRestRequest;
+    await db('hosted_drive_oauth_attempt', { on_conflict: 'singleton' }, {
+      ...options, method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal',
+      body: { singleton: true, state_hash: driveStateHash(state), verifier, claimed: false,
+        expires_at: new Date(Date.now() + DRIVE_OAUTH_TTL_MS).toISOString() }
+    });
+    return edgeJson(request, 200, { success: true, authorizationUrl: googleAuthorizationUrl(config, state, verifier) }, options);
+  } catch {
+    return edgeJson(request, 503, { success: false, error: 'Не удалось начать подключение. Попробуйте ещё раз.' }, options);
+  }
+}
+
+function driveStateHash(state) {
+  return crypto.createHash('sha256').update(state).digest('hex');
+}
+
+async function finishHostedDriveOAuth(requestUrl, options) {
+  const { hostedDriveOAuth: oauth } = options;
+  const redirect = new URL(oauth.returnUrl);
+  const state = requestUrl.searchParams.get('state') || '';
+  redirect.search = new URLSearchParams({ page: 'admin', section: 'stats', resource: 'drive', drive: 'failed' });
+  try {
+    if (!/^[a-f0-9]{64}$/.test(state)) throw new Error('Неверный запрос подтверждения');
+    const stateHash = driveStateHash(state);
+    const db = options.dbRequest || supabaseRestRequest;
+    const [attempt] = await db('hosted_drive_oauth_attempt', {
+      state_hash: `eq.${stateHash}`, expires_at: `gt.${new Date().toISOString()}`, claimed: 'eq.false', select: 'verifier'
+    }, { ...options, method: 'PATCH', body: { claimed: true } });
+    if (!attempt) throw new Error('Подтверждение уже использовано или истекло');
+    const config = { ...await resolveGoogleDriveConfig(options), redirectUri: oauth.redirectUri };
+    const grant = await verifyGoogleAuthorization(requestUrl, config, { ...options, googleSignal: AbortSignal.timeout(15000) }, attempt.verifier);
+    const saved = await db('rpc/save_hosted_drive_grant', {}, {
+      ...options, method: 'POST', body: { p_state_hash: stateHash, p_grant: grant }
+    });
+    if (saved === true) redirect.searchParams.set('drive', 'connected');
+  } catch {
+    // Neither the authorization code nor Google's response belongs in the public URL or incident log.
+  }
+  return new Response(null, { status: 303, headers: {
+    Location: redirect.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'
+  } });
 }
 
 function isLoopbackHost(hostname) {
@@ -2770,7 +2862,7 @@ export async function getNotificationsDirect(params, user, options = {}) {
   const last = page.at(-1);
   let driveRenewalAt;
   if (!older && hasSitePermission(user, 'view_admin_overview') && hasSitePermission(user, 'view_admin_errors')) {
-    const drive = options.googleConfig || getGoogleConfig();
+    const drive = await resolveGoogleDriveConfig(options);
     const remaining = drive.expiresAt - Date.parse(now);
     if (drive.connected && remaining > 0 && remaining <= DRIVE_RENEWAL_NOTICE_MS) driveRenewalAt = drive.expiresAt;
   }
@@ -6564,6 +6656,14 @@ const edgeRequestCoordinator = createRequestCoordinator();
 export async function handleEdgeRequest(request, options = {}) {
   const requestUrl = new URL(request.url);
   const route = getEdgeApiRoute(requestUrl.pathname);
+  const hostedDriveOAuth = getHostedDriveOAuth(options);
+  if (hostedDriveOAuth) {
+    let googleConfigPromise;
+    options = { ...options, hostedDriveOAuth, getHostedGoogleConfig: () => {
+      googleConfigPromise ??= readHostedDriveConfig(options);
+      return googleConfigPromise;
+    } };
+  }
   const coordinator = options.coordinator || edgeRequestCoordinator;
   const directQuery = options.directQuery || handleDirectQuery;
   const forwardAction = options.forwardAction || forwardAppsScriptAction;
@@ -6581,6 +6681,9 @@ export async function handleEdgeRequest(request, options = {}) {
       headers: getEdgeCorsHeaders(request, options)
     });
   }
+
+  if (request.method === 'POST' && route === '/google/oauth/start' && hostedDriveOAuth) return startHostedDriveOAuth(request, options);
+  if (request.method === 'GET' && route === DRIVE_OAUTH_CALLBACK && hostedDriveOAuth) return finishHostedDriveOAuth(requestUrl, options);
 
   if (request.method === 'GET' && route === '/health') {
     const supabase = getSupabaseConfig();

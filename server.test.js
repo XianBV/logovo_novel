@@ -883,6 +883,70 @@ test('восстановление Диска доступно локально�
   assert.equal(adminDrive.canReconnect, false);
 });
 
+test('публичное подключение Диска принимает только подтверждение владельца и сохраняет его один раз', async () => {
+  const root = 'https://edge.example.invalid/functions/v1/api';
+  const returnUrl = 'https://library.example.invalid/logovo/';
+  const hostedDriveOAuth = { returnUrl, redirectUri: `${root}/google/oauth/callback` };
+  const options = {
+    hostedDriveOAuth,
+    config: { url: 'https://db.example.invalid', key: 'test', configured: true },
+    googleConfig: { clientId: 'client', clientSecret: 'secret', refreshToken: 'previous', connected: true,
+      rootFolderId: 'library', credentialsConfigured: true, oauthMode: 'testing' },
+    dbRequest: async (table, filters, request) => {
+      if (table === 'rpc/save_hosted_drive_grant') {
+        assert.equal(request.body.p_state_hash, attempt.state_hash);
+        persisted = request.body.p_grant;
+        return true;
+      }
+      assert.equal(table, 'hosted_drive_oauth_attempt');
+      if (request.method === 'POST') { attempt = request.body; return []; }
+      if (attempt.claimed || filters.state_hash !== `eq.${attempt.state_hash}`) return [];
+      attempt.claimed = true;
+      return [{ verifier: attempt.verifier }];
+    },
+    fetchImpl: async (input, request = {}) => {
+      const url = new URL(input);
+      if (url.hostname === 'db.example.invalid') {
+        const owner = url.searchParams.get('token') === 'eq.owner-token';
+        return Response.json([{ expires_at: '2099-01-01', users: { user_id: owner ? 0 : 2, role: owner ? 'owner' : 'admin' } }]);
+      }
+      if (url.hostname === 'oauth2.googleapis.com' && request.body.get('grant_type') === 'authorization_code') {
+        assert.equal(request.body.get('redirect_uri'), hostedDriveOAuth.redirectUri);
+        assert.equal(request.body.get('code_verifier'), attempt.verifier);
+        return Response.json({ access_token: 'access', refresh_token: 'refreshed', refresh_token_expires_in: 3600,
+          scope: 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/documents' });
+      }
+      if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'access' });
+      return Response.json({ id: 'library', trashed: !folderAvailable });
+    }
+  };
+  let attempt, persisted;
+  let folderAvailable = false;
+  const start = (token, origin = new URL(returnUrl).origin) => handleEdgeRequest(new Request(`${root}/google/oauth/start`, {
+    method: 'POST', headers: { Origin: origin, 'X-Session-Token': token }
+  }), options);
+  assert.equal((await start('admin-token')).status, 403);
+  assert.equal((await start('owner-token', 'https://other.example.invalid')).status, 403);
+  async function startAndReadState() {
+    const response = await start('owner-token');
+    assert.equal(response.status, 200);
+    const url = new URL((await response.json()).authorizationUrl);
+    assert.equal(url.searchParams.get('code_challenge'), crypto.createHash('sha256').update(attempt.verifier).digest('base64url'));
+    return url.searchParams.get('state');
+  }
+  const finish = state => handleEdgeRequest(new Request(`${hostedDriveOAuth.redirectUri}?code=synthetic&state=${state}`), options);
+  assert.match((await finish(await startAndReadState())).headers.get('location'), /drive=failed$/);
+  assert.equal(persisted, undefined);
+  folderAvailable = true;
+  const state = await startAndReadState();
+  const callback = await finish(state);
+  assert.equal(callback.status, 303);
+  assert.equal(callback.headers.get('location'), `${returnUrl}?page=admin&section=stats&resource=drive&drive=connected`);
+  assert.equal(persisted.GOOGLE_REFRESH_TOKEN, 'refreshed');
+  assert.ok(Date.parse(persisted.GOOGLE_REFRESH_TOKEN_EXPIRES_AT) > Date.now());
+  assert.match((await finish(state)).headers.get('location'), /drive=failed$/);
+});
+
 test('отозванное подключение Диска объясняется вместо невнятного Bad Request', async () => {
   let calls = 0;
   await assert.rejects(checkGoogleDriveConnection({

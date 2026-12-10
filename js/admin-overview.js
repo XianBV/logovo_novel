@@ -607,7 +607,7 @@ function setupAdminDriveConnection(warning, resource) {
         }
     }
     if (message && (callback === 'connected' || callback === 'failed')) {
-        message.textContent = callback === 'connected' ? 'Доступ подтверждён. Новое разрешение сохранено локально.' : 'Обновление не завершено. Прежние настройки сохранены.';
+        message.textContent = callback === 'connected' ? 'Доступ к папке библиотеки обновлён.' : 'Обновление не завершено. Прежние настройки сохранены.';
         message.hidden = false;
     }
     renew?.addEventListener('click', async () => {

@@ -138,9 +138,9 @@ function getNormalApiBase() {
 
 async function requestGoogleDriveReconnect() {
     const token = localStorage.getItem('session_token');
-    if (!IS_LOCAL_SITE || !token) throw new Error('Откройте локальную админ-панель под аккаунтом владельца.');
-    const response = await fetch(`${window.location.origin}/api/google/oauth/start`, {
-        method: 'POST', headers: { 'X-Session-Token': token }, signal: AbortSignal.timeout(15000)
+    if (!token) throw new Error('Откройте админ-панель под аккаунтом владельца.');
+    const response = await fetch(`${getNormalApiBase()}/google/oauth/start`, {
+        method: 'POST', headers: { 'X-Session-Token': token }, signal: AbortSignal.timeout(15000), credentials: 'omit'
     });
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось начать подключение.');
