@@ -1,0 +1,464 @@
+:root {
+    --novel-cover-max: 168px;
+    --novel-card-gap: 1.25rem;
+    --novel-cover-ratio: 5 / 7;
+}
+
+/* Все каталоги используют одну геометрию. layout.js задаёт число колонок. */
+.novels-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--novel-grid-columns, 2), minmax(0, var(--novel-cover-max)));
+    gap: 1.5rem var(--novel-card-gap);
+    align-content: start;
+    align-items: start;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    margin-bottom: 2rem;
+    container-type: inline-size;
+}
+
+.novels-grid:empty { display: none; }
+.novels-grid.fade-in { animation: fadeInGrid .4s ease forwards; }
+.novels-grid.fade-out { animation: fadeOut .3s ease forwards; }
+
+/* Карточки новелл, обложки и отметки состояния. */
+.novel-card {
+    display: flex;
+    position: relative;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    transition: background-color .25s ease, border-color .25s ease, opacity .25s ease;
+}
+
+.novel-card:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.novel-card .novel-cover {
+    position: relative;
+    z-index: 1;
+    flex-shrink: 0;
+    overflow: hidden;
+    background: var(--bg-secondary);
+}
+
+.novel-card .novel-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.3s ease;
+}
+
+.novel-card:hover .novel-cover img {
+    transform: scale(1.02);
+}
+
+.novel-cover-placeholder {
+    display: block;
+    position: relative;
+    container-type: inline-size;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+    background:
+        linear-gradient(90deg, #10152440, #fff3 1.6%, transparent 4%, #0b112532 7.2%, #fff2 8%, transparent 10%),
+        repeating-linear-gradient(0deg, #fbe9d310 0 .55px, transparent .55px 1.8px),
+        linear-gradient(125deg, #fff1, #1412201f), var(--binding-color);
+}
+.novel-cover-placeholder::before {
+    content: "";
+    position: absolute;
+    inset: 0 93.8% 0 0;
+    border-inline-end: max(.65px, .65cqi) solid #f3e6c9;
+    background: linear-gradient(to bottom, transparent 0 6%, #f3e6c9 6% 6.8%, transparent 6.8% 25.4%,
+        #f3e6c9 25.4% 26.2%, transparent 26.2% 49.6%, #f3e6c9 49.6% 50.4%,
+        transparent 50.4% 73.8%, #f3e6c9 73.8% 74.6%, transparent 74.6% 93.2%,
+        #f3e6c9 93.2% 94%, transparent 94%);
+}
+.novel-cover-placeholder .binding-label {
+    position: absolute;
+    inset: 14% 10% 15% 19%;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) 11%;
+    justify-items: center;
+    align-items: center;
+    padding: 5% 4%;
+    background: linear-gradient(110deg,#fbf5e8,#f0eadb);
+    box-shadow: 1px 1px 2px #15152033;
+    outline: max(.5px,.32cqi) solid #776c5b80;
+    outline-offset: -2cqi;
+}
+.novel-cover-placeholder .binding-title {
+    max-height: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    color: #252536;
+    font: 600 var(--binding-size)/1.05 Caveat, 'Segoe Print', var(--font-display);
+    text-align: center;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    letter-spacing: 0;
+    text-transform: none;
+}
+.novel-cover-placeholder .binding-seal {
+    width: 5.2cqi;
+    aspect-ratio: 3 / 4;
+    background: #ac4233;
+    outline: .4cqi solid #f8ecd7;
+    outline-offset: -.9cqi;
+    transform: rotate(-3deg);
+}
+.novel-cover-placeholder .binding-seal::before {
+    content: "";
+    display: block;
+    width: 45%;
+    height: 70%;
+    margin: auto;
+    background: #f8ecd7;
+    clip-path: polygon(0 0,100% 0,100% 100%,50% 76%,0 100%,0 0,18% 0,18% 79%,50% 59%,82% 79%,82% 0);
+}
+@container (max-width: 68px) {
+    .novel-cover-placeholder .binding-label { outline: none; }
+}
+
+.novel-cover-placeholder[hidden],
+img[hidden]:has(+ .novel-cover-placeholder) {
+    display: none;
+}
+
+:is(.novel-cover-float, .fixed-mobile-overview-cover) > .novel-cover-placeholder {
+    height: auto;
+    aspect-ratio: 5 / 7;
+    border: 1px solid var(--border-color);
+    border-radius: .65rem;
+}
+
+.novel-card .novel-info {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    padding: 1rem;
+}
+
+.novel-card .novel-title {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.novel-card :is(.novel-status, .novel-language) {
+  --status-accent: var(--text-secondary);
+  position: absolute;
+  padding: 0.125rem 0.375rem;
+  max-width: calc(100% - 1rem);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--status-accent) 12%, var(--bg-card));
+  border-radius: 3px;
+  z-index: 2;
+  border: 1px solid color-mix(in srgb, var(--status-accent) 22%, var(--bg-card));
+}
+
+.grid-view-card .novel-status { top: 4px; right: -4px; }
+.novel-card .novel-language {
+  bottom: 4px;
+  left: 4px;
+  font-weight: 600;
+  letter-spacing: .03em;
+}
+
+.novel-status.status-ongoing { --status-accent: var(--accent-primary); }
+.novel-status.status-hiatus { --status-accent: var(--accent-warning); }
+.novel-status.status-completed { --status-accent: var(--accent-success); }
+
+.novel-card.deleted {
+    opacity: 0.6;
+    filter: grayscale(80%);
+}
+
+.novel-card.deleted:hover {
+    opacity: 1;
+    filter: grayscale(0%);
+}
+
+.restore-icon {
+    font-size: 1.5rem;
+}
+
+@media (hover: none) {.novel-card:hover {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {.novel-card {
+    transition: none !important;
+  }
+}
+
+.novel-card-link, .novel-row-link { color: inherit; text-decoration: none; }
+.novel-card-link { display: block; }
+.novel-card { min-width: 0; }
+.novel-card .novel-info { min-width: 0; box-sizing: border-box; }
+.novel-card-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: grid;
+    place-content: center;
+    gap: .35rem;
+    padding: .5rem;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--bg-card) 86%, transparent);
+    text-align: center;
+    pointer-events: none;
+}
+.novel-card.deleted .novel-card-overlay { opacity: 0; transition: opacity .2s ease; }
+.novel-card.deleted:is(:hover, :focus-within) .novel-card-overlay,
+.novel-card-link:focus-visible .novel-card.deleted .novel-card-overlay { opacity: 1; }
+
+/* Сетка: обложки занимают свои колонки, заголовки имеют одинаковую высоту. */
+.novels-grid:not(.list-view) > :is(.novel-card-link, .novel-card) {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+}
+.novels-grid:not(.list-view) :is(.grid-view-card, .shelf-novel-item) {
+    flex-direction: column;
+    width: 100%;
+    background: transparent;
+    border: 0;
+}
+.novels-grid:not(.list-view) .novel-cover {
+    width: 100%;
+    aspect-ratio: var(--novel-cover-ratio);
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    transition: transform .25s ease;
+}
+.novels-grid:not(.list-view) .novel-card:hover .novel-cover { transform: translateY(-2px); }
+.novels-grid:not(.list-view) .novel-info {
+    container-type: inline-size;
+    padding: .7rem .125rem .25rem;
+    align-items: stretch;
+    justify-content: center;
+    min-height: 48px;
+}
+.novels-grid:not(.list-view) .novel-title {
+    margin: 0;
+    padding: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-overflow: ellipsis;
+    text-align: center;
+    font-size: .9375rem;
+    font-size: clamp(.8125rem, 8.7cqi, .9375rem);
+    font-weight: 500;
+    line-height: 1.4;
+    min-height: 2.8em;
+    max-height: 2.8em;
+}
+
+/* Список: одинаковая левая колонка обложек и разделители только между строками. */
+.novels-grid.list-view { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.novels-grid.list-view > .novel-card {
+    --list-cover-width: clamp(54px, calc(42px + 5cqi), 88px);
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--list-cover-width) minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(.65rem, 2.1cqi, 1rem);
+    width: 100%;
+    min-width: 0;
+    padding: .75rem 0;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+    border-radius: 0;
+    background: transparent;
+}
+.novels-grid.list-view > .novel-card:first-child { padding-top: 0; }
+.novels-grid.list-view > .novel-card:last-child { border-bottom: 0; padding-bottom: 0; }
+.novels-grid.list-view > .novel-card:hover {
+    background: color-mix(in srgb, var(--bg-secondary) 35%, transparent);
+}
+.novels-grid.list-view .novel-cover {
+    width: 100%;
+    aspect-ratio: var(--novel-cover-ratio);
+    border-radius: var(--radius-md);
+}
+.novels-grid.list-view .novel-info { gap: .3rem; padding: 0; }
+.novels-grid.list-view .novel-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    margin: 0;
+    min-height: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    font-size: clamp(.9rem, calc(.84rem + .3cqi), 1rem);
+    line-height: 1.4;
+    text-align: start;
+}
+.novels-grid.list-view :is(.novel-author, .novel-meta-line) {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: .8rem;
+    overflow-wrap: anywhere;
+}
+.novel-meta-line { display: flex; flex-wrap: wrap; gap: .25rem .65rem; }
+.novel-row-link { position: absolute; inset: 0; z-index: 3; }
+.novel-row-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.list-view-card .author-link-inline { position: relative; z-index: 5; }
+.novels-grid.list-view .novel-cover img { transform: none; }
+.list-view-card .novel-language { display: none; }
+.list-view-card .novel-status { position: static; }
+.list-view-card .novel-cover { grid-column: 1; grid-row: 1; }
+.list-view-card .novel-info { grid-column: 2; grid-row: 1; }
+
+/* Reader-facing novel lists share one row, including shelves and author collections. */
+.novels-grid.list-view > .list-view-card {
+    grid-template-columns: var(--list-cover-width) minmax(0, 1fr) auto;
+    grid-template-areas:
+        "cover title title"
+        "cover author progress"
+        "cover classification classification"
+        "cover chapters chapters"
+        "tags tags tags";
+    gap: .28rem clamp(.55rem, 2cqi, .95rem);
+    align-items: start;
+}
+.novels-grid.list-view > .list-view-card > .novel-cover { grid-area: cover; }
+.novels-grid.list-view > .list-view-card > .novel-title {
+    grid-area: title;
+    display: block;
+    white-space: normal;
+    text-overflow: clip;
+    overflow: visible;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+}
+.novels-grid.list-view > .list-view-card > .novel-author { grid-area: author; }
+.novels-grid.list-view > .list-view-card > .novel-row-classification { grid-area: classification; }
+.novels-grid.list-view > .list-view-card > .novel-row-progress {
+    grid-area: progress;
+    align-self: start;
+    justify-self: end;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    font-size: .84rem;
+    color: var(--accent-primary);
+}
+.novels-grid.list-view > .list-view-card > :is(.novel-row-classification, .novel-row-chapters, .novel-row-tags) {
+    margin: 0;
+    min-width: 0;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    font-size: .79rem;
+    line-height: 1.4;
+}
+.novels-grid.list-view > .list-view-card > .novel-row-chapters {
+    grid-area: chapters;
+    display: flex;
+    flex-wrap: wrap;
+    gap: .16rem .45rem;
+}
+.novel-row-chapters strong { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.novel-row-chapters .novel-row-status { color: var(--accent-primary); }
+.novel-row-chapters > span + .novel-row-status::before {
+    content: "·";
+    margin-inline-end: .45rem;
+    color: var(--text-secondary);
+}
+.novels-grid.list-view > .list-view-card > .novel-row-tags {
+    grid-area: tags;
+    display: flex;
+    align-items: flex-start;
+    gap: .35rem;
+    color: var(--accent-primary);
+}
+.novel-row-tags svg { flex: none; width: 1rem; height: 1rem; }
+.list-view-card.skeleton-card .catalog-skeleton-line {
+    display: block;
+    width: min(100%, 8rem);
+    min-width: 2rem;
+    height: .65rem;
+    margin: .2rem 0;
+}
+.list-view-card.skeleton-card .novel-title .catalog-skeleton-line { width: min(90%, 14rem); }
+@container (min-width: 37rem) {
+    .novels-grid.list-view > .list-view-card {
+        grid-template-areas:
+            "cover title progress"
+            "cover author author"
+            "cover classification classification"
+            "cover tags chapters";
+        grid-template-rows: auto auto auto 1fr;
+    }
+    .novels-grid.list-view > .list-view-card > :is(.novel-row-tags, .novel-row-chapters) { align-self: end; }
+    .novels-grid.list-view > .list-view-card > .novel-row-chapters {
+        justify-self: end;
+        flex-wrap: nowrap;
+        white-space: nowrap;
+    }
+}
+
+/* Заглушка загрузки использует размеры обложки и строк карточки. */
+.novels-grid > :is(.skeleton-card, .novel-card-link:has(> .skeleton-card)) { pointer-events: none; }
+.novels-grid .novel-card .novel-cover.skeleton { background: var(--bg-secondary); animation: none; }
+.catalog-skeleton-line {
+    display: block;
+    width: min(80%, 20rem);
+    height: .62em;
+    margin-block: .38em;
+}
+.catalog-skeleton-line + .catalog-skeleton-line { width: min(58%, 12rem); }
+.novels-grid:not(.list-view) .catalog-skeleton-line { margin-inline: auto; }
+#novels-grid:not(.list-view) .novel-info { min-height: 0; }
+#novels-grid:not(.list-view) .novel-title {
+    display: block;
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: start;
+}
+#novels-grid .novel-title .catalog-skeleton-line { margin-inline: 0; }
+#novels-grid .novel-title .catalog-skeleton-line + .catalog-skeleton-line { display: none; }
+.novels-grid .novel-meta-line > .catalog-skeleton-line { width: min(44%, 9rem); }
+.novels-grid .novel-author > .catalog-skeleton-line { width: min(56%, 11rem); }
+
+@media (max-width: 600px) {
+    :root { --novel-card-gap: .875rem; }
+    .novels-grid { row-gap: 1.25rem; }
+    .novels-grid:not(.list-view) .novel-title { font-size: .875rem; }
+}
+.novel-card-link:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 5px; border-radius: var(--radius-md); }
+@media (prefers-reduced-motion: reduce) {
+    .novel-card .novel-cover, .novel-card .novel-cover img { transition: none !important; transform: none !important; }
+}

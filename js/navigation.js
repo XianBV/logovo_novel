@@ -1,0 +1,596 @@
+/* ==========================================
+   ЛОГОВО НОВЕЛЛ — НАВИГАЦИЯ
+   SPA-маршрутизация и хлебные крошки
+   ========================================== */
+
+console.log('📦 navigation.js загружен');
+
+const PAGE_TITLES = new Map([
+    ['not-found', 'Страница не найдена'],
+    ['novel-term-editor', 'Редактор термина'],
+    ['home', 'Подборки'], ['catalog', 'Каталог'], ['novel-details', 'Новелла'],
+    ['glossary', 'Общий глоссарий'], ['glossary-request', 'Заявки на термины'], ['submission','Заявка'], ['novel-glossary', 'Глоссарий'], ['novel-gallery', 'Галерея'], ['chapter-read', 'Чтение главы'], ['author', 'Автор'],
+    ['creator', 'Профиль пользователя'], ['profile', 'Профиль'], ['profile-settings', 'Настройки профиля'],
+    ['add-novel', 'Добавление новеллы'], ['edit-novel', 'Редактирование новеллы'],
+    ['add-chapter', 'Добавление главы'], ['edit-chapter', 'Редактирование главы'],
+    ['manage-chapters', 'Управление главами'], ['admin', 'Панель администратора'],
+    ['translation-calendar', 'Календарь перевода']
+]);
+
+function setPageTitle(title) {
+    document.title = title ? `${title} — Логово новелл` : 'Логово новелл';
+}
+
+function readPageRoute(searchParams) {
+    const { page, ...params } = Object.fromEntries(searchParams);
+    const route = page || (params.author ? 'author' : 'catalog');
+    return { page: PAGE_TITLES.has(route) ? route : 'not-found', params };
+}
+
+function getAuthorHref(author) {
+    if (!/^\d+$/.test(String(author.id))) return `?page=author&amp;name=${encodeURIComponent(author.name)}`;
+    return `?author=${author.id}`;
+}
+
+function goBackInHistory() {
+    if (window.history.length > 1) {
+        window.history.back();
+    } else {
+        navigateTo('catalog');
+    }
+}
+
+function isCatalogRoute(page) {
+    return page === 'catalog';
+}
+
+function isNovelEditorPage(page) {
+    return page === 'add-novel' || page === 'edit-novel';
+}
+
+function renderIncompleteReadingLink(page, container) {
+    const titles = {
+        'chapter-read': 'Ссылка на главу неполная',
+        'novel-details': 'Ссылка на новеллу неполная',
+        'manage-chapters': 'Ссылка на управление главами неполная',
+        creator: 'Ссылка на профиль неполная'
+    };
+    const title = titles[page];
+    const description = page === 'creator' ? 'Вернитесь назад или откройте каталог.' : 'Найдите нужную новеллу в каталоге.';
+    document.getElementById('main-header')?.classList.remove('is-hidden');
+    if (!container) return;
+    renderReadingError(container, { title, description, illustrate: false });
+}
+
+function navigateTo(page, params = {}, options = {}) {
+    const source = readPageRoute(new URLSearchParams(window.location.search));
+    const fromProjects = source.page === 'profile' && source.params.tab === 'created';
+    if (fromProjects) STATE.rememberProject?.();
+    if (source.page === 'profile' && source.params.tab === 'requests') STATE.rememberRequests?.();
+    const fromCatalog = isCatalogRoute(source.page);
+    if (options.returnToCatalog && isCatalogRoute(page) && !Object.keys(params).length &&
+        source.page === 'novel-details' && window.history.state?.fromCatalog) {
+        window.history.back();
+        return;
+    }
+    if (fromCatalog) saveCatalogHistoryPosition(options.novelId);
+    const fromGlossary = source.page === 'novel-glossary' && page === 'novel-term-editor' && source.params.id === params.id;
+    if (fromGlossary) {
+        history.replaceState({ ...history.state, glossaryY: window.scrollY }, '');
+    }
+    if (source.page === 'novel-term-editor' && page === 'novel-glossary' && params.id === source.params.id && history.state?.fromGlossary) {
+        history.back();
+        return;
+    }
+
+    // ✨ ГЛАВНОЕ ИСПРАВЛЕНИЕ: Создаём URL с чистого листа
+    const rawNotFound = document.querySelector('meta[name="lovo-not-found"]');
+    const url = new URL(rawNotFound ? document.baseURI : window.location.origin + window.location.pathname);
+    
+    // 1. Добавляем обязательный параметр 'page'
+    if (page !== 'author' || !params.author) url.searchParams.set('page', page);
+    
+    // 2. Добавляем только те параметры, которые нужны для ЭТОЙ страницы
+    Object.keys(params).forEach(key => {
+        if (params[key] !== null && params[key] !== undefined) {
+            url.searchParams.set(key, params[key]);
+        }
+    });
+
+    if (rawNotFound) {
+        window.location.assign(url.href);
+        return;
+    }
+
+    // Обновляем адресную строку и рендерим страницу
+    const from = page === 'author' ? getAuthorNavigationSource() : null;
+    const replace = (options.replaceSiteSearch && window.history.state?.siteSearchOpen) ||
+        (source.page === 'novel-term-editor' && page === 'novel-glossary' && params.id === source.params.id);
+    window.history[replace ? 'replaceState' : 'pushState']({ page, params, ...(from ? { from } : {}), ...(fromGlossary ? { fromGlossary: true } : {}),
+        ...(fromProjects ? { fromProjects: true } : {}),
+        ...(source.page === 'manage-chapters' && params.returnTo === 'manage-chapters' ? { fromChapterManager: true } : {}),
+        ...(fromCatalog && page === 'novel-details' ? { fromCatalog: true } : {}) }, '', url);
+    renderPage(page, params, { scrollToTop: true });
+}
+
+function getAuthorNavigationSource() {
+    const url = new URL(window.location.href);
+    const { page, params } = readPageRoute(url.searchParams);
+    if (page === 'novel-details' && params.id) {
+        return { page, id: params.id, label: document.title.replace(/ — Логово новелл$/, '') };
+    }
+    if (page === 'admin') return { page, label: 'Авторы' };
+    return null;
+}
+
+let pendingPageRender = null;
+
+async function renderPage(page, params = {}, options = {}) {
+    const request = { page, params: { ...params }, options: { ...options } };
+    if (isRendering) {
+        // Пока старая страница загружается, сохраняем последний выбранный маршрут.
+        pendingPageRender = request;
+        return;
+    }
+    isRendering = true;
+    try {
+        let next = request;
+        while (next) {
+            pendingPageRender = null;
+            try {
+                await renderPageContent(next.page, next.params, next.options);
+            } catch (error) {
+                console.error('Ошибка подготовки страницы:', error);
+                if (!error.apiRequest && typeof reportBrowserIncident === 'function') reportBrowserIncident('RENDER_FAILED');
+                if (!pendingPageRender) renderInitialDataError(next.page, error);
+            }
+            next = pendingPageRender;
+        }
+    } finally {
+        isRendering = false;
+    }
+}
+
+async function renderPageContent(page, params = {}, options = {}) {
+    if (typeof closeSiteSearchSurface === 'function') closeSiteSearchSurface();
+    const { scrollToTop = false, restoreReaderScroll = false, readerEntryId = null } = options;
+    const readerOptions = { previousReaderEntryId: readerEntryId, restoreFromHistory: restoreReaderScroll };
+    setPageTitle(PAGE_TITLES.get(page));
+    if (typeof setAdminHeader === 'function') setAdminHeader(page === 'admin');
+
+    if (typeof clearProfileScrollSpace === 'function') clearProfileScrollSpace();
+    STATE.projectCleanup?.();
+    STATE.requestCleanup?.();
+    STATE.chapterManagerCleanup?.();
+    STATE.readerCleanup?.();
+    // Страница чтения создаёт свой обработчик сохранения позиции. Перед
+    // переходом сохраняем её один раз и не оставляем слушатель на новой странице.
+    if (typeof window.chapterReadingPositionCleanup === 'function') {
+        // Место чтения сразу записывается в браузер, а сетевой запрос уходит
+        // в фоне. Переход на страницу новеллы не должен ждать ответ сервера.
+        void window.chapterReadingPositionCleanup();
+    }
+
+    window.scrollTo(0, 0);
+    document.body.scrollTop = 0;
+
+    // ✨ ИСПРАВЛЕНИЕ №2: Принудительно включаем скролл
+    // (на случай, если модальное окно не закрылось и оставило overflow: hidden)
+    try {
+        document.body.style.overflow = 'auto';
+        document.documentElement.style.overflow = 'auto'; // И для <html> на всякий случай
+    } catch (e) {}
+
+    // Убираем горячие клавиши и полноэкранный режим редактора главы
+    // перед переходом на другую виртуальную страницу.
+    window.CSS?.highlights?.delete('glossary-phrase');
+    if (typeof STATE.chapterEditorCleanup === 'function') {
+        STATE.chapterEditorCleanup();
+    }
+
+    // --- Дальше идет ВЕСЬ ВАШ КОД ИЗ renderPage без изменений ---
+
+    // --- ✨ НОВЫЙ БЛОК: Удаление плавающей кнопки полки ---
+    const floatingButton = document.querySelector('.floating-shelf-button');
+    if (floatingButton && page !== 'novel-details') { // Удаляем, если НЕ страница деталей
+        floatingButton.remove();
+        console.log("Плавающая кнопка полки удалена.");
+    }
+
+    const chapterEditorPages = ['add-chapter', 'edit-chapter'];
+    const isChapterEditorPage = chapterEditorPages.includes(page);
+    document.body.classList.toggle('chapter-editor-page-open', isChapterEditorPage);
+    document.body.classList.toggle('chapter-manager-open', page === 'manage-chapters');
+    document.body.classList.toggle('profile-page-open', page === 'profile');
+    document.body.classList.toggle('common-glossary-page-open', page === 'glossary');
+
+    const mainHeader = document.getElementById('main-header');
+    if (mainHeader) {
+        if (page !== 'chapter-read' && !isChapterEditorPage) {
+            mainHeader.classList.remove('is-hidden'); // Показываем
+        } else {
+            mainHeader.classList.add('is-hidden'); // Скрываем
+        }
+    }
+    
+    console.log(`📄 Рендеринг: ${page}`, params);
+
+    // При первом переходе на главную список новелл может ещё не быть загружен.
+    // Сразу заменяем предыдущую страницу скелетом каталога, чтобы переход
+    // ощущался мгновенным, а данные спокойно догружались уже на главной.
+    const isCatalogPage = isCatalogRoute(page);
+    const catalogViewElements = ['search-section', 'novels-container'];
+    const pageViewContainer = document.getElementById('page-content-container');
+
+    if (!isCatalogPage) {
+        stopCatalogAutoLoad();
+        catalogViewElements.forEach(id => hideSection(id));
+        if (pageViewContainer) {
+            pageViewContainer.style.display = 'block';
+            if (page === 'admin') showAdminStartup(pageViewContainer);
+            else if (isNovelEditorPage(page)) showNovelEditorStartup(pageViewContainer);
+            else if (page === 'novel-glossary' || page === 'novel-term-editor') showNovelGlossaryLoading(pageViewContainer);
+            else if (page === 'novel-gallery') showNovelGlossaryLoading(pageViewContainer, 'Загрузка галереи');
+            else if (page === 'novel-details') showNovelDetailsSkeleton(pageViewContainer, params.id);
+            else if (page === 'manage-chapters') showChapterManagerSkeleton(pageViewContainer);
+            else if (page === 'home') showHomeSkeleton(pageViewContainer);
+            else if (page === 'profile') showProfileStartup(pageViewContainer, params.tab);
+            else if (page === 'creator') showCreatorProfileStartup(pageViewContainer);
+            else pageViewContainer.innerHTML = renderPageLoadingMarkup();
+        }
+    }
+    if (document.documentElement.dataset?.adminBoot !== undefined) {
+        document.documentElement.removeAttribute('data-admin-boot');
+    }
+    if (document.documentElement.dataset?.novelEditorBoot !== undefined) {
+        document.documentElement.removeAttribute('data-novel-editor-boot');
+    }
+
+    const chapterNumberRoute = String(params.novel ?? '').trim() && String(params.chapter ?? '').trim();
+    const legacyId = String(params.id ?? '').trim();
+    if ((['novel-details', 'creator'].includes(page) && !legacyId) || (page === 'chapter-read' && !chapterNumberRoute && !legacyId)) {
+        renderIncompleteReadingLink(page, pageViewContainer);
+        return;
+    }
+
+    const needsCatalogData = (
+        isCatalogPage &&
+        !hasLoadedInitialDataScope('full')
+    );
+
+    if (needsCatalogData) {
+        catalogViewElements.forEach(id => showSection(id));
+
+        if (pageViewContainer) {
+            pageViewContainer.style.display = 'none';
+            pageViewContainer.innerHTML = '';
+        }
+
+        await renderCatalogPage(true);
+    }
+
+    // Если приложение было открыто сразу на лёгкой странице (например,
+    // чтение главы), при переходе в каталог или редактор подгружаем
+    // недостающие общие данные один раз.
+    try {
+        await loadInitialDataForPage(page);
+        updateUserDisplay();
+    } catch (error) {
+        console.error('Ошибка начальной загрузки страницы:', error);
+        if (pendingPageRender) return;
+        mainHeader?.classList.remove('is-hidden');
+        renderInitialDataError(page, error);
+        return;
+    }
+
+    // Не рисуем промежуточную страницу, если за время загрузки уже выбрана другая.
+    if (pendingPageRender) return;
+
+    // ✨ НАШ НОВЫЙ "ОХРАННИК" ✨
+    // Список страниц, для которых нужны права 'creator' или выше
+    const creatorPages = ['add-novel', 'edit-novel', 'add-chapter', 'edit-chapter', 'manage-chapters'];
+    // Проверяем, нужна ли для страницы авторизация
+    if ((creatorPages.includes(page) || ['profile', 'translation-calendar'].includes(page)) && !STATE.currentUser) {
+        // Сначала базовая проверка: если пользователь вообще не вошел
+        showToast('Для доступа к этой странице необходимо войти', 'warning');
+        navigateTo('catalog'); // Просто перенаправляем в каталог
+        return;
+    }
+
+    if (page === 'add-novel' && !checkUserPermission('create')) {
+        showToast('У вас недостаточно прав для доступа к этой странице', 'error');
+        navigateTo('catalog'); // Перенаправляем в каталог
+        return;
+    }
+
+    if (page === 'admin') {
+        if (!hasUserPermission('access_admin')) {
+            showToast(
+                'У вас нет доступа к админ-панели',
+                'error'
+            );
+            navigateTo('catalog');
+            return;
+        }
+    }
+    
+    if (isCatalogPage) {
+        catalogViewElements.forEach(id => showSection(id));
+        if (pageViewContainer) {
+            pageViewContainer.style.display = 'none';
+            pageViewContainer.innerHTML = '';
+        }
+    }
+    
+    try {
+        switch(page) {
+            case 'home':
+                renderHomePage();
+                break;
+            case 'catalog':
+                await renderCatalogPage(false, params, options.catalogState);
+                break;
+
+            case 'admin':
+                await renderAdminPage(params.section, params.resource);
+                break;
+                
+            case 'novel-details':
+                await renderNovelDetailsPage(params.id);
+                break;
+
+            case 'submission':
+                await redirectSubmissionPage(params.id);
+                break;
+            case 'glossary-request':
+                await renderGlossaryRequestPage(params.id);
+                break;
+            case 'glossary':
+                await renderCommonGlossaryPage(params);
+                break;
+
+            case 'novel-glossary':
+                await renderNovelGlossaryPage(params.id, null, params.term ? { id: params.term, name: params.termName } : null);
+                break;
+            case 'novel-term-editor':
+                await renderNovelGlossaryPage(params.id, { termId: params.term });
+                break;
+
+            case 'novel-gallery':
+                await renderNovelGalleryPage(params.id);
+                break;
+                
+            case 'add-novel':
+                await renderNovelFormPage();
+                break;
+                
+            case 'edit-novel':
+                if (params.id) await renderNovelFormPage(params.id);
+                break;
+                
+            case 'chapter-read':
+                if (chapterNumberRoute) {
+                    await renderChapterReadPage(
+                        params.novel,
+                        params.chapter,
+                        readerOptions
+                    );
+                } else {
+                    // Временная поддержка старых ссылок
+                    await renderChapterReadPage(params.id, null, readerOptions);
+                }
+                break;
+                
+            case 'add-chapter':
+                if (params.novelId) {
+                    await renderChapterFormPage(
+                        params.novelId,
+                        null,
+                        null,
+                        params.returnTo,
+                        params.suggestedNumber
+                    );
+                }
+                break;
+                
+            case 'edit-chapter':
+                if (
+                    params.novel &&
+                    params.chapter !== undefined &&
+                    params.chapter !== ''
+                ) {
+                    await renderChapterFormPage(
+                        params.novel,
+                        null,
+                        params.chapter,
+                        params.returnTo
+                    );
+                } else if (params.id) {
+                    // Старые ссылки продолжают работать и после загрузки заменяются на канонические.
+                    await renderChapterFormPage(
+                        null,
+                        params.id,
+                        null,
+                        params.returnTo
+                    );
+                }
+                break;
+
+            case 'manage-chapters':
+                if (params.id) await renderChapterManagerPage(params.id);
+                else renderIncompleteReadingLink(page, pageViewContainer);
+                break;
+
+            case 'translation-calendar':
+                renderTranslationCalendarPage();
+                break;
+                
+            case 'author':
+                await renderAuthorPage(params);
+                break;
+            
+            case 'profile':
+                await renderProfilePage(params.tab);
+                break;
+
+            case 'profile-settings': // ✨ NEW CASE ✨
+                await renderProfileSettingsPage();
+                break;
+            
+            case 'creator':
+                await renderCreatorPage(legacyId);
+                break;
+                
+            default:
+                renderPageNotFound(pageViewContainer);
+        }
+    } catch (error) {
+        console.error('Ошибка рендеринга:', error);
+        if (!error.apiRequest && typeof reportBrowserIncident === 'function') reportBrowserIncident('RENDER_FAILED');
+        if (!pendingPageRender) renderInitialDataError(page, error);
+    } finally {
+        // --- (Логика прокрутки) ---
+        if (page === 'novel-glossary' && !scrollToTop && Number.isFinite(history.state?.glossaryY)) {
+            window.scrollTo(0, history.state.glossaryY);
+        } else if (scrollToTop && page !== 'chapter-read') {
+            window.scrollTo(0, 0);
+            document.documentElement.scrollTop = 0; 
+            document.body.scrollTop = 0; 
+        }
+        if (page === 'novel-details' && params.fromChapter && !pendingPageRender) {
+            revealChapterInToc(params.fromChapter);
+        }
+        // --- КОНЕЦ ВСТАВКИ ---
+
+    }
+}
+
+function handleLinkClick(event) {
+    // 1. Проверяем, что это простой левый клик
+    if (
+        event.button !== 0 || // Не левая кнопка
+        event.ctrlKey ||       // Нажат Ctrl
+        event.metaKey ||       // Нажат Cmd (Mac)
+        event.shiftKey ||      // Нажат Shift
+        event.altKey           // Нажат Alt
+    ) {
+        return; // Разрешаем стандартное поведение (открыть в новой вкладке, etc.)
+    }
+    
+    // 2. Находим сам тег <a> (клик мог быть по <span> внутри него)
+    // currentTarget - это тот, на ком висит onclick
+    const link = event.currentTarget; 
+    
+    // 3. Предотвращаем переход по ссылке
+    event.preventDefault();
+    
+    try {
+        // 4. Получаем URL из href
+        const url = new URL(link.href);
+        
+        // 5. Парсим параметры
+        const { page, params } = readPageRoute(url.searchParams);
+        
+        // 6. Вызываем нашу SPA-навигацию
+        navigateTo(page, params, { returnToCatalog: true, novelId: link.dataset.novelId });
+        
+    } catch (error) {
+        console.error('Ошибка SPA-навигации:', error);
+        // В случае ошибки, просто переходим по ссылке как обычно
+        window.location.href = link.href;
+    }
+}
+
+function getBreadcrumbs(page, params = {}) {
+    if (page === 'home' || page === 'catalog') {
+        return '';
+    }
+
+    let breadcrumbs = '<a href="?page=catalog" onclick="handleLinkClick(event)">Каталог</a>';
+    
+    // ✨ Включаем все ваши 'case'
+    switch(page) {
+        case 'novel-details': {
+            const title = escapeHtml(params.title || 'Новелла');
+            breadcrumbs += ` <span aria-hidden="true">›</span> <span class="novel-crumb" aria-current="page">${title}</span>`;
+            break;
+        }
+        case 'glossary': {
+            const { topic, parent, entryTitle, index } = params;
+            const divider = ' <span aria-hidden="true">›</span> ';
+            if (topic || entryTitle || index) breadcrumbs += `${divider}<a href="?page=glossary" onclick="handleLinkClick(event)">Глоссарий</a>`;
+            if (index && entryTitle) breadcrumbs += `${divider}<a href="?page=glossary&amp;view=index" onclick="handleLinkClick(event)">Все термины</a>`;
+            if (parent) breadcrumbs += `${divider}<a href="?page=glossary&amp;topic=${encodeURIComponent(parent.topic_id)}" onclick="handleLinkClick(event)">${escapeHtml(parent.title)}</a>`;
+            if (topic && entryTitle) breadcrumbs += `${divider}<a href="?page=glossary&amp;topic=${encodeURIComponent(topic.topic_id)}" onclick="handleLinkClick(event)">${escapeHtml(topic.title)}</a>`;
+            breadcrumbs += `${divider}<span aria-current="page">${escapeHtml(entryTitle || topic?.title || (index ? 'Все термины' : 'Глоссарий'))}</span>`;
+            return `<nav class="breadcrumbs common-glossary-crumbs" aria-label="Хлебные крошки">${breadcrumbs}</nav>`;
+        }
+        case 'novel-glossary':
+        case 'novel-gallery':
+            if (params.id) breadcrumbs += ` <span aria-hidden="true">›</span> <a href="?page=novel-details&amp;id=${encodeURIComponent(params.id)}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
+            breadcrumbs += ` <span aria-hidden="true">›</span> <h1 aria-current="page">${page === 'novel-gallery' ? 'Галерея' : 'Глоссарий'}</h1>`;
+            return `<nav class="breadcrumbs novel-glossary-crumbs" aria-label="Хлебные крошки">${breadcrumbs}</nav>`;
+        case 'manage-chapters':
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
+            breadcrumbs += ' <span>›</span> <span>Управление главами</span>';
+            break;
+        case 'chapter-read':
+            // ✨ ИСПРАВЛЕНО:
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <span>${escapeHtml(params.chapterTitle || 'Глава')}</span>`;
+            break;
+        case 'creator':
+            breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Профиль пользователя</span>';
+            break;
+        case 'profile':
+            breadcrumbs += ' <span>›</span> <span>Мой профиль</span>';
+            break;
+        case 'profile-settings': // ✨ NEW CASE ✨
+            breadcrumbs += ' <span>›</span> <a href="?page=profile" onclick="handleLinkClick(event)">Мой профиль</a>';
+            breadcrumbs += ' <span>›</span> <span>Настройки</span>';
+            break;
+        case 'add-chapter':
+        case 'edit-chapter':
+            // ✨ ИСПРАВЛЕНО:
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <span>${page === 'add-chapter' ? 'Добавление главы' : 'Редактирование главы'}</span>`;
+            break;
+        case 'add-novel':
+            breadcrumbs += ' <span>›</span> <span>Добавить новеллу</span>';
+            break;
+        case 'edit-novel':
+            // ✨ ИСПРАВЛЕНО:
+            breadcrumbs += ` <span>›</span> <a href="?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
+            breadcrumbs += ` <span>›</span> <span>Редактирование</span>`;
+            break;
+        case 'author': {
+            const source = params.from;
+            if (source?.page === 'novel-details' && source.id) {
+                breadcrumbs += ` <span aria-hidden="true">›</span> <a href="?page=novel-details&amp;id=${encodeURIComponent(source.id)}" onclick="handleLinkClick(event)">${escapeHtml(source.label || 'Новелла')}</a>`;
+            } else if (source?.page === 'admin') {
+                breadcrumbs += ' <span aria-hidden="true">›</span> <a href="?page=admin&amp;section=authors" onclick="handleLinkClick(event)">Авторы</a>';
+            }
+            breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Автор</span>';
+            break;
+        }
+    }
+    
+    // Возвращаем готовый HTML в контейнере
+    return `<div class="breadcrumbs">${breadcrumbs}</div>`;
+}
+
+window.addEventListener('popstate', event => {
+    if (typeof syncSiteSearchHistory === 'function' && syncSiteSearchHistory(event)) return;
+    if (event.state && event.state.page) {
+        renderPage(event.state.page, event.state.params || {}, {
+            catalogState: event.state.catalogState,
+            readerEntryId: event.state.readerEntryId,
+            restoreReaderScroll: true
+        });
+        return;
+    }
+
+    const { page, params } = readPageRoute(new URLSearchParams(window.location.search));
+
+    renderPage(page, params, { scrollToTop: false });
+});

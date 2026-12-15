@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><base href="/logovo_novel/"><meta name="lovo-not-found" content="1">
+    <meta charset="UTF-8">
+    <meta name="robots" content="noindex">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Главная — Логово новелл</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><style>text { fill: %23333; } @media (prefers-color-scheme: dark) { text { fill: %23f0f0f0; } }</style><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22central%22 text-anchor=%22middle%22 font-size=%2250%22>᥊ìꪖꪀ</text></svg>">
+    <!-- <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text x=%2250%25%22 y=%2250%25%22 dominant-baseline=%22central%22 text-anchor=%22middle%22 font-size=%2250%22 fill=%22%23333%22>χ𐌉ᏗᏁ</text></svg>"> -->
+    <meta name="description" content="Система управления библиотекой новелл для Логова Солёной Рыбки">
+    <meta name="keywords" content="новеллы, библиотека, переводы">
+
+    <script>
+    (function() {
+        const page = new URLSearchParams(location.search).get('page');
+        if (page === 'admin') {
+            document.documentElement.setAttribute('data-admin-boot', '');
+        }
+        if (page === 'add-novel' || page === 'edit-novel') {
+            document.documentElement.setAttribute('data-novel-editor-boot', '');
+        }
+        try {
+            const savedPalette = localStorage.getItem('novel-library-palette');
+            const legacyPalette = localStorage.getItem('novel-library-theme');
+            const previewPalette = new URLSearchParams(location.search).get('design');
+            const theme = previewPalette === 'hybrid'
+                ? 'hybrid'
+                : savedPalette || (legacyPalette === 'solar' ? legacyPalette : 'hybrid');
+            const mode = localStorage.getItem('novel-library-mode') || 'light';
+            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.setAttribute('data-mode', mode);
+
+            // Полная проверка пользователя
+            const token = localStorage.getItem('session_token');
+            const userRole = localStorage.getItem('userRole');
+            const user = localStorage.getItem('currentUser');
+
+            if (token && user) {
+                document.documentElement.classList.add('user-logged-in');
+
+                // Добавляем роль для CSS
+                if (userRole) {
+                    document.documentElement.setAttribute('data-user-role', userRole);
+                }
+
+                // Проверяем права на админку
+                if (userRole === 'admin' || userRole === 'owner') {
+                    document.documentElement.classList.add('is-admin');
+                }
+
+                // Проверяем права на создание
+                if (['creator', 'admin', 'owner'].includes(userRole)) {
+                    document.documentElement.classList.add('can-create');
+                }
+            }
+        } catch (e) {
+            console.error('Early init error:', e);
+        }
+    })();
+    </script>
+
+    <link rel="stylesheet" href="style.css?v=20261215-header-lens">
+    <link rel="stylesheet" href="css/chapter-manager.css?v=art-manager-20261215">
+    <link rel="stylesheet" href="css/reader.css?v=reader-spacing-20261215">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=20261213-footer">
+    <link rel="stylesheet" href="css/admin-users.css?v=20261213-personal">
+    <link rel="stylesheet" href="css/admin-authors.css?v=20261211-author-ink-blue-works">
+    <link rel="stylesheet" href="css/admin-novels.css?v=20261211-novels-reset-icon">
+    <link rel="stylesheet" href="css/admin-tags.css?v=20261212-space">
+    <link rel="stylesheet" href="css/admin-trash.css?v=20261213-footer">
+    <link rel="stylesheet" href="css/admin-submissions.css?v=20261211-submission-number">
+    <link rel="stylesheet" href="css/novel-grid.css?v=20261215-novel-rows">
+    <link rel="stylesheet" href="css/admin-settings.css?v=20261214-map">
+    <link rel="stylesheet" href="css/home.css?v=20261215-compact-mobile">
+    <link rel="stylesheet" href="css/profile-library.css?v=20261215-shelf-search-left">
+    <link rel="stylesheet" href="css/profile-projects.css?v=20261213-projects">
+    <link rel="stylesheet" href="css/profile-requests.css?v=20261215-proposal-types">
+    <link rel="stylesheet" href="vendor/quill-2.0.3.css">
+    <link rel="stylesheet" href="css/novel-editor.css?v=20261214-phrase-click">
+    <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261209-no-novel-rule">
+    <link rel="stylesheet" href="css/header-branding.css?v=20261215-header-lens">
+    <link rel="stylesheet" href="css/site-search.css?v=20261215-search-refine">
+    <script type="module">
+        import * as description from './js/novel-description.js?v=20261214-phrase-notes';
+        window.NovelDescription = description;
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&amp;family=Golos+Text:wght@400..900&amp;family=Lora:ital,wght@0,400..700;1,400..700&amp;display=swap" rel="stylesheet">
+
+</head>
+<body>
+
+    <template id="reader-bookmark-loading-template"><div class="bookmark-loader" role="status">
+        <svg class="bookmark-loader-book" viewBox="0 0 72 62" width="86" height="74" aria-hidden="true" focusable="false">
+            <path class="bookmark-loader-pages" d="M33 21Q22 12 7 15v27q15-3 26 5zM39 21q11-9 26-6v27q-15-3-26 5z"/>
+            <path class="bookmark-loader-lines" d="M14 23q7-1 13 2m18 0q6-3 13-2"/>
+            <path class="bookmark-loader-ribbon" d="M31 12h10v42l-5-4-5 4z"/>
+        </svg>
+        <span>Загрузка…</span>
+    </div></template>
+    <div id="chapter-load-overlay"></div>
+
+    <div id="app" class="app">
+        <!-- Header -->
+        <header class="header is-hidden" role="banner" id="main-header">
+            <div class="header-content">
+                <h1 class="logo"><a class="brand-link" href="?page=catalog" aria-label="Логово новелл: в каталог" aria-haspopup="menu" aria-controls="brand-navigation-menu" aria-expanded="false" draggable="false">
+                    <span class="brand-word" data-brand-word="lair" aria-hidden="true"></span>
+                    <span class="brand-word" data-brand-word="novels" aria-hidden="true"></span>
+                    <span data-admin-brand-label data-admin-logo="tech">Админ-панель</span>
+                </a></h1>
+                <nav class="brand-menu" id="brand-navigation-menu" aria-label="Разделы сайта" role="menu" hidden>
+                    <a href="?page=catalog" role="menuitem" tabindex="-1" onclick="handleLinkClick(event)"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261209-brand-ribbons#icon-grid"></use></svg><span>Каталог</span></a>
+                    <a href="?page=home" role="menuitem" tabindex="-1" onclick="handleLinkClick(event)"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261209-brand-ribbons#icon-stacked-cards"></use></svg><span>Подборки</span></a>
+                </nav>
+
+                <div class="header-actions">
+                    <button id="site-search-toggle" class="header-icon-btn" type="button" aria-label="Поиск по сайту" aria-haspopup="dialog" aria-expanded="false" aria-controls="site-search-dialog">
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261215-header-lens#icon-header-search"></use></svg>
+                    </button>
+                    <div class="theme-switcher">
+                        <button id="theme-toggle" class="theme-btn" aria-label="Переключить тему" aria-controls="theme-menu" aria-expanded="false">
+                            <span class="theme-icon" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="assets/icons.svg?v=20261202theme#icon-sun-moon"></use></svg></span>
+                        </button>
+                        <div id="theme-menu" class="theme-menu hidden">
+                            <h4>Темы</h4>
+                            <button type="button" class="theme-option" data-theme="hybrid">Библиотека</button>
+                            <button type="button" class="theme-option" data-theme="classic">Классика</button>
+                            <button type="button" class="theme-option" data-theme="solar">Солнечная</button>
+                            <div class="theme-auto">
+                                <label><input type="checkbox" id="auto-theme-toggle"> Автоматически</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="notification-center" class="notification-center" style="display: none;">
+                        <button id="notification-btn" class="header-icon-btn" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="notification-menu">
+                            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg>
+                            <span id="notification-badge" class="notification-badge" hidden>0</span>
+                        </button>
+                        <section id="notification-menu" class="notification-menu" aria-labelledby="notification-title" hidden>
+                            <header class="notification-menu-header">
+                                <strong id="notification-title">Уведомления</strong>
+                                <button id="notification-read-all" type="button">Прочитать все</button>
+                                <button id="notification-close" type="button" aria-label="Закрыть уведомления">
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
+                                </button>
+                            </header>
+                            <nav id="notification-categories" class="notification-categories" aria-label="Тип уведомлений"></nav>
+                            <div id="notification-list" class="notification-list" tabindex="0" aria-label="Список уведомлений"></div>
+                            <footer class="notification-menu-footer">
+                                <button class="notification-settings-link" type="button" onclick="closeNotificationMenu(); navigateTo('profile-settings', {tab: 'notifications'})">
+                                    Уведомления полок
+                                </button>
+                            </footer>
+                        </section>
+                    </div>
+
+                    <button id="admin-btn" class="btn btn-secondary admin-only" style="display: none;" aria-label="Открыть админ-панель">
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261210-workstation#icon-admin-workstation"></use></svg>
+                    </button>
+
+                    <!-- ИНФОРМАЦИЯ О ПОЛЬЗОВАТЕЛЕ -->
+                    <div id="user-info" class="user-info-display">
+
+                        <!-- ✨ Кнопка профиля -->
+                        <button id="profile-btn" type="button" class="btn btn-secondary user-icon" onclick="navigateTo('profile')" aria-label="Мой профиль">
+                            <span class="header-avatar-fallback" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span>
+                        </button>
+
+                    </div>
+
+                    <button type="button" id="login-btn" class="header-icon-btn" aria-label="Войти" onclick="showModal('auth-modal')">
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261108infoscroll#icon-login"></use></svg>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <script>
+        (function() {
+            try {
+                const urlParams = new URLSearchParams(window.location.search);
+                const page = urlParams.get('page') || 'catalog';
+                const header = document.getElementById('main-header');
+                const overlay = document.getElementById('chapter-load-overlay');
+                const isMissing = document.querySelector('meta[name="lovo-not-found"]');
+                document.body.classList.toggle('chapter-manager-open', page === 'manage-chapters' && !isMissing);
+                if (page === 'chapter-read' && !isMissing && overlay) {
+                    overlay.append(document.getElementById('reader-bookmark-loading-template').content.cloneNode(true));
+                    overlay.style.display = 'grid';
+                } else {
+                    header?.classList.remove('is-hidden');
+                }
+            } catch (e) {
+                console.error('Inline overlay/header script error:', e);
+                // Запасной вариант: показать хедер, если НЕ страница чтения
+                if (!window.location.search.includes('page=chapter-read')) {
+                    const header = document.getElementById('main-header');
+                    if (header) header.classList.remove('is-hidden');
+                }
+            }
+        })();
+        </script>
+
+        <!-- Main Content -->
+        <main class="main" role="main">
+
+            <!-- Search and Filters -->
+            <section id="search-section" class="search-section" style="display: none;">
+                <div class="search-container">
+
+                    <form
+                        id="catalog-search-form"
+                        class="search-box"
+                        role="search"
+                        autocomplete="off"
+                    >
+                        <svg class="ui-icon catalog-search-icon" aria-hidden="true"><use href="assets/icons.svg#icon-search"></use></svg>
+                        <input
+                            type="search"
+                            id="search-input"
+                            name="catalog_query"
+                            class="search-input"
+                            placeholder="Поиск в каталоге"
+                            aria-label="Поиск в каталоге по названию, альтернативному названию или автору"
+                            maxlength="200"
+                            autocomplete="off"
+                            autocapitalize="off"
+                            autocorrect="off"
+                            spellcheck="false"
+                            inputmode="search"
+                            readonly
+                            onfocus="this.removeAttribute('readonly')"
+                            data-lpignore="true"
+                            data-1p-ignore="true"
+                            data-bwignore="true"
+                        >
+
+                        <button id="catalog-search-clear" class="catalog-search-clear" type="button" aria-label="Очистить поиск" hidden>
+                            <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
+                        </button>
+                    </form>
+
+                    <div class="action-buttons">
+                        <button id="filter-toggle" class="btn btn-secondary" type="button" aria-expanded="false" aria-controls="filters-panel">
+                            <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-sliders"></use></svg>
+                            <span data-filter-caption>Фильтры</span>
+                        </button>
+
+                        <div class="sort-controls">
+                            <label for="sort-btn" class="visually-hidden">Сортировать по:</label>
+                            <button
+                                id="sort-btn" aria-expanded="false" aria-controls="sort-popup"
+                                class="btn btn-secondary"
+                                type="button"
+                            >
+                                <svg class="ui-icon sort-icon" aria-hidden="true"><use href="assets/icons.svg#icon-sort"></use></svg>
+                                <span class="sort-label-window"><span class="sort-label">Год</span><span class="sort-label-compact">Год</span></span>
+                                <svg class="ui-icon sort-direction-icon" aria-hidden="true"><use href="assets/icons.svg#icon-arrow-left"></use></svg>
+                            </button>
+                            <div id="sort-popup" class="sort-popup" role="group" aria-labelledby="catalog-sort-heading" hidden>
+                                <h4 id="catalog-sort-heading">Сортировка</h4>
+                                <div class="sort-options">
+                                    <button type="button" class="sort-option" data-sort-field="year" aria-pressed="false"><span>Год оригинала</span><span class="sort-option-direction" aria-hidden="true"></span></button>
+                                    <button type="button" class="sort-option" data-sort-field="chapters" aria-pressed="false"><span>Обновление</span><span class="sort-option-direction" aria-hidden="true"></span></button>
+                                    <button type="button" class="sort-option" data-sort-field="added" aria-pressed="false"><span>Дата добавления</span><span class="sort-option-direction" aria-hidden="true"></span></button>
+                                    <button type="button" class="sort-option" data-sort-field="title" aria-pressed="false"><span>Название</span><span class="sort-option-direction" aria-hidden="true"></span></button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="stats-bar" class="stats-bar">
+                            <div class="stats-info">
+                                <span id="novels-count" aria-live="polite" class="skeleton-loader">0 новелл</span>
+                            </div>
+                            <div class="view-controls">
+                                <button id="grid-view" class="view-btn active" title="Сетка" aria-label="Вид сетки"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-grid"></use></svg></button>
+                                <button id="list-view" class="view-btn" title="Список" aria-label="Вид списка"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-list"></use></svg></button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="catalog-active-filters" class="catalog-active-filters" role="group" aria-label="Выбранные фильтры" hidden></div>
+                </div>
+
+
+            </section>
+
+            <dialog id="filters-panel" class="filters-panel" role="dialog" aria-labelledby="catalog-filters-heading" tabindex="-1" onclick="closeDialogOnBackdrop(event)">
+                <div class="catalog-filter-toolbar">
+                    <h2 id="catalog-filters-heading" class="visually-hidden">Фильтры</h2>
+                    <nav class="catalog-filter-nav" aria-label="Разделы фильтров">
+                        <button type="button" aria-controls="catalog-filter-main" aria-current="true" onclick="showCatalogFilterPage(0)">Основное</button>
+                        <button type="button" aria-controls="catalog-filter-tags" onclick="showCatalogFilterPage(1)">Теги</button>
+                    </nav>
+                    <button class="catalog-filter-close" type="button" onclick="toggleFilters()" aria-label="Закрыть фильтры" autofocus>
+                        <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
+                    </button>
+                </div>
+                <div id="catalog-filter-gallery" class="catalog-filter-gallery"
+                     onscroll="syncCatalogFilterGallery(this)"
+                     onscrollend="syncCatalogFilterGallery(this, true)"
+                     onchange="if (event.target.matches('select, input[type=number]')) applyFiltersAndSort()">
+                    <section id="catalog-filter-main" class="catalog-filter-page" aria-label="Основные фильтры">
+                        <div class="catalog-filter-fields">
+                            <div class="filter-group"><label for="language-filter">Язык оригинала</label><select id="language-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="year-filter">Год</label><select id="year-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="original-status-filter">Статус оригинала</label><select id="original-status-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="translation-status-filter">Статус перевода</label><select id="translation-status-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="era-filter">Эра</label><select id="era-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="orientation-filter">Тип отношений</label><select id="orientation-filter" class="form-select"><option value="">Все</option></select></div>
+                            <div class="filter-group"><label for="perspective-filter">Перспектива</label><select id="perspective-filter" class="form-select"><option value="">Все</option></select></div>
+                        </div>
+                        <h3 class="catalog-filter-subheading">Объём</h3>
+                        <div class="catalog-filter-fields catalog-filter-ranges">
+                            <fieldset class="filter-group range-filter"><legend>Глав в оригинале</legend><div class="range-inputs">
+                                <input type="number" id="chapters-min" aria-label="Глав в оригинале: от" placeholder="От" min="0" class="form-input"><span aria-hidden="true">—</span>
+                                <input type="number" id="chapters-max" aria-label="Глав в оригинале: до" placeholder="До" min="0" class="form-input">
+                            </div></fieldset>
+                            <fieldset class="filter-group range-filter"><legend>Слов в переводе</legend><div class="range-inputs">
+                                <input type="number" id="words-min" aria-label="Слов в переводе: от" placeholder="От" min="0" class="form-input"><span aria-hidden="true">—</span>
+                                <input type="number" id="words-max" aria-label="Слов в переводе: до" placeholder="До" min="0" class="form-input">
+                            </div></fieldset>
+                        </div>
+                    </section>
+                    <section id="catalog-filter-tags" class="catalog-filter-page" aria-label="Теги" inert>
+                        <div class="catalog-filter-fields catalog-tag-modes">
+                            <fieldset class="catalog-tag-rule include"><legend>Включать по тегам</legend><div class="filter-mode-options">
+                                <label><input type="radio" name="include-tag-mode" value="any" checked onchange="applyFiltersAndSort()">Любой тег</label>
+                                <label><input type="radio" name="include-tag-mode" value="all" onchange="applyFiltersAndSort()">Все теги</label>
+                            </div></fieldset>
+                            <fieldset class="catalog-tag-rule exclude"><legend>Исключать по тегам</legend><div class="filter-mode-options">
+                                <label><input type="radio" name="exclude-tag-mode" value="any" checked onchange="applyFiltersAndSort()">Любой тег</label>
+                                <label><input type="radio" name="exclude-tag-mode" value="all" onchange="applyFiltersAndSort()">Все теги</label>
+                            </div></fieldset>
+                        </div>
+                        <div class="selected-tags-display" id="selected-include-tags" aria-label="Включённые теги"></div>
+                        <div class="selected-tags-display" id="selected-exclude-tags" aria-label="Исключённые теги"></div>
+                        <input id="catalog-tag-search" class="form-input" type="search" placeholder="Найти тег" aria-label="Поиск тегов" oninput="filterCatalogTags(this.value)">
+                        <div id="filter-tags-map"><p class="text-muted">Загрузка тегов...</p></div>
+                        <p id="catalog-tags-empty" class="catalog-filter-hint" hidden>Теги не найдены.</p>
+                    </section>
+                </div>
+                <div class="filter-actions">
+                    <button id="clear-filters" class="btn btn-secondary" type="button">Сбросить</button>
+                    <div class="catalog-filter-results">
+                        <output id="catalog-filter-result" aria-live="polite" aria-atomic="true"></output>
+                        <button id="apply-filters" class="btn btn-primary" type="button">Показать</button>
+                    </div>
+                </div>
+            </dialog>
+
+             <!-- Novels Container -->
+            <section id="novels-container" class="novels-container" style="display: none; position: relative;">
+                <!-- Novels Grid -->
+                <div id="novels-grid" class="novels-grid" role="region" aria-label="Список новелл"></div>
+                <!-- No Results -->
+                <div id="no-results" class="no-results" style="display: none;">
+                    <h3>Новеллы не найдены</h3>
+                    <p>Попробуйте изменить поисковый запрос или фильтры</p>
+                </div>
+
+                <!-- Dynamic Pagination -->
+                <nav id="pagination" class="pagination" style="display: none;" aria-label="Навигация по страницам"></nav>
+                <div id="catalog-load-more" class="catalog-load-more" hidden>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadMoreCatalogNovels()">Показать ещё</button>
+                </div>
+            </section>
+
+            <section id="page-content-container" style="display: none;"></section>
+            <template id="admin-startup-template">
+                <section class="admin-page">
+                    <div id="admin-page-content" class="admin-content">
+                        <div class="admin-startup" role="status">
+                            <div class="admin-startup-projection" aria-hidden="true">
+                                <svg class="admin-startup-book" viewBox="0 0 160 96" fill="none">
+                                    <path class="admin-book-spine" pathLength="1" d="M80 28v44"/>
+                                    <path class="admin-book-covers" pathLength="1" d="M80 28Q60 16 21 21v46q37-7 59 5 22-12 59-5V21q-39-5-59 7ZM21 67l-5 5q42-6 64 6 22-12 64-6l-5-5M80 72v6"/>
+                                    <path class="admin-book-page-edges" pathLength="1" d="M24 64q34-6 56 5 22-11 56-5M16 72v4q41-6 64 6 23-12 64-6v-4"/>
+                                    <path class="admin-book-page-lines" pathLength="1" d="M32 31q22-2 39 6M32 41q22-2 39 6M32 51q22-2 39 6M89 37q17-8 39-6M89 47q17-8 39-6M89 57q17-8 39-6"/>
+                                </svg>
+                            </div>
+                            <span>Загрузка админ-панели…</span>
+                        </div>
+                    </div>
+                </section>
+            </template>
+            <template id="novel-editor-startup-template">
+                <div class="page-content novel-editor-page novel-editor-startup" aria-busy="true">
+                    <div class="novel-editor-paper">
+                        <div class="novel-editor-startup-status" role="status">
+                            <span class="novel-editor-typing" aria-hidden="true"></span>
+                            <span class="visually-hidden">Открываем редактор...</span>
+                        </div>
+                    </div>
+                    <div class="novel-editor-typewriter" aria-hidden="true">
+                        <div class="novel-editor-roller"></div>
+                        <div class="novel-editor-keys">
+                            <div class="novel-editor-key-row">
+                                <span>Ё</span><span data-key="1" data-shift-key="!">1<sup>!</sup></span><span data-key="2" data-shift-key='"'>2<sup>"</sup></span>
+                                <span data-key="3" data-shift-key="№">3<sup>№</sup></span><span data-key="4" data-shift-key=";">4<sup>;</sup></span>
+                                <span data-key="5" data-shift-key="%">5<sup>%</sup></span><span data-key="6" data-shift-key=":">6<sup>:</sup></span>
+                                <span data-key="7" data-shift-key="?">7<sup>?</sup></span><span data-key="8" data-shift-key="*">8<sup>*</sup></span>
+                                <span data-key="9" data-shift-key="(">9<sup>(</sup></span><span data-key="0" data-shift-key=")">0<sup>)</sup></span>
+                                <span data-key="-" data-shift-key="_">−<sup>_</sup></span><span data-key="=" data-shift-key="+">=<sup>+</sup></span><span class="key-wide" data-key="Backspace">⌫</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide">Tab</span><span>Й</span><span>Ц</span><span>У</span><span>К</span><span>Е</span><span>Н</span>
+                                <span>Г</span><span>Ш</span><span>Щ</span><span>З</span><span>Х</span><span>Ъ</span><span>\</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide">Caps</span>
+                                <span>Ф</span><span>Ы</span><span>В</span><span>А</span><span>П</span><span>Р</span>
+                                <span>О</span><span>Л</span><span>Д</span><span>Ж</span><span>Э</span><span class="key-wide">Enter</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide" data-key="Shift">Shift</span>
+                                <span>Я</span><span>Ч</span><span>С</span><span>М</span><span>И</span>
+                                <span>Т</span><span>Ь</span><span>Б</span><span>Ю</span><span data-key="." data-shift-key=",">.<sup>,</sup></span><span class="key-wide" data-key="RightShift">Shift</span>
+                            </div>
+                            <div class="novel-editor-key-row">
+                                <span class="key-wide">Ctrl</span><span class="key-wide">Fn</span>
+                                <span><svg class="ui-icon" focusable="false"><use href="assets/icons.svg?v=20261124typewriter-fish#icon-typewriter-fish"></use></svg></span><span class="key-wide">Alt</span>
+                                <span class="novel-editor-spacebar" data-key=" "></span>
+                                <span class="key-wide">Alt</span><span class="key-wide">Ctrl</span><span>←</span>
+                                <span class="key-arrows"><i>↑</i><i>↓</i></span><span>→</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </template>
+            <script src="js/novel-editor.js?v=20261215-novel-publication"></script>
+            <script>
+                if (document.documentElement.hasAttribute('data-admin-boot')) {
+                    document.getElementById('page-content-container').append(
+                        document.getElementById('admin-startup-template').content.cloneNode(true)
+                    );
+                }
+                if (document.documentElement.hasAttribute('data-novel-editor-boot')) {
+                    showNovelEditorStartup(document.getElementById('page-content-container'));
+                }
+            </script>
+
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer" role="contentinfo">
+            <div class="footer-content">
+                <a class="footer-glossary" href="?page=glossary" onclick="handleLinkClick(event)">Глоссарий</a>
+                <p><span class="footer-name-full">Библиотека Логова Солёной Рыбки</span><span class="footer-name-short">Логово Солёной Рыбки</span> <span class="footer-copyright">© 2025<span id="footer-year-range"></span></span></p>
+            </div>
+        </footer>
+    </div>
+
+    <dialog id="site-search-dialog" aria-labelledby="site-search-title">
+        <h2 id="site-search-title" class="visually-hidden">Поиск по сайту</h2>
+        <div class="site-search-header">
+            <form class="site-search-form" id="site-search-form" role="search" aria-label="Поиск по сайту" autocomplete="off">
+                <button class="site-search-icon-btn" type="button" id="site-search-back" aria-label="Вернуться на предыдущий экран"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-arrow-left"></use></svg></button>
+                <div class="site-search-field">
+                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-search"></use></svg>
+                    <input id="site-search-input" type="search" placeholder="Поиск" aria-label="Поиск" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" autofocus>
+                    <button class="site-search-icon-btn" type="button" id="site-search-clear" aria-label="Очистить запрос" hidden><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg></button>
+                </div>
+            </form>
+        </div>
+        <div class="site-search-body">
+            <p class="site-search-status" id="site-search-status" role="status"></p>
+            <div class="site-search-loading" id="site-search-loading" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+            <div id="site-search-results"></div>
+        </div>
+    </dialog>
+
+    <div id="auth-modal" class="modal" style="display: none;" role="dialog" aria-modal="true">
+        <div class="modal-content auth-form-container">
+            <button class="close-btn" onclick="hideModal('auth-modal')" aria-label="Закрыть">×</button>
+
+            <!-- ФОРМА ВХОДА/РЕГИСТРАЦИИ -->
+            <div id="auth-container">
+                <h2>Вход</h2>
+
+                <form
+                    id="login-form"
+                    class="auth-method"
+                    autocomplete="on"
+                    onsubmit="handleEmailLogin(); return false;"
+                >
+                    <input
+                        type="email"
+                        id="auth-email"
+                        name="username"
+                        class="form-input"
+                        placeholder="Email"
+                        autocomplete="section-login username"
+                        inputmode="email"
+                        required
+                    >
+
+                    <input
+                        type="password"
+                        id="auth-password"
+                        name="current-password"
+                        class="form-input"
+                        placeholder="Пароль"
+                        autocomplete="section-login current-password"
+                        required
+                    >
+
+                    <button type="submit" class="btn btn-primary">
+                        Войти
+                    </button>
+                </form>
+                <p class="auth-hint"><a href="#" onclick="showAccountHelp('forgot'); return false;">Забыли пароль?</a></p>
+                <div class="auth-divider">или</div>
+                <div class="auth-method" id="telegram-login-slot">
+                    <div class="telegram-widget-container" id="telegram-widget-placeholder">
+                        </div>
+                </div>
+                <p class="auth-hint">Нет аккаунта? <a href="#" onclick="showRegistration(); return false;">Зарегистрироваться</a></p>
+            </div>
+
+            <div id="registration-container" style="display: none;">
+                <h2>Регистрация</h2>
+
+                <form
+                    id="registration-form"
+                    class="auth-method"
+                    autocomplete="on"
+                    onsubmit="handleRegistration(); return false;"
+                >
+                    <input
+                        type="text"
+                        id="reg-username"
+                        name="registration_nickname"
+                        class="form-input"
+                        placeholder="Имя пользователя"
+                        autocomplete="section-register nickname"
+                        autocapitalize="off"
+                        spellcheck="false"
+                        required
+                    >
+
+                    <input
+                        type="email"
+                        id="reg-email"
+                        name="registration_email"
+                        class="form-input"
+                        placeholder="Email"
+                        autocomplete="section-register email"
+                        inputmode="email"
+                        required
+                    >
+
+                    <input
+                        type="password"
+                        id="reg-password"
+                        name="registration_new_password"
+                        class="form-input"
+                        placeholder="Пароль от 8 символов"
+                        autocomplete="section-register new-password"
+                        minlength="8"
+                        maxlength="128"
+                        pattern="[!-~]{8,128}"
+                        title="Латинские буквы, цифры и стандартные знаки, без пробелов. Регистр важен."
+                        required
+                    >
+
+                    <button type="submit" class="btn btn-primary" disabled>
+                        Зарегистрироваться
+                    </button>
+                </form>
+
+                <div class="auth-divider">или</div>
+                <div class="auth-method" id="telegram-register-slot"></div>
+                <p class="auth-hint">Уже есть аккаунт? <a href="#" onclick="showLogin(); return false;">Войти</a></p>
+            </div>
+            <div id="account-help-container" style="display: none;"></div>
+        </div>
+    </div>
+
+    <!-- Modals -->
+    <!-- Novel Details Modal -->
+    <div id="novel-modal" class="modal" role="dialog" aria-labelledby="novel-details-title" aria-hidden="true">
+        <div class="modal-content novel-details">
+            <div class="modal-header">
+                <h2 id="novel-details-title">Детали новеллы</h2>
+                <button class="close-btn" aria-label="Закрыть">×</button>
+            </div>
+            <div id="novel-details-content" class="modal-body"></div>
+        </div>
+    </div>
+
+    <div
+        id="author-submission-modal"
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="author-submission-title"
+        aria-hidden="true"
+    >
+        <div class="modal-content author-submission-modal-content">
+            <button
+                type="button"
+                class="modal-close"
+                aria-label="Закрыть"
+                onclick="hideModal('author-submission-modal')"
+            >
+                ×
+            </button>
+
+            <h2 id="author-submission-title">
+                Предложить нового автора
+            </h2>
+
+            <p class="author-submission-description">
+                Заявка появится у администрации. Автор будет добавлен
+                в общий список только после проверки.
+            </p>
+
+            <form
+                id="author-submission-form"
+                autocomplete="off"
+            >
+                <div class="form-group">
+                    <label for="author-submission-name">
+                        Основное имя *
+                    </label>
+
+                    <input
+                        type="text"
+                        id="author-submission-name"
+                        class="form-input"
+                        maxlength="200"
+                        autocomplete="off"
+                        required
+                    >
+                </div>
+
+                <div class="form-group">
+                    <label for="author-submission-aliases">
+                        Альтернативные имена
+                    </label>
+
+                    <textarea
+                        id="author-submission-aliases"
+                        class="form-textarea"
+                        rows="4"
+                        placeholder="Каждое имя с новой строки"
+                        autocomplete="off"
+                    ></textarea>
+
+                    <small class="form-help">
+                        Можно указать имя на языке оригинала,
+                        транскрипцию и другие варианты.
+                    </small>
+                </div>
+
+                <div class="form-group">
+                    <label for="author-submission-bio">
+                        Краткая информация
+                    </label>
+
+                    <textarea
+                        id="author-submission-bio"
+                        class="form-textarea"
+                        rows="5"
+                        maxlength="3000"
+                        placeholder="Необязательное описание автора"
+                    ></textarea>
+                </div>
+
+                <div class="modal-actions">
+                    <button
+                        type="button"
+                        class="btn btn-secondary"
+                        onclick="hideModal('author-submission-modal')"
+                    >
+                        Отмена
+                    </button>
+
+                    <button
+                        type="submit"
+                        id="author-submission-submit"
+                        class="btn btn-primary"
+                    >
+                        Отправить заявку
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="loading-overlay" style="display: none;">
+        <div class="loading-box">
+            <div class="loading-spinner-large"></div>
+            <h3 id="loading-title">Выполняется операция...</h3>
+            <p id="loading-description">Пожалуйста, подождите</p>
+            <div class="progress-container" id="progress-container" style="display: none;">
+                <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+                <span class="progress-text" id="progress-text">0%</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+
+    <div id="shortcuts-info" class="shortcuts-info" style="display: none;">
+        <h4>Горячие клавиши:</h4>
+        <ul>
+            <li><kbd>Ctrl</kbd> + <kbd>K</kbd> - Поиск</li>
+            <li><kbd>Ctrl</kbd> + <kbd>N</kbd> - Добавить новеллу</li>
+            <li><kbd>Esc</kbd> - Закрыть окна</li>
+            <li><kbd>?</kbd> - Помощь</li>
+        </ul>
+    </div>
+
+    <div class="scrollbar-container">
+        <div class="custom-scrollbar"></div>
+    </div>
+    <template id="admin-branding-template">
+        <div class="admin-branding">
+            <h3 class="brand-sr-only" tabindex="-1" data-brand-page-title>Логотип сайта</h3>
+            <div data-brand-workbench>
+            <div class="admin-branding-hero">
+                <div class="brand-preview-frame" data-proof-view="reader">
+                    <div class="brand-proof-stage" data-fit-stage>
+                        <div class="brand-proof-window">
+                            <div class="brand-proof-track" data-proof-track>
+                                <div class="brand-proof-slide">
+                                <div class="brand-proof-header" role="img" aria-label="Пример логотипа в шапке сайта">
+                                    <div class="header-content">
+                                        <div class="brand-link" aria-hidden="true">
+                                            <span class="brand-word" data-brand-word="lair"></span>
+                                            <span class="brand-word" data-brand-word="novels"></span>
+                                        </div>
+                                        <div class="header-actions" aria-hidden="true">
+                                            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-sun-moon"></use></svg></span>
+                                            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg></span>
+                                            <span class="brand-proof-control"><span class="header-avatar-fallback"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span></span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button type="button" class="brand-text-action brand-proof-reset" data-fit-clear disabled>Сбросить</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" data-preview-cycle class="brand-preview-arrow" aria-label="Показать шапку админ-панели"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                </div>
+            </div>
+            <div class="brand-library">
+                <section class="brand-library-row" aria-labelledby="brand-lair-title">
+                    <div class="brand-strip-heading">
+                        <h4 id="brand-lair-title">Логово</h4>
+                        <div class="brand-strip-nav" data-word-nav="lair" hidden>
+                            <button type="button" data-strip-dir="-1" aria-label="Предыдущие образцы: Логово" aria-controls="brand-strip-lair"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                            <button type="button" data-strip-dir="1" aria-label="Следующие образцы: Логово" aria-controls="brand-strip-lair"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                        </div>
+                    </div>
+                    <div id="brand-strip-lair" class="brand-sample-strip" data-word-list="lair" role="group" aria-labelledby="brand-lair-title"></div>
+                </section>
+                <section class="brand-library-row" aria-labelledby="brand-novels-title">
+                    <div class="brand-strip-heading">
+                        <h4 id="brand-novels-title">новелл</h4>
+                        <div class="brand-strip-nav" data-word-nav="novels" hidden>
+                            <button type="button" data-strip-dir="-1" aria-label="Предыдущие образцы: новелл" aria-controls="brand-strip-novels"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                            <button type="button" data-strip-dir="1" aria-label="Следующие образцы: новелл" aria-controls="brand-strip-novels"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                        </div>
+                    </div>
+                    <div id="brand-strip-novels" class="brand-sample-strip" data-word-list="novels" role="group" aria-labelledby="brand-novels-title"></div>
+                </section>
+                <section class="brand-library-row" aria-labelledby="brand-admin-style-title">
+                    <div class="brand-strip-heading">
+                        <h4 id="brand-admin-style-title">Админ-панель</h4>
+                        <div class="brand-strip-nav" data-word-nav="admin" hidden>
+                            <button type="button" data-strip-dir="-1" aria-label="Предыдущие образцы: админ-панель" aria-controls="brand-strip-admin"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                            <button type="button" data-strip-dir="1" aria-label="Следующие образцы: админ-панель" aria-controls="brand-strip-admin"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg></button>
+                        </div>
+                    </div>
+                    <div id="brand-strip-admin" class="brand-sample-strip" data-word-list="admin" role="group" aria-labelledby="brand-admin-style-title"></div>
+                </section>
+            </div>
+            <section class="brand-file-tools" aria-labelledby="brand-schedule-overview">
+                <h4 id="brand-schedule-overview">Расписание</h4>
+                <div class="admin-branding-grid" data-branding-slots></div>
+            </section>
+            <div class="brand-add-row" data-brand-add-row hidden>
+                <button type="button" class="brand-text-action" data-brand-new>
+                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-plus"></use></svg>
+                    Добавить новый шрифт
+                </button>
+            </div>
+            <footer class="brand-action-dock" data-brand-dock hidden>
+                <p class="admin-branding-feedback" data-pair-feedback role="status"></p>
+                <div class="brand-library-actions">
+                    <span class="brand-action-target" data-brand-action-target hidden>Логотип сайта</span>
+                    <button type="button" class="brand-dock-button" data-pair-enable disabled>Включить</button>
+                    <button type="button" class="brand-dock-button" data-pair-dates aria-haspopup="dialog" aria-expanded="false" aria-controls="brand-change-dates" popovertarget="brand-change-dates" disabled>Запланировать</button>
+                </div>
+            </footer>
+            <div class="brand-schedule-dialog" id="brand-change-dates" role="dialog" popover="auto" aria-labelledby="brand-schedule-title">
+                <form class="brand-side-form" data-pair-schedule>
+                    <header class="brand-schedule-heading">
+                        <h4 id="brand-schedule-title">Запланировать смену</h4>
+                        <button class="icon-btn brand-schedule-close" type="button" data-brand-schedule-close aria-label="Закрыть">
+                            <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg>
+                        </button>
+                    </header>
+                    <div class="brand-schedule-period">
+                        <fieldset>
+                            <legend>Начало</legend>
+                            <div data-date-picker>
+                                <button class="brand-date-toggle" type="button" aria-label="Дата начала" data-date-toggle
+                                    aria-expanded="false" aria-controls="brand-start-calendar">
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-calendar"></use></svg>
+                                    <span data-date-label>Не задана</span>
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg>
+                                </button>
+                                <input type="date" name="starts" hidden>
+                                <div id="brand-start-calendar" class="admin-date-calendar brand-date-calendar" data-date-calendar hidden></div>
+                            </div>
+                            <label>Время начала <input type="time" name="startsTime" class="form-control" value="00:00" required></label>
+                        </fieldset>
+                        <fieldset>
+                            <legend>Конец</legend>
+                            <div data-date-picker>
+                                <button class="brand-date-toggle" type="button" aria-label="Дата окончания" data-date-toggle
+                                    aria-expanded="false" aria-controls="brand-end-calendar">
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-calendar"></use></svg>
+                                    <span data-date-label>Не задана</span>
+                                    <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg>
+                                </button>
+                                <input type="date" name="ends" hidden>
+                                <div id="brand-end-calendar" class="admin-date-calendar brand-date-calendar" data-date-calendar hidden></div>
+                            </div>
+                            <label>Время окончания <input type="time" name="endsTime" class="form-control" value="00:00" required></label>
+                        </fieldset>
+                    </div>
+                    <small data-pair-timezone></small>
+                    <p data-brand-schedule-error role="alert" class="admin-branding-feedback"></p>
+                    <button type="submit" class="brand-dock-button brand-save-button">Сохранить</button>
+                </form>
+            </div>
+            <div class="admin-date-calendar brand-date-calendar brand-range-calendar" id="brand-range-calendar"
+                role="dialog" aria-label="Период смены логотипа" popover="auto"></div>
+            </div>
+            <form class="brand-new-form" data-brand-new-form autocomplete="off" hidden>
+                <header class="admin-glossary-form-heading">
+                    <h4>Новый шрифт</h4>
+                    <button type="button" class="btn btn-ghost btn-sm" data-brand-back>
+                        <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-arrow-left"></use></svg> К списку
+                    </button>
+                </header>
+                <div class="brand-new-body">
+                    <div class="brand-new-upload">
+                        <div class="brand-new-preview" role="img" aria-label="Предпросмотр написания">
+                            <span class="brand-word" data-brand-new-preview data-brand-word="lair" aria-hidden="true"></span>
+                        </div>
+                        <label class="brand-new-picker">
+                            <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-plus"></use></svg>
+                            Выбрать SVG
+                            <input aria-label="Файл SVG" type="file" name="svgFile" accept=".svg,image/svg+xml" required>
+                        </label>
+                        <small data-brand-new-file>SVG до 48 КБ</small>
+                    </div>
+                    <div class="brand-new-fields">
+                        <label>Категория
+                            <span class="brand-new-category">
+                                <select class="form-select" name="slot" required>
+                                    <option value="lair">Логово</option>
+                                    <option value="novels">новелл</option>
+                                    <option value="admin">Админ-панель</option>
+                                </select>
+                                <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-chevron-down"></use></svg>
+                            </span>
+                        </label>
+                        <label>Название нового шрифта
+                            <input class="form-input" name="label" maxlength="70" required>
+                        </label>
+                    </div>
+                </div>
+                <div class="brand-new-actions">
+                    <p data-brand-new-error class="admin-branding-feedback" role="alert"></p>
+                    <button type="submit" class="brand-dock-button brand-save-button">Сохранить</button>
+                </div>
+            </form>
+        </div>
+    </template>
+    <template id="admin-brand-slot-template">
+        <section class="admin-branding-pane">
+            <div class="admin-branding-pane-head">
+                <h3><span class="brand-sr-only"></span><span class="brand-word" aria-hidden="true"></span></h3>
+                <div data-brand-next></div>
+            </div>
+            <p class="admin-branding-feedback" role="status" data-brand-message></p>
+            <details data-brand-library>
+                <summary>Управление вариантами</summary>
+                <div class="admin-branding-mode-actions" data-brand-mode-actions>
+                    <button type="button" class="btn btn-secondary" data-brand-command="default">Вернуть базовый</button>
+                    <button type="button" class="btn btn-secondary" data-brand-command="auto">Возобновить расписание</button>
+                </div>
+                <ul class="admin-branding-list" data-brand-list aria-label="Сохранённые варианты"></ul>
+            </details>
+            <form data-brand-editor hidden novalidate>
+                <header class="brand-edit-heading">
+                    <h4 data-brand-editor-title></h4>
+                    <p data-brand-edit-note></p>
+                </header>
+                <div class="brand-edit-upload">
+                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-image"></use></svg>
+                    <div>
+                        <div class="brand-file-title" data-brand-file-name>Файл не выбран</div>
+                        <small>SVG с контурами букв, до 48 КБ</small>
+                    </div>
+                    <label class="brand-file-picker">
+                        <span data-brand-file-label>Выбрать SVG</span>
+                        <input type="file" name="svgFile" accept=".svg,image/svg+xml">
+                    </label>
+                </div>
+                <div class="brand-edit-proof" data-brand-preview hidden>
+                    <p><small>Видна только тебе</small></p>
+                    <div class="brand-proof-header" role="img" aria-label="Пример логотипа в шапке сайта">
+    <div class="header-content">
+        <div class="brand-link" aria-hidden="true">
+            <span class="brand-word" data-brand-word="lair"></span>
+            <span class="brand-word" data-brand-word="novels"></span>
+        </div>
+        <div class="header-actions" aria-hidden="true">
+            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-sun-moon"></use></svg></span>
+            <span class="brand-proof-control"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg></span>
+            <span class="brand-proof-control"><span class="header-avatar-fallback"><svg class="ui-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span></span>
+        </div>
+    </div>
+</div>
+                </div>
+                <label>Название варианта <input name="label" class="form-control" maxlength="70" required placeholder="Например, зимнее написание"></label>
+                <details>
+                    <summary>Расписание <span data-brand-editor-dates></span></summary>
+                    <div class="admin-branding-date-fields">
+                        <label>Начало <input type="datetime-local" name="starts" class="form-control"></label>
+                        <label>Конец <input type="datetime-local" name="ends" class="form-control"></label>
+                    </div>
+                    <small data-branding-zone></small>
+                </details>
+                <p class="admin-branding-feedback" role="alert" data-brand-editor-message></p>
+                <div class="admin-branding-editor-actions">
+                    <button type="submit" class="btn btn-primary">Сохранить вариант</button>
+                    <button type="button" class="btn btn-secondary" data-brand-cancel>Отмена</button>
+                    <button type="button" class="btn btn-secondary admin-branding-remove" data-brand-delete>Удалить вариант</button>
+                </div>
+            </form>
+        </section>
+    </template>
+    <!-- Публичный адрес серверной функции -->
+    <script src="js/config.js?v=20261130same-origin"></script>
+
+    <!-- Глобальное состояние -->
+    <script src="js/core.js?v=20261215-catalog-sort"></script>
+
+    <!-- Работа с сервером -->
+    <script src="js/api.js?v=catalog-server-1-publication"></script>
+
+    <!-- Интерфейс и темы -->
+    <script src="js/ui.js?v=20261215-escape-attributes"></script>
+    <script src="js/theme.js?v=20261202theme"></script>
+
+    <!-- Страницы и предметные области -->
+    <script src="js/navigation.js?v=20261215-search-refine"></script>
+    <script src="js/catalog.js?v=20261215-catalog-edge"></script>
+    <script src="js/site-search.js?v=20261215-search-refine"></script>
+    <script src="js/home.js?v=20261213-picks"></script>
+    <script src="js/glossary-requests.js?v=20261209-catalog-entry"></script>
+    <script src="js/novels.js?v=20261215-novel-publication"></script>
+    <script src="js/novel-gallery.js?v=20261214-inline-glossary"></script>
+    <script src="js/reader.js?v=reader-spacing-20261215"></script>
+    <script src="js/chapters.js?v=20261215-publication-hold"></script>
+    <script src="js/chapter-manager.js?v=20261215-publication-hold"></script>
+    <script src="js/profile-projects.js?v=20261215-novel-publication"></script>
+    <script src="js/profile-requests.js?v=20261215-novel-publication"></script>
+    <script src="js/profile.js?v=20261215-request-icon"></script>
+    <script src="js/notifications.js?v=20261213-shelves"></script>
+    <script src="js/auth.js?v=20261030b"></script>
+    <script src="js/account-email.js?v=20261028e"></script>
+    <script src="js/account-links.js?v=20261105a"></script>
+    <script src="js/telegram-login.js?v=20261105a"></script>
+    <script src="js/authors.js?v=20261211-author-romanization"></script>
+    <script src="js/author-editor.js?v=20261211-author-alternative-names"></script>
+    <script src="js/translation-calendar-controls.js?v=20261206range"></script>
+    <script src="js/admin-translation-plans.js?v=20261118deadlines"></script>
+    <script src="js/admin-overview.js?v=20261214-map"></script>
+    <script src="js/admin-supabase-usage.js?v=20261211-statistics-resources"></script>
+    <script src="js/header-branding.js?v=20261210-lit-windows"></script>
+    <script src="js/admin-submissions.js?v=20261215-novel-publication"></script>
+    <script src="js/admin-novels.js?v=20261211-novels-reset-icon"></script>
+    <script src="js/admin-library-statistics.js?v=20261211-library-gestures"></script>
+    <script src="js/admin-author-trash.js?v=20261212-days"></script>
+    <script src="js/admin-trash.js?v=20261213-chapters"></script>
+    <script src="js/admin-authors.js?v=20261211-author-count-left"></script>
+    <script src="js/admin-tags.js?v=20261212-scroll"></script>
+    <script src="js/admin-tag-constellation.js?v=20261211-tag-label-fit"></script>
+    <script src="js/admin-picks.js?v=20261214-map"></script>
+    <script src="js/admin-settings.js?v=20261213-picks"></script>
+    <script src="js/admin.js?v=20261215-novel-publication"></script>
+    <script src="js/admin-users.js?v=20261215-novel-publication"></script>
+
+    <script src="js/layout.js?v=20261209-ui-spacing"></script>
+    <script src="js/gestures.js?v=20261107d"></script>
+
+    <!-- Запуск приложения -->
+    <script src="script.js?v=20261215-no-header-hints"></script>
+
+</body>
+</html>
