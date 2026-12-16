@@ -1360,7 +1360,8 @@ function filterByTag(tagName) {
 }
 
 
-const tooltipTargetSelector = '[data-description], .chapter-item-v2 [data-tooltip]';
+const novelHintSelector = '.novel-page-actions [data-novel-hint], .chapter-item-v2 [data-tooltip]';
+const tooltipTargetSelector = '[data-description], ' + novelHintSelector;
 const delayedTooltipSelector = '.novel-editor-tag-item, .chapter-item-v2 [data-tooltip], .cm-tile';
 const deliberateHoverDelay = 900;
 let activeDescriptionHint = null;
@@ -1400,18 +1401,23 @@ function handleTooltipKey(event) {
 
 function startDescriptionTooltip(target, point, delay) {
     hideDescriptionTooltip();
-    const description = target.dataset.description || target.dataset.tooltip;
+    const anchored = target.matches(novelHintSelector);
+    const description = target.dataset.description || target.dataset.tooltip ||
+        (anchored ? target.getAttribute('aria-label') : '');
     const tooltip = document.getElementById('custom-tooltip');
     if (!description?.trim() || !tooltip) return;
-    const hint = { target, tooltip, point, touch: point.pointerType === 'touch' };
+    const hint = { target, tooltip, point, anchored, touch: point.pointerType === 'touch' };
     activeDescriptionHint = hint;
     function show() {
         if (!target.isConnected || !target.getClientRects().length) return hideDescriptionTooltip();
         const host = target.closest('dialog') || document.body;
         if (tooltip.parentElement !== host) host.appendChild(tooltip);
-        tooltip.classList.toggle('deliberate-hover', target.matches(delayedTooltipSelector));
+        tooltip.classList.toggle('deliberate-hover', anchored || target.matches(delayedTooltipSelector));
+        tooltip.classList.toggle('novel-page-hint', target.matches('[data-novel-hint]'));
         tooltip.textContent = description;
-        updateTooltipPosition(hint.point, tooltip);
+        if (anchored) {
+            if (!placeNovelTooltip(target, tooltip)) return hideDescriptionTooltip();
+        } else if (!updateTooltipPosition(hint.point, tooltip)) return hideDescriptionTooltip();
         tooltip.classList.add('show');
     }
     if (delay) hint.timer = setTimeout(show, delay);
@@ -1421,10 +1427,11 @@ function startDescriptionTooltip(target, point, delay) {
 function handleTooltipMouseOver(event) {
     const target = event.target.closest(tooltipTargetSelector);
     if (!target || target.contains(event.relatedTarget)) return;
-    const delayed = target.matches(delayedTooltipSelector);
+    const anchored = target.matches(novelHintSelector);
+    const delayed = anchored || target.matches(delayedTooltipSelector);
     if (delayed && (event.sourceCapabilities?.firesTouchEvents ||
         (activeDescriptionHint?.touch && activeDescriptionHint.target === target))) return;
-    startDescriptionTooltip(target, event, delayed ? deliberateHoverDelay : 0);
+    startDescriptionTooltip(target, event, anchored ? 1000 : delayed ? deliberateHoverDelay : 0);
 }
 
 function handleTooltipTap(event) {
@@ -1434,7 +1441,8 @@ function handleTooltipTap(event) {
 }
 
 function handleTooltipFocus(event) {
-    const target = event.target.closest(delayedTooltipSelector + ', .chapter-manager-page [data-description], .rd-controls [data-description]');
+    const target = event.target.closest(novelHintSelector + ', ' + delayedTooltipSelector +
+        ', .chapter-manager-page [data-description], .rd-controls [data-description]');
     if (!target || !event.target.matches(':focus-visible')) return;
     const rect = target.getBoundingClientRect();
     startDescriptionTooltip(target, { clientX: rect.left + rect.width / 2, clientY: rect.top, bottom: rect.bottom }, 0);
@@ -1449,19 +1457,52 @@ function handleTooltipMouseOut(event) {
 
 function handleTooltipMouseMove(event) {
     const hint = activeDescriptionHint;
-    if (!hint || hint.touch || !hint.target.contains(event.target)) return;
+    if (!hint || hint.touch || hint.anchored || !hint.target.contains(event.target)) return;
     hint.point = event;
-    if (hint.tooltip.classList.contains('show')) updateTooltipPosition(event, hint.tooltip);
+    if (hint.tooltip.classList.contains('show') && !updateTooltipPosition(event, hint.tooltip)) hideDescriptionTooltip();
+}
+
+// Tooltips share the same vertical rule; choose the other side only to fit.
+function siteTooltipPosition(rect, size, gap = 8) {
+    const margin = 8;
+    const header = document.getElementById('main-header');
+    const headerRect = header?.getBoundingClientRect();
+    const headerVisible = headerRect?.bottom > 0 && headerRect.top <= margin &&
+        getComputedStyle(header).visibility === 'visible';
+    const minY = headerVisible ? headerRect.bottom + margin : margin;
+    const maxY = innerHeight - size.height - margin;
+    if (rect.bottom < minY || rect.top >= innerHeight || maxY < minY) return null;
+
+    const center = (rect.left + rect.right) / 2;
+    const aboveTop = rect.top - size.height - gap;
+    const belowTop = rect.bottom + gap;
+    const fitsAbove = aboveTop >= minY;
+    const fitsBelow = belowTop <= maxY;
+    let above = (rect.top + rect.bottom) / 2 >= innerHeight / 3;
+    if (above && !fitsAbove && fitsBelow) above = false;
+    else if (!above && !fitsBelow && fitsAbove) above = true;
+    const left = Math.max(margin, Math.min(center - size.width / 2, innerWidth - size.width - margin));
+    const top = Math.max(minY, Math.min(above ? aboveTop : belowTop, maxY));
+    return {left, top, above, center};
+}
+
+function placeNovelTooltip(target, tooltip) {
+    const pos = siteTooltipPosition(target.getBoundingClientRect(), tooltip.getBoundingClientRect());
+    if (!pos) return false;
+    tooltip.style.left = pos.left + 'px';
+    tooltip.style.top = pos.top + 'px';
+    return true;
 }
 
 function updateTooltipPosition(point, tooltip) {
-    const inset = 8, gap = 14;
-    const { width, height } = tooltip.getBoundingClientRect();
-    const above = point.clientY - gap - height;
-    const below = (point.bottom ?? point.clientY) + gap;
-    const clamp = (value, max) => Math.max(inset, Math.min(value, max - inset));
-    tooltip.style.left = clamp(point.clientX - width / 2, innerWidth - width) + 'px';
-    tooltip.style.top = clamp(above >= inset ? above : below, innerHeight - height) + 'px';
+    const pos = siteTooltipPosition({
+        left: point.clientX, right: point.clientX,
+        top: point.clientY, bottom: point.bottom ?? point.clientY
+    }, tooltip.getBoundingClientRect(), 14);
+    if (!pos) return false;
+    tooltip.style.left = pos.left + 'px';
+    tooltip.style.top = pos.top + 'px';
+    return true;
 }
 
 function toggleViewMode(mode) {

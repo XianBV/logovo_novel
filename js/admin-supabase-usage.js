@@ -219,28 +219,44 @@ function setupAdminSupabaseUsage(root) {
             }
         }).catch(() => {});
     }
-    let visibleTip;
+    let visibleTip, anchor;
     let pinned = false;
-    function show(tip, pin = false) {
-        if (visibleTip) visibleTip.hidden = true;
+    function reposition() {
+        if (!anchor?.isConnected || !visibleTip) return show(null);
+        const pos = siteTooltipPosition(anchor.getBoundingClientRect(), visibleTip.getBoundingClientRect());
+        if (!pos) return show(null);
+        visibleTip.style.left = pos.left + 'px';
+        visibleTip.style.top = pos.top + 'px';
+    }
+    function show(tip, button = null, pin = false) {
+        if (visibleTip && visibleTip !== tip) visibleTip.hidden = true;
         visibleTip = tip;
+        anchor = button;
         pinned = pin;
-        if (tip) tip.hidden = false;
+        if (tip) {
+            tip.hidden = false;
+            window.addEventListener('scroll', reposition, true);
+            window.addEventListener('resize', reposition);
+            reposition();
+        } else {
+            window.removeEventListener('scroll', reposition, true);
+            window.removeEventListener('resize', reposition);
+        }
     }
     for (const row of panel.querySelectorAll('.admin-usage-row, [data-usage-help-group]')) {
         const button = row.querySelector('.admin-usage-help');
         const tip = row.querySelector('.admin-usage-tooltip');
         button.addEventListener('pointerenter', event => {
-            if (event.pointerType === 'mouse' && !pinned) show(tip);
+            if (event.pointerType === 'mouse' && !pinned) show(tip, button);
         });
         button.addEventListener('pointerleave', () => {
             if (visibleTip === tip && !pinned && document.activeElement !== button) show(null);
         });
-        button.addEventListener('focus', () => show(tip));
+        button.addEventListener('focus', () => show(tip, button));
         button.addEventListener('blur', () => { if (visibleTip === tip) show(null); });
         button.addEventListener('click', () => {
             if (visibleTip === tip && pinned) show(null);
-            else show(tip, true);
+            else show(tip, button, true);
         });
     }
     panel.addEventListener('keydown', event => {

@@ -4564,6 +4564,16 @@ h1.chapter-title {
     transition-duration: 0.14s;
     text-wrap: balance;
 }
+.custom-tooltip.novel-page-hint {
+    background: var(--bg-card);
+    backdrop-filter: none;
+    box-shadow: 0 3px 10px rgb(15 23 42 / 12%);
+    padding: .35rem .6rem;
+    border-radius: .4rem;
+    font-size: .8rem;
+    line-height: 1.35;
+    transition: none;
+}
 
 .tag-badge.clickable {
     cursor: pointer;
@@ -10751,28 +10761,45 @@ body:has(#page-content-container > .profile-page) {
 
 /* Профиль: личная библиотека и единый стиль настроек */
 .profile-page { --profile-surface: var(--bg-card); }
+/* Quiet shoreline: texture stays away from the name and controls. */
 .profile-hero {
   isolation: isolate;
-  background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--accent-primary) 12%, transparent), transparent 65%), var(--bg-card);
+  --profile-shore: color-mix(in srgb, var(--bg-card) 81%, #638f89);
+  --profile-shore-line: color-mix(in srgb, #3c716b 20%, transparent);
+  --profile-shore-light: color-mix(in srgb, #beaa86 19%, transparent);
+  background:
+    radial-gradient(ellipse 45% 110% at 99% 0%, var(--profile-shore-light), transparent 100%),
+    linear-gradient(104deg, var(--bg-card) 34%, var(--profile-shore));
   border-color: color-mix(in srgb, var(--border-color) 65%, transparent);
   margin-bottom: 1.65rem;
 }
-.profile-hero.is-expanded {
-  background: radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--accent-primary) 15%, transparent), transparent 65%), var(--bg-card);
-  grid-template-rows: auto auto;
+[data-mode="dark"] .profile-hero {
+  --profile-shore: color-mix(in srgb, var(--bg-card) 84%, #619b92);
+  --profile-shore-line: color-mix(in srgb, #96c5b5 26%, transparent);
+  --profile-shore-light: color-mix(in srgb, #b3a17e 13%, transparent);
 }
+.profile-hero.is-expanded { grid-template-rows: auto auto; }
 .profile-hero-decoration {
   position: absolute;
-  right: 20%;
-  top: -2rem;
+  inset: 0;
   z-index: -1;
-  color: var(--accent-primary);
-  opacity: 0.045;
   pointer-events: none;
-  transform: rotate(-16deg);
+  background: repeating-radial-gradient(
+    ellipse 21rem 9rem at 96% 163%,
+    transparent 0 30px, var(--profile-shore-line) 31px, transparent 32px 42px
+  );
+  mask-image: linear-gradient(103deg, transparent 49%, #000 95%);
+  opacity: .68;
 }
-.profile-hero-decoration .ui-icon { width: 19rem; height: 19rem; }
-.profile-hero:not(.is-expanded) .profile-hero-decoration { opacity: 0.025; }
+.profile-hero-decoration .ui-icon { display: none; }
+@media (max-width: 600px) {
+  .profile-hero-decoration {
+    background-size: 150% 100%;
+    background-position: right center;
+    mask-image: linear-gradient(99deg, transparent 55%, #000);
+    opacity: .54;
+  }
+}
 .profile-eyebrow {
   display: block;
   margin-bottom: 0.6rem;

@@ -133,19 +133,14 @@ function setupAdminOverviewHints(root, hintId = 'admin-overview-hint', {
                 }
                 tip.append(row);
             }
-            const rect = target.getBoundingClientRect();
             tip.hidden = false;
-            const { width, height } = tip.getBoundingClientRect();
-            const center = rect.left + rect.width / 2;
-            const roomAbove = rect.top - 8;
-            const roomBelow = innerHeight - rect.bottom - 8;
-            const above = roomAbove >= height || roomAbove >= roomBelow;
-            const left = Math.max(8, Math.min(innerWidth - width - 8, center - width / 2));
-            tip.style.left = `${left}px`;
-            const top = above ? rect.top - height - 5 : rect.bottom + 5;
-            tip.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, top))}px`;
-            tip.style.setProperty('--hint-notch', `${Math.max(10, Math.min(width - 10, center - left))}px`);
-            tip.toggleAttribute('data-above', above);
+            const size = tip.getBoundingClientRect();
+            const pos = siteTooltipPosition(target.getBoundingClientRect(), size, 5);
+            if (!pos) return hide();
+            tip.style.left = `${pos.left}px`;
+            tip.style.top = `${pos.top}px`;
+            tip.style.setProperty('--hint-notch', `${Math.max(10, Math.min(size.width - 10, pos.center - pos.left))}px`);
+            tip.toggleAttribute('data-above', pos.above);
             description = target.getAttribute('aria-describedby');
             target.setAttribute('aria-describedby', [description, tip.id].filter(Boolean).join(' '));
             window.addEventListener('resize', hide);
@@ -1044,9 +1039,9 @@ function setupAdminErrors(root) {
      const feedback = root.querySelector('[data-error-feedback]');
      const state = (title, detail, icon = 'check') => `<div class="admin-error-state">
          ${renderUiIcon(icon)}<strong>${title}</strong>${detail ? `<span>${detail}</span>` : ''}</div>`;
-     const loading = state('Загружаем…', '', 'refresh');
-     reading.innerHTML = loading;
-     output.innerHTML = loading;
+     const loading = title => `<div class="admin-error-state admin-error-loading">
+         <span class="admin-error-loading-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+         <strong>${title}</strong></div>`;
      let currentOffset = 0;
      const incidentParam = new URLSearchParams(location.search).get('incident');
      let linkedIncident = /^[a-f0-9]{16}$/.test(incidentParam || '') ? incidentParam : null;
@@ -1066,7 +1061,11 @@ function setupAdminErrors(root) {
      async function load(offset) {
          if (refresh.disabled) return;
          output.setAttribute('aria-busy', 'true');
-         if (!offset) reading.setAttribute('aria-busy', 'true');
+         output.innerHTML = loading('Загружаем ошибки создания…');
+         if (!offset) {
+             reading.setAttribute('aria-busy', 'true');
+             reading.innerHTML = loading('Загружаем сбои…');
+         }
          refresh.disabled = true;
          try {
              const result = await apiRequest('getAdminErrors', { offset, ...(!offset && linkedIncident ? { incident: linkedIncident } : {}) }, true);

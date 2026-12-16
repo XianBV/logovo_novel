@@ -855,17 +855,17 @@ function renderNovelPageActions(novelId, novelReference, canEdit) {
     const editorHref = `?page=edit-novel&amp;id=${encodeURIComponent(novelId)}`;
     return `
         <div class="novel-page-actions${canEdit ? ' has-editor' : ''}">
-            <button type="button" class="action-btn" onclick="handleShareNovel(${Number(novelId)})" title="Поделиться" aria-label="Поделиться">
+            <button type="button" class="action-btn" onclick="handleShareNovel(${Number(novelId)})" data-novel-hint aria-label="Поделиться">
                 ${renderUiIcon('share')}
             </button>
-            <a class="action-btn novel-action-direct" href="${glossaryHref}" onclick="handleLinkClick(event)" data-glossary-hint aria-label="Глоссарий">
+            <a class="action-btn novel-action-direct" href="${glossaryHref}" onclick="handleLinkClick(event)" data-novel-hint aria-label="Глоссарий">
                 ${renderUiIcon('glossary-az')}
             </a>
-            <a class="action-btn novel-action-gallery" href="${galleryHref}" onclick="handleLinkClick(event)" title="Галерея" aria-label="Галерея">
+            <a class="action-btn novel-action-gallery" href="${galleryHref}" onclick="handleLinkClick(event)" data-novel-hint aria-label="Галерея">
                 ${renderUiIcon('image')}
             </a>
             ${canEdit ? `
-                <a class="action-btn novel-action-direct" href="${editorHref}" onclick="handleLinkClick(event)" title="Редактор новеллы" aria-label="Редактор новеллы">
+                <a class="action-btn novel-action-direct" href="${editorHref}" onclick="handleLinkClick(event)" data-novel-hint aria-label="Редактировать новеллу">
                     ${renderUiIcon('edit')}
                 </a>
             ` : ''}
@@ -881,15 +881,7 @@ function renderNovelPageActions(novelId, novelReference, canEdit) {
     `;
 }
 
-function setupGlossaryHint(container) {
-    setupAdminOverviewHints(container, 'glossary-tool-hint', {
-        anchorSelector: '[data-glossary-hint]', closeOnLeave: true, hoverDelay: 350,
-        readHint: target => ({ label: target.getAttribute('aria-label') })
-    });
-}
-
 function setupNovelPageActions(container) {
-    setupGlossaryHint(container.querySelector('.novel-page-actions'));
     const menu = container.querySelector('.novel-actions-menu');
     if (!menu) return;
     const summary = menu.querySelector('summary');

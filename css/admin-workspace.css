@@ -694,11 +694,10 @@ body:has(#main-header.is-admin-workspace) :is(input, textarea, [contenteditable]
 .admin-usage-help .ui-icon { width: .95rem; height: .95rem; }
 .admin-usage-tooltip {
   box-sizing: border-box;
-  position: absolute;
-  z-index: 2;
-  inset-block-start: calc(100% - .25rem);
-  inset-inline-start: .75rem;
-  width: min(24rem, calc(100% - 1.5rem));
+  position: fixed;
+  z-index: 25;
+  inset: auto;
+  width: min(24rem, calc(100vw - 1rem));
   padding: .65rem .75rem;
   border: 1px solid var(--admin-edge);
   border-radius: .45rem;
@@ -718,7 +717,6 @@ body:has(#main-header.is-admin-workspace) :is(input, textarea, [contenteditable]
 .admin-usage-disclosure:hover { text-decoration: underline; }
 .admin-usage-caret { width: .4rem; height: .4rem; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
 .admin-usage-disclosure[aria-expanded="true"] .admin-usage-caret { transform: rotate(135deg); }
-.admin-usage-import .admin-usage-tooltip { inset-block-start: 2.55rem; }
 .admin-usage-feedback:not(:empty) {
   margin: .5rem .75rem 0; padding: .4rem .6rem; border-radius: .35rem;
   background: var(--admin-well); color: var(--admin-ink);
@@ -1259,6 +1257,31 @@ body:has(#main-header.is-admin-workspace) :is(input, textarea, [contenteditable]
  .admin-error-state { min-block-size: 7.5rem; display: grid; place-content: center; justify-items: center; gap: .3rem; padding: .85rem; text-align: center; color: var(--admin-muted); font-size: .82rem; }
  .admin-error-state .ui-icon { inline-size: 1.2rem; block-size: 1.2rem; color: var(--admin-accent); }
  .admin-error-state strong { color: var(--admin-ink); font-size: .88rem; }
+.admin-error-loading { row-gap: .65rem; }
+.admin-error-loading-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: .32rem;
+    min-block-size: .85rem;
+    color: var(--admin-accent);
+}
+.admin-error-loading-dots i {
+    inline-size: .34rem;
+    block-size: .34rem;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: .48;
+    animation: admin-error-loading-wave 1.15s ease-in-out infinite;
+}
+.admin-error-loading-dots i:nth-child(2) { animation-delay: .14s; }
+.admin-error-loading-dots i:nth-child(3) { animation-delay: .28s; }
+@keyframes admin-error-loading-wave {
+    0%, 62%, 100% { opacity: .48; transform: translateY(0); }
+    32% { opacity: .95; transform: translateY(-.19rem); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .admin-error-loading-dots i { animation: none; opacity: .75; }
+}
  .admin-error-pages { display: flex; justify-content: center; align-items: center; gap: .5rem; padding: .35rem; color: var(--admin-muted); font-size: .78rem; }
  @media (max-width: 480px) {
    .admin-error-journal .admin-runtime-incident time { flex-direction: column; }
