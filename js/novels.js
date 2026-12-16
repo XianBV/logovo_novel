@@ -1917,7 +1917,7 @@ function debounce(func, wait) {
 async function handleNovelSubmit(e) {
     e.preventDefault();
     const form = e.currentTarget;
-    if (!validateNovelEditorForm(form)) return;
+    if (form.canSubmitNovelDraft?.() === false || !validateNovelEditorForm(form)) return;
 
     if (STATE.isSubmittingNovel) {
         showToast('Подождите, идёт отправка...', 'warning');
@@ -1971,6 +1971,7 @@ async function handleNovelSubmit(e) {
         const response = await apiPostRequest(action, novelData);
 
         if (!response.success) throw new Error(response.error || 'Не удалось сохранить новеллу');
+        form.clearNovelDraft?.();
         clearCache();
         const url = new URL(window.location.pathname, window.location.origin);
         if (response.publication_required && !novelData.novel_id) {
@@ -2070,6 +2071,7 @@ function updateHiddenAltTitlesInput(container, hiddenInput) {
         .map(tag => tag.dataset.value.trim()) // Собираем значения из data-атрибутов
         .filter(Boolean); // Убираем пустые
     hiddenInput.value = titles.join(' | '); // Соединяем через |
+    hiddenInput.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function handleDeleteNovel(novelId) {

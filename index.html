@@ -59,7 +59,7 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261216-novel-hints">
+    <link rel="stylesheet" href="style.css?v=20261216-editor-recovery">
     <link rel="stylesheet" href="css/chapter-manager.css?v=art-manager-20261215">
     <link rel="stylesheet" href="css/reader.css?v=20261216-novel-art">
     <link rel="stylesheet" href="css/admin-workspace.css?v=20261216-tooltip-thirds">
@@ -431,7 +431,7 @@
                     </div>
                 </div>
             </template>
-            <script src="js/novel-editor.js?v=20261216-warning-trash"></script>
+            <script src="js/novel-editor.js?v=20261216-editor-recovery"></script>
             <script>
                 if (document.documentElement.hasAttribute('data-admin-boot')) {
                     document.getElementById('page-content-container').append(
@@ -610,18 +610,13 @@
         aria-hidden="true"
     >
         <div class="modal-content author-submission-modal-content">
-            <button
-                type="button"
-                class="modal-close"
-                aria-label="Закрыть"
-                onclick="hideModal('author-submission-modal')"
-            >
-                ×
-            </button>
-
-            <h2 id="author-submission-title">
-                Предложить нового автора
-            </h2>
+            <div class="author-submission-heading">
+                <h2 id="author-submission-title">Предложить нового автора</h2>
+                <button type="button" class="profile-icon-action" aria-label="Закрыть"
+                    onclick="hideModal('author-submission-modal')">
+                    <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261124rich-editor#icon-close"></use></svg>
+                </button>
+            </div>
 
             <p class="author-submission-description">
                 Заявка появится у администрации. Автор будет добавлен
@@ -974,7 +969,7 @@
     <script src="js/api.js?v=20261216-reader-art"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261216-login"></script>
+    <script src="js/ui.js?v=20261216-author-close"></script>
     <script src="js/theme.js?v=20261202theme"></script>
 
     <!-- Страницы и предметные области -->
@@ -984,7 +979,7 @@
     <script src="js/site-search.js?v=20261216-binding"></script>
     <script src="js/home.js?v=20261216-binding"></script>
     <script src="js/glossary-requests.js?v=20261209-catalog-entry"></script>
-    <script src="js/novels.js?v=20261216-novel-hints"></script>
+    <script src="js/novels.js?v=20261216-editor-recovery"></script>
     <script src="js/novel-gallery.js?v=20261214-inline-glossary"></script>
     <script src="js/reader.js?v=20261216-novel-art"></script>
     <script src="js/chapters.js?v=20261215-publication-hold"></script>
@@ -998,7 +993,7 @@
     <script src="js/account-email.js?v=20261028e"></script>
     <script src="js/account-links.js?v=20261105a"></script>
     <script src="js/telegram-login.js?v=20261105a"></script>
-    <script src="js/authors.js?v=20261216-binding"></script>
+    <script src="js/authors.js?v=20261216-editor-recovery"></script>
     <script src="js/author-editor.js?v=20261211-author-alternative-names"></script>
     <script src="js/translation-calendar-controls.js?v=20261206range"></script>
     <script src="js/admin-translation-plans.js?v=20261216-binding"></script>

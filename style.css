@@ -10113,6 +10113,29 @@ body:has(#page-content-container > .profile-page) {
   transition: color 160ms ease, background 160ms ease, border-color 160ms ease;
 }
 
+.author-submission-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .65rem;
+}
+.author-submission-heading .profile-icon-action {
+  flex: 0 0 2.75rem;
+  height: 2.75rem;
+}
+.novel-editor-draft-status {
+  color: var(--text-secondary);
+  display: block;
+  width: min(65rem, calc(100% - 2 * var(--editor-gutter, 1rem)));
+  margin: .15rem auto;
+  font-size: .83rem;
+}
+.novel-editor-draft-status:empty { display: none; }
+.novel-editor-actions button[type="submit"]:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
 .profile-icon-action .ui-icon {
   width: 1.2rem;
   height: 1.2rem;

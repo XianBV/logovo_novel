@@ -18,7 +18,7 @@ function showNovelEditorStartup(container) {
         keys.set(key.dataset.key ?? key.textContent, key);
         if (key.dataset.shiftKey) shiftedKeys.set(key.dataset.shiftKey, key);
     }
-    const waitingMessages = ['Рыбка ищет поля...', 'Ловим запятые...', 'Где же пробел?..', 'Соль на клавишах...'];
+    const waitingMessages = ['Ищем поля...', 'Ловим запятые...', 'Где же пробел?..', 'Соль на клавишах...'];
     const shift = keys.get('Shift');
     const backspace = keys.get('Backspace');
     const keyHoldDuration = 30;
@@ -138,6 +138,7 @@ async function renderNovelFormPage(novelId = null) {
                 ${markup}
             </section>`).join('')}
             <footer class="novel-editor-actions">
+                ${canEdit ? '<span class="novel-editor-draft-status" role="status" data-novel-draft-status></span>' : ''}
                 <div class="novel-editor-action-buttons">
                     ${canDelete ? `<button type="button" class="btn btn-ghost novel-editor-trash"
                         onclick="handleDeleteNovel(${Number(novel.novel_id)})">
@@ -161,6 +162,8 @@ async function renderNovelFormPage(novelId = null) {
     </article>`;
 
     if (canEdit) {
+        const form = container.querySelector('#novel-form');
+        setupNovelEditorDraft(form, user?.user_id, isEdit);
         setupNovelForm();
         void setupNovelEditorDescription(container);
         setupNovelEditorTags(container);
@@ -347,6 +350,7 @@ async function setupNovelEditorDescription(container) {
         };
         quill.on('text-change', () => {
             stored.value = writeNovelDescription(quill.getContents().ops);
+            stored.dispatchEvent(new Event('input', { bubbles: true }));
             updateHistoryButtons();
         });
         quill.root.addEventListener('keydown', event => {
@@ -609,7 +613,7 @@ function setupPhrasePicker(editor, novel, capture) {
         }
     }
     const surface = editor.querySelector('.ql-editor, .chapter-editor-surface');
-    setupGlossaryHint(editor);
+    trigger.dataset.description = 'Глоссарий';
     function moveReadingLine(shift) {
         if (!shift) return;
         let scroller = picker.parentElement;
@@ -943,6 +947,7 @@ function setupNovelEditorTags(container) {
         hideDescriptionTooltip();
     });
     map.addEventListener('change', syncTags);
+    syncTags();
     action?.addEventListener('click', async () => {
         const name = input.value.trim().replace(/\s+/g, ' ');
         if (!name || busy) return;
@@ -961,6 +966,7 @@ function setupNovelEditorTags(container) {
                 if (next) next.insertAdjacentHTML('beforebegin', renderNovelEditorTag(tag, true));
                 else map.insertAdjacentHTML('beforeend', renderNovelEditorTag(tag, true));
                 clearCache();
+                map.dispatchEvent(new Event('change', { bubbles: true }));
                 status.textContent = `«${tag.name}» создан и отмечен.`;
             } else {
                 submitted.add(novelEditorSearchKey(name));
@@ -1007,6 +1013,83 @@ function renderNovelEditorCover(novel) {
             </div>
         </div>
     </section>`;
+}
+
+function setupNovelEditorDraft(form, userId, isEdit) {
+    const id = form.elements.namedItem('novel_id').value || 'new';
+    const key = userId == null ? null : `novel-editor:draft:v1:${userId}:${id}`;
+    const button = form.querySelector('button[type="submit"]');
+    const status = form.querySelector('[data-novel-draft-status]');
+    const controls = Array.from(form.querySelectorAll('input, textarea, select')).filter(field =>
+        field.id !== 'novel-description' && field.type !== 'file' &&
+        (field.closest('#novel-editor-panel-details, #novel-editor-panel-properties') &&
+         (field.name || ['alt-title-input', 'novel-author-search'].includes(field.id) || field.closest('#tags-container')) ||
+         !isEdit && ['access_type', 'is_personal'].includes(field.name)));
+    const controlKey = field => JSON.stringify([field.id || field.name,
+        field.matches('input[type="radio"], #tags-container input') ? field.value : null]);
+    const isCheck = field => field.matches('input[type="radio"], input[type="checkbox"]');
+    const read = field => isCheck(field) ? field.checked : field.value;
+    const initial = new Map(controls.map(field => [controlKey(field), read(field)]));
+    const description = form.elements.namedItem('description');
+    const canonical = value => window.NovelDescription.writeNovelDescription(window.NovelDescription.readNovelDescription(value));
+    const initialDescription = canonical(description.value);
+    let restored, needsCover = false, closed = false;
+    try { restored = key && JSON.parse(sessionStorage.getItem(key)); } catch {}
+    for (const field of controls) {
+        const previous = restored?.fields?.[controlKey(field)];
+        if (typeof previous !== typeof read(field)) continue;
+        if (isCheck(field)) field.checked = previous;
+        else field.value = previous;
+    }
+    const plain = form.querySelector('#novel-description');
+    plain.value = window.NovelDescription.novelDescriptionText(description.value);
+    const file = form.querySelector('#cover-file');
+    needsCover = Boolean(restored?.coverFile);
+    function collect() {
+        const fields = {};
+        for (const field of controls) {
+            const name = controlKey(field);
+            if (name === controlKey(description) ? canonical(field.value) !== initialDescription :
+                read(field) !== initial.get(name)) fields[name] = read(field);
+        }
+        // A newly created tag is not in the initial set of controls.
+        for (const tag of form.querySelectorAll('#tags-container input:checked')) {
+            const name = controlKey(tag);
+            if (!initial.has(name)) fields[name] = true;
+        }
+        const coverFile = form.elements['cover-type'].value === 'file' && Boolean(file.files.length || needsCover);
+        return { fields, coverFile };
+    }
+    function refresh() {
+        if (closed) return;
+        const draft = collect();
+        const changes = Object.keys(draft.fields);
+        const transient = [form.querySelector('#alt-title-input'), ...form.querySelectorAll('[name="cover-type"]')].map(controlKey);
+        const dirty = changes.some(key => !transient.includes(key)) || Boolean(file.files.length);
+        button.disabled = (isEdit && !dirty) || Boolean(draft.coverFile && !file.files.length);
+        try {
+            if (key) {
+                if (changes.length || draft.coverFile) sessionStorage.setItem(key, JSON.stringify(draft));
+                else sessionStorage.removeItem(key);
+            }
+            status.textContent = needsCover && !file.files.length ? 'Выберите файл обложки заново.'
+                : changes.length || draft.coverFile ? (key ? 'Черновик в этой вкладке' : '') : '';
+        } catch {
+            status.textContent = 'Браузер не смог сохранить черновик.';
+        }
+    }
+    form.addEventListener('input', refresh);
+    form.addEventListener('change', event => {
+        if ((event.target === file && file.files.length) || form.elements['cover-type'].value !== 'file') needsCover = false;
+        refresh();
+    });
+    form.addEventListener('click', () => queueMicrotask(refresh));
+    form.canSubmitNovelDraft = () => !button.disabled;
+    form.clearNovelDraft = () => {
+        closed = true;
+        try { if (key) sessionStorage.removeItem(key); } catch {}
+    };
+    refresh();
 }
 
 function renderNovelAccessOptions(name, choices, selected) {
@@ -1257,7 +1340,7 @@ function setupNovelEditorCover(isEdit) {
     const placeholder = form.querySelector('[data-cover-placeholder]');
     const status = form.querySelector('[data-cover-status]');
     const reset = document.getElementById('reset-cover-choice');
-    const initialUrl = url.value;
+    const initialUrl = url.defaultValue;
     let previewTimer;
     let objectUrl;
 
@@ -1332,6 +1415,7 @@ function setupNovelEditorCover(isEdit) {
         file.value = '';
         form.elements['cover-type'].value = 'url';
         refreshPreview();
+        form.dispatchEvent(new Event('change'));
         url.focus();
     });
     refreshPreview();

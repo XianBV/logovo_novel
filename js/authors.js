@@ -282,6 +282,7 @@ function setupAuthorAutocomplete() {
                 authorInput.dataset.authorId = author.id;
 
                 removeAutocompleteList();
+                authorValueInput.dispatchEvent(new Event('input', { bubbles: true }));
             });
 
             list.appendChild(item);
@@ -436,13 +437,22 @@ function openAuthorSubmissionModal(suggestedName = '') {
         return;
     }
 
-    nameInput.value = suggestedName.trim();
-    aliasesInput.value = '';
-    bioInput.value = '';
-
-    showModal('author-submission-modal');
+    const modal = document.getElementById('author-submission-modal');
+    const draftKey = JSON.stringify([STATE.currentUser.user_id, suggestedName.trim()]);
+    if (modal.authorDraftKey !== draftKey) {
+        nameInput.value = suggestedName.trim();
+        aliasesInput.value = '';
+        bioInput.value = '';
+        modal.authorDraftKey = draftKey;
+    }
+    modal.authorReturnFocus = document.getElementById('novel-author-search') || document.activeElement;
+    modal.onclick = event => {
+        if (event.target === modal) hideModal(modal.id);
+    };
+    showModal(modal.id);
 
     setTimeout(() => {
+        if (modal.getAttribute('aria-hidden') === 'true') return;
         nameInput.focus();
         nameInput.select();
     }, 50);
@@ -503,6 +513,7 @@ async function handleAuthorSubmission(event) {
             );
         }
 
+        delete nameInput.closest('.modal').authorDraftKey;
         hideModal('author-submission-modal');
 
         showToast(

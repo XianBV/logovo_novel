@@ -46,6 +46,10 @@ function hideModal(modalId) {
         modal.setAttribute('aria-hidden', 'true');
         document.body.style.overflow = '';
         if (modalId === 'auth-modal') window.loginPresentation?.close();
+        if (modalId === 'author-submission-modal') {
+            modal.authorReturnFocus?.focus({ preventScroll: true });
+            delete modal.authorReturnFocus;
+        }
     }
 }
 
