@@ -10827,12 +10827,12 @@ body:has(#page-content-container > .profile-page) {
 @media (max-width: 430px) {
   .profile-page .profile-hero:not(.is-expanded) .profile-user-id-compact { font-size: 0.8rem; }
   .profile-page .profile-hero:not(.is-expanded) .profile-username { font-size: 1.45rem; }
-  .profile-page .profile-hero.is-expanded { grid-template-columns: minmax(0, 1fr) 74px; padding: 1.25rem 1rem 2.2rem; gap: 0.8rem; }
+  .profile-page .profile-hero.is-expanded { grid-template-columns: minmax(0, 1fr) 74px; grid-template-rows: min-content min-content minmax(0, 1fr) auto; padding: 1.25rem 1rem 2.2rem; gap: 0.8rem; }
   .profile-page .profile-hero.is-expanded .profile-username { font-size: 1.6rem; }
   .profile-page .profile-hero.is-expanded .profile-bio { grid-column: 1 / -1; }
   .profile-page .profile-hero.is-expanded .profile-info { display: contents; }
-  .profile-page .profile-hero.is-expanded .profile-name-block { grid-column: 1; grid-row: 1; }
-  .profile-page .profile-hero.is-expanded .profile-role-badge { grid-column: 1; grid-row: 2; margin-top: -0.3rem; }
+  .profile-page .profile-hero.is-expanded .profile-name-block { grid-column: 1; grid-row: 1; align-self: end; }
+  .profile-page .profile-hero.is-expanded .profile-role-badge { grid-column: 1; grid-row: 2; margin-top: -0.65rem; }
   .profile-page .profile-hero.is-expanded .profile-avatar-panel { grid-column: 2; grid-row: 1 / 3; }
   .profile-page .profile-hero.is-expanded .profile-bio { grid-row: 3; }
   .profile-page .profile-hero.is-expanded .profile-meta { grid-row: 4; }

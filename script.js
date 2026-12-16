@@ -40,6 +40,7 @@ async function loadInitialDataForPage(page) {
         return;
     }
 
+    const requestedSession = localStorage.getItem('session_token');
     const response = await requestInitialData(requiredScope);
 
     if (!response.success) throw new Error(response.error);
@@ -49,6 +50,12 @@ async function loadInitialDataForPage(page) {
         response.user.user_id !== null &&
         response.user.user_id !== undefined
     ) ? response.user : null;
+
+    // A confirmed expired session must not keep restoring an old header on reload.
+    // Preserve a newer login if it happened while this request was in flight.
+    if (!STATE.currentUser && requestedSession && localStorage.getItem('session_token') === requestedSession) {
+        ['session_token', 'currentUser', 'userRole', 'userFeatures'].forEach(key => localStorage.removeItem(key));
+    }
 
     if (requiredScope === 'full') {
         STATE.novels = Array.isArray(response.novels)
@@ -60,6 +67,7 @@ async function loadInitialDataForPage(page) {
     }
 
     STATE.currentRoleTheme = response.roleTheme || STATE.currentRoleTheme || 'default';
+    STATE.loginTheme = response.loginTheme === 'quiet' ? 'quiet' : 'river';
 
     STATE.novelDetailsLayout = response.novelDetailsLayout === 'fixed'
         ? 'fixed'
@@ -208,6 +216,7 @@ async function initializeApp() {
         }
 
     // --- ЭТАП 2: ЕДИНЫЙ ЗАПРОС ДАННЫХ ---
+    const finishWelcome = window.loginPresentation?.resume();
     try {
         // Загружаем только те общие данные, которые нужны текущей странице.
         await loadInitialDataForPage(page);
@@ -236,6 +245,8 @@ async function initializeApp() {
     } catch (error) {
         console.error('❌ Ошибка инициализации:', error);
         renderInitialDataError(page, error);
+    } finally {
+        finishWelcome?.();
     }
 }
 

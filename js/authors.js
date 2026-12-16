@@ -164,8 +164,7 @@ function getAuthorCollectionMarkup(series = [], authorNovels) {
 
 function renderAuthorSeriesCover(novel) {
     const cover = getAuthorWebUrl(novel?.cover_url);
-    return `<span class="author-series-book-cover" aria-hidden="true">${renderUiIcon('book')}
-        ${cover ? `<img src="${catalogAttribute(cover)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}</span>`;
+    return `<span class="author-series-book-cover" aria-hidden="true">${renderNovelCover(novel, cover)}</span>`;
 }
 
 function setupAuthorAutocomplete() {

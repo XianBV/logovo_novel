@@ -94,7 +94,6 @@
 .admin-tag-dictionary .at-fan a:is(:hover,:focus-visible){filter:none}
 .admin-tag-dictionary .at-art {position:relative;display:grid;place-items:center;aspect-ratio:2/3;width:100%;border-radius:.24rem .5rem .5rem .24rem;overflow:hidden;
 background:linear-gradient(145deg,hsl(var(--tone) 32% 42%),hsl(var(--tone) 36% 22%));color:#fff;box-shadow:0 5px 12px #0b142326,0 1px 2px #0b14231f}
-.admin-tag-dictionary .at-art>span{font:500 clamp(1.45rem,6cqw,3rem) var(--font-display);opacity:.86}
 .admin-tag-dictionary .at-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .admin-tag-dictionary .at-fan a:is(:hover,:focus-visible) .at-art {transform:translateY(-.25rem)}
 .admin-tag-dictionary .at-fan a:focus-visible .at-art{outline:2px solid var(--tag-accent);outline-offset:2px}

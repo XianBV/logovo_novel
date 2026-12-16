@@ -10,10 +10,6 @@ function renderUiIcon(name) {
     return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=${sprite}#icon-${name}"></use></svg>`;
 }
 
-function renderNovelCoverPlaceholder({ hidden = false } = {}) {
-    return `<span class="novel-cover-placeholder"${hidden ? ' hidden' : ''}>Обложки пока нет</span>`;
-}
-
 function renderNovelProgress(novel, chapters, canEdit) {
     const translated = Math.max(Number(novel.chapter_count) || 0, chapters.length);
     const original = Math.max(0, Number(novel.original_chapter_count) || 0);
@@ -1024,9 +1020,9 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
         <button type="button" class="novel-cover-open" aria-label="Открыть обложки новеллы «${escapeHtml(novel.title)}»">
             <img src="${escapeHtml(coverUrls[0])}" alt="Обложка новеллы «${escapeHtml(novel.title)}»"
                 onerror="handleCoverError(this)" onload="handleCoverLoad(this)">
-            ${renderNovelCoverPlaceholder({ hidden: true })}
+            ${renderNovelCoverPlaceholder(novel, true)}
         </button>
-    ` : renderNovelCoverPlaceholder();
+    ` : renderNovelCoverPlaceholder(novel);
 
     const headingHtml = `
         <div class="novel-header-center" data-debug="header-container">

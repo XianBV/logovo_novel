@@ -5,10 +5,12 @@ function setupAdminSettings(root) {
         ...(owner ? [['home', 'Главная', 'site-home', true]] : []),
         ['layout', 'Новеллы', 'novel-spines', hasUserPermission('change_novel_layout')],
         ['roles', 'Роли', 'login', hasUserPermission('change_role_theme')],
+        ['login', 'Вход', 'door-open', hasUserPermission('change_login_theme')],
         ['limits', 'Лимиты', 'sliders', owner]
     ];
     const themes = { default: 'Стандартная', 'сянься': 'Сянься' };
     const themeKeys = Object.keys(themes);
+    const loginThemes = { river: 'Фонарь на реке', quiet: 'Тихий вход' };
     const layouts = { adaptive: 'Классика', fixed: 'Панорама' };
     const get = selector => root.querySelector(selector);
     const icon = renderUiIcon, h = catalogAttribute;
@@ -36,6 +38,7 @@ function setupAdminSettings(root) {
         const quantity = (n, one, many) => n + ' ' + getNounEnding(Number(n), one, many, many);
         const hints = {
             home: 'Подборки и объявление', layout: layouts[draft.layout], roles: themes[draft.roles],
+            login: loginThemes[draft.login],
             limits: !validLimits() ? 'Проверьте значения' : draft.limits &&
                 quantity(draft.limits.personal, 'личная', 'личных') + ' · ' + quantity(draft.limits.community, 'общая', 'общих')
         };
@@ -72,6 +75,21 @@ function setupAdminSettings(root) {
             </div>`;
     }
 
+    function renderLogin() {
+        return `<h2>Оформление входа</h2><p>Одна тема для всех посетителей. Примерить её можно без выхода из аккаунта.</p>
+            <div class="prefs-roles prefs-login">
+                <div class="prefs-cycle" role="group" aria-label="Оформление входа">
+                    <button type="button" data-cycle="-1" aria-label="Предыдущая тема">${icon('arrow-left')}</button>
+                    <strong aria-live="polite"></strong>
+                    <button type="button" data-cycle="1" aria-label="Следующая тема">${icon('arrow-left')}</button>
+                </div>
+                <button type="button" data-login-preview aria-label="Посмотреть анимацию входа">
+                    <span class="prefs-login-sample" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span>Посмотреть анимацию</span>
+                </button>
+            </div>`;
+    }
+
     function renderLayouts() {
         const bars = '<i></i>'.repeat(6);
         return `<h2>Страница новеллы</h2><p>Расположение обложки, описания и сведений о книге.</p>
@@ -100,15 +118,19 @@ function setupAdminSettings(root) {
     }
     function highlight(key) {
         for (const b of panel(key).querySelectorAll('[data-option]')) b.setAttribute('aria-pressed', b.dataset.option === draft[key]);
-        if (key === 'roles') {
-            get('.prefs-cycle strong').textContent = themes[draft.roles];
+        if (key === 'login') {
+            const part = panel(key);
+            part.dataset.theme = draft.login;
+            part.querySelector('.prefs-cycle strong').textContent = loginThemes[draft.login];
+        } else if (key === 'roles') {
+            panel(key).querySelector('.prefs-cycle strong').textContent = themes[draft.roles];
             for (const el of panel(key).querySelectorAll('[data-role]')) el.textContent = ROLE_THEMES[draft.roles][el.dataset.role];
         }
     }
     function render(key) {
         const part = panel(key);
-        part.innerHTML = { home: renderHome, layout: renderLayouts, roles: renderRoles, limits: renderLimits }[key]();
-        if (!parts.find(([id]) => id === key)[3]) part.querySelectorAll('input,button').forEach(el => el.disabled = true);
+        part.innerHTML = { home: renderHome, layout: renderLayouts, roles: renderRoles, login: renderLogin, limits: renderLimits }[key]();
+        if (!parts.find(([id]) => id === key)[3]) part.querySelectorAll('input,button:not([data-login-preview])').forEach(el => el.disabled = true);
         if (key === 'home') {
             get('textarea').value = draft.home.announcement;
             get('[data-length]').textContent = draft.home.announcement.length + ' / 600';
@@ -127,6 +149,7 @@ function setupAdminSettings(root) {
         return result.value;
     }
     async function read(key) {
+        if (key === 'login') return await setting('loginTheme') === 'quiet' ? 'quiet' : 'river';
         if (key === 'roles') {
             const theme = await setting('roleTheme');
             return themeKeys.includes(theme) ? theme : 'default';
@@ -164,6 +187,7 @@ function setupAdminSettings(root) {
             home: ['saveHomeEditorial', { editorial: value }],
             layout: ['setNovelDetailsLayout', { layout: value }],
             roles: ['setRoleTheme', { theme: value }],
+            login: ['setLoginTheme', { theme: value }],
             limits: ['setGlobalLimits', { personalLimit: value.personal, communityLimit: value.community }]
         }[key];
         const result = await apiPostRequest(action, data);
@@ -171,6 +195,8 @@ function setupAdminSettings(root) {
         if (key === 'layout') {
             STATE.novelDetailsLayout = value;
             document.documentElement.dataset.novelDetailsLayout = value;
+        } else if (key === 'login') {
+            STATE.loginTheme = value;
         } else if (key === 'roles') {
             STATE.currentRoleTheme = value;
             document.getElementById('admin-tab-users')?.dispatchEvent(new Event('admin-role-theme-changed'));
@@ -240,11 +266,14 @@ function setupAdminSettings(root) {
             }
             feedback = '';
             get('[data-part="' + section + '"]').focus({ preventScroll: true });
+        } else if (b.hasAttribute('data-login-preview')) {
+            return openLoginPreview(draft.login);
         } else if (b.dataset.cycle) {
-            const i = themeKeys.indexOf(draft.roles);
-            draft.roles = themeKeys[(i + Number(b.dataset.cycle) + themeKeys.length) % themeKeys.length];
+            const keys = section === 'login' ? Object.keys(loginThemes) : themeKeys;
+            const i = keys.indexOf(draft[section]);
+            draft[section] = keys[(i + Number(b.dataset.cycle) + keys.length) % keys.length];
             feedback = '';
-            highlight('roles');
+            highlight(section);
         } else if (option) {
             draft[section] = option;
             feedback = '';

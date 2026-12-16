@@ -381,8 +381,7 @@ function renderNovelCard(novel, view = STATE.viewMode, extraClass = '') {
         ${overlay ? `<div class="novel-card-overlay">${overlay}</div>` : ''}
         ${isListView ? '' : statusBadge}
         <div class="novel-cover">
-            ${novel.cover_url ? `<img src="${attribute(novel.cover_url)}" alt="" loading="lazy" onerror="handleCoverError(this)" onload="handleCoverLoad(this)">` : ''}
-            ${renderNovelCoverPlaceholder({ hidden: Boolean(novel.cover_url) })}
+            ${renderNovelCover(novel)}
             ${language ? `<span class="novel-language" title="${catalogAttribute(language)}">${languageBadge}</span>` : ''}
         </div>`;
     if (!isListView) {

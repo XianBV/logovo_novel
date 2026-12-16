@@ -584,6 +584,7 @@ button.novel-description-term:enabled:is(:hover, :focus-visible, [aria-expanded=
 }
 .novel-editor-cover-frame img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .novel-editor-cover-frame [data-cover-placeholder] { display: grid; justify-items: center; gap: .35rem; color: var(--text-secondary); font-size: .72rem; }
+.novel-editor-cover-frame [data-cover-placeholder]:has(.novel-cover-placeholder) { display: block; width: 100%; height: 100%; }
 .novel-editor-cover-frame [data-cover-placeholder] .ui-icon { width: 1.7rem; height: 1.7rem; }
 .novel-editor-cover-frame [hidden], .novel-editor-cover-preview [hidden] { display: none !important; }
 .novel-editor-cover-source { min-width: 0; border: 0; padding: 0; }

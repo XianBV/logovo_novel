@@ -268,7 +268,7 @@ function openAdminTranslationPlans(trigger, context, onSave) {
                 const id = String(novel.novel_id);
                 const cover = getAuthorWebUrl(novel.cover_url);
                 return `<button type="button" data-plan-novel="${catalogAttribute(id)}" aria-pressed="${selected?.id === id}">
-                    <span class="admin-plan-cover" aria-hidden="true">${renderUiIcon('book-open')}${cover ? `<img src="${catalogAttribute(cover)}" alt="" loading="lazy" onerror="this.hidden=true">` : ''}</span>
+                    <span class="admin-plan-cover" aria-hidden="true">${renderNovelCover(novel, cover)}</span>
                     <span><strong>${escapeHtml(novel.title)}</strong>
                     ${plans[id] ? `<small>${escapeHtml(adminPlanSummary(plans[id]))}</small>` : ''}</span>
                 </button>`;

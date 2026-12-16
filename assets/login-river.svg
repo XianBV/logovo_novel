@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" width="760" height="520">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#253456"/><stop offset=".26" stop-color="#626792"/>
+      <stop offset=".54" stop-color="#df9f9c"/><stop offset=".65" stop-color="#ffcea5"/>
+    </linearGradient>
+    <linearGradient id="water" x2=".12" y2="1">
+      <stop stop-color="#bc9aaa"/><stop offset=".28" stop-color="#827e9c"/>
+      <stop offset=".63" stop-color="#525d83"/><stop offset="1" stop-color="#192f52"/>
+    </linearGradient>
+    <radialGradient id="rose"><stop stop-color="#fff1ce" stop-opacity=".69"/><stop offset="1" stop-color="#ffba93" stop-opacity="0"/></radialGradient>
+    <linearGradient id="hills" x2="0" y2="1"><stop stop-color="#49486d"/><stop offset="1" stop-color="#a4879c"/></linearGradient>
+    <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".52" numOctaves="3" stitchTiles="stitch"/></filter>
+    <path id="leaf" d="M0 0Q15 19 7 36Q8 21 0 0Z"/>
+    <g id="willow" fill="#1b2a48">
+      <path d="M0 0C-12 46 24 94 2 164" stroke="#1b2a48" stroke-width="1.7" fill="none"/>
+      <use href="#leaf" x="-2" y="8"/><use href="#leaf" transform="translate(-1 15) rotate(43)"/>
+      <use href="#leaf" transform="translate(2 37) rotate(-15)"/><use href="#leaf" transform="translate(3 46) rotate(31)"/>
+      <use href="#leaf" transform="translate(8 71) rotate(33)"/><use href="#leaf" transform="translate(9 65) scale(1.16 1.28)"/>
+      <use href="#leaf" transform="translate(10 93) rotate(42)"/><use href="#leaf" transform="translate(10 104) rotate(9)"/>
+      <use href="#leaf" transform="translate(8 120) rotate(43) scale(.9 .95)"/>
+      <use href="#leaf" transform="translate(4 143) rotate(7) scale(.67 .95)"/>
+      <use href="#leaf" transform="translate(3 154) rotate(33) scale(.9 1.2)"/>
+    </g>
+    <g id="branches">
+      <use href="#willow" transform="translate(8 -37) scale(1 1.37)"/>
+      <use href="#willow" transform="translate(26 0) scale(-1 1.08)"/>
+      <use href="#willow" transform="translate(43 -25) scale(.9 1.34)"/>
+      <use href="#willow" transform="translate(60 9) scale(.87 .73)"/>
+      <use href="#willow" transform="translate(79 -11) scale(-.7 .99)"/>
+      <use href="#willow" transform="translate(94 -25) scale(.7 .68)"/>
+      <use href="#willow" transform="translate(115 -27) scale(.94 .61)"/>
+      <use href="#willow" transform="translate(142 -31) scale(-.8 .58)"/>
+    </g>
+    <path id="gull" d="M0 0Q5-1 9 4Q11-4 20-6Q13-3 10 7Q6 2 0 0" fill="#343857"/>
+    <path id="ripple" d="M0 0L46-1L64 0L22 1ZM25 5L56 4L76 5ZM-8 11L32 10L58 11L11 12Z"/>
+    <g id="reeds" fill="#152c49">
+      <path d="M0 0Q-4-59-27-76Q-4-66 2 0Q-1-84 17-107Q3-67 4 0Q15-61 42-74Q14-54 6 0Q27-48 54-41Q27-42 7 0Z"/>
+      <path d="M2 0L-12-74M4 0L23-84" stroke="#152c49" stroke-width="1.4"/>
+      <ellipse rx="2.6" ry="14" transform="translate(-13 -76) rotate(-12)"/><ellipse rx="2.3" ry="12" transform="translate(24 -85) rotate(12)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H760V520H0Z"/>
+  <circle cx="155" cy="209" r="143" fill="url(#rose)"/>
+  <circle cx="155" cy="209" r="39" fill="#ffe7bb"/>
+  <path fill="#ffe3cf" opacity=".52" d="M88 213L129 211L223 213L119 215ZM151 224L269 221L323 223L182 225ZM36 185L96 183L154 185Z"/>
+  <path fill="#ab8192" opacity=".6" d="M0 230Q32 213 56 240T141 264L201 251Q228 244 272 202T341 223T439 227L530 116L673 212L760 125V358H0Z"/>
+  <path fill="url(#hills)" opacity=".79" d="M0 263Q64 245 97 270Q149 288 189 261Q227 228 276 232Q325 235 369 259L534 187L760 225V349H0Z"/>
+  <path d="M0 239Q28 247 55 278Q76 305 119 308L228 325H0ZM760 175L472 210Q383 284 288 289L173 319L760 345Z" fill="#4a5277"/>
+  <path d="M0 306L127 318L272 313L170 320L316 328H0Z" fill="#efbcc1" opacity=".68"/>
+  <path fill="#343e62" d="M0 291L45 309L126 327H0ZM760 199L540 237L457 287L296 310L141 326H760Z"/>
+  <path d="M0 326H760V520H0Z" fill="url(#water)"/>
+  <ellipse cx="153" cy="332" rx="124" ry="68" fill="url(#rose)"/>
+  <g fill="#ffe2ba" opacity=".72">
+    <use href="#ripple" x="120" y="331"/><use href="#ripple" transform="translate(128 348) scale(.71 .62)"/>
+    <use href="#ripple" transform="translate(104 360) scale(1.3 .6)"/><use href="#ripple" transform="translate(142 377) scale(.45 .75)"/>
+    <use href="#ripple" transform="translate(127 389) scale(.74 .55)"/>
+  </g>
+  <g fill="#c6bac9" opacity=".52"><use href="#ripple" x="24" y="346"/><use href="#ripple" x="239" y="369"/>
+    <use href="#ripple" x="317" y="393"/><use href="#ripple" x="62" y="441"/><use href="#ripple" x="179" y="457"/>
+    <use href="#ripple" transform="translate(209 423) scale(2 1)"/><use href="#ripple" transform="translate(78 480) scale(2 .7)"/>
+  </g>
+  <use href="#gull" transform="translate(201 149) rotate(8)"/><use href="#gull" transform="translate(182 139) scale(.64)"/>
+  <use href="#gull" transform="translate(220 132) scale(.56)"/><use href="#gull" transform="translate(241 121) scale(.38)"/>
+  <use href="#branches" transform="translate(18 -12) scale(1.36 .85)" opacity=".38"/>
+  <use href="#branches"/><use href="#branches" transform="translate(760 0) scale(-1.65 1.5)"/>
+  <path d="M0 418Q50 450 53 466L132 483L72 486L241 520H0Z" fill="#192e4e"/>
+  <use href="#reeds" x="13" y="468"/><use href="#reeds" transform="translate(39 476) scale(.68)"/>
+  <use href="#reeds" transform="translate(71 482) scale(.39)"/><use href="#reeds" transform="translate(235 532) scale(-.63 .82)"/>
+  <path d="M760 369L637 381L689 412L513 450L583 464L360 520H760Z" fill="#172945"/>
+  <rect width="760" height="520" filter="url(#grain)" opacity=".1"/>
+</svg>

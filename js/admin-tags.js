@@ -318,23 +318,13 @@ function setupAdminTagDictionary(root) {
         const id = work.access_type !== 'public' && work.slug ? work.slug : work.novel_id;
         return '?page=novel-details&amp;id=' + encodeURIComponent(id);
     }
-    function cover(work, i) {
+    function cover(work) {
         let src = '';
         try {
             const url = new URL(work.cover_url, location.origin);
             if (work.cover_url && ['http:', 'https:'].includes(url.protocol)) src = url.href;
         } catch {}
-        const initial = Array.from(work.title.trim())[0] || '';
-        return (
-            '<span class="at-art" aria-hidden="true" style="--tone:' +
-            (((Number(work.novel_id) || i) * 61) % 360) +
-            '">' +
-            '<span>' +
-            h(initial) +
-            '</span>' +
-            (src ? '<img loading="lazy" decoding="async" alt="" src="' + h(src) + '">' : '') +
-            '</span>'
-        );
+        return '<span class="at-art" aria-hidden="true">' + renderNovelCover(work, src) + '</span>';
     }
     function gallery(t, data) {
         const area = query('.at-gallery');
@@ -362,7 +352,7 @@ function setupAdminTagDictionary(root) {
             icon('link') +
             'Карта связей</a>';
         area.innerHTML = `<div class="at-gallery-head"><h3>Новеллы с тегом · ${total(t)}</h3><div>${controls}${map}</div></div>
-            ${grid ? '<div class="at-wall">' + works.map((w, i) => '<a href="' + ref(w) + '">' + cover(w, i) + '<span>' + h(w.title) + '</span></a>').join('') + '</div>' : '<div class="at-fan" role="group" aria-label="Обложки новелл"></div>'}
+            ${grid ? '<div class="at-wall">' + works.map(w => '<a href="' + ref(w) + '">' + cover(w) + '<span>' + h(w.title) + '</span></a>').join('') + '</div>' : '<div class="at-fan" role="group" aria-label="Обложки новелл"></div>'}
             <div class="at-caption" aria-live="polite"></div>
             ${
                 pairs.length
@@ -423,7 +413,7 @@ function setupAdminTagDictionary(root) {
                 item.dataset.title = work.title;
                 item.onclick = onWorkClick;
                 item.href = ref(work).replace('&amp;', '&');
-                item.innerHTML = cover(work, i);
+                item.innerHTML = cover(work);
                 fan.append(item);
             }
             item.dataset.slot = slot;
@@ -533,13 +523,6 @@ function setupAdminTagDictionary(root) {
         ignoreClickUntil = performance.now() + 300;
         move(dx < 0 ? 1 : -1);
     });
-    root.addEventListener(
-        'error',
-        (e) => {
-            if (e.target.matches?.('.at-art img')) e.target.remove();
-        },
-        true
-    );
     function onWorkClick(e) {
         if (e.detail && performance.now() < ignoreClickUntil) {
             e.preventDefault();

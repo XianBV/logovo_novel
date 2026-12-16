@@ -21,17 +21,42 @@ function novelBindingColor(novel) {
     return `hsl(${((hue ?? 216) + shift + 360) % 360} ${hue == null ? 11 : saturation}% ${lightness}%)`;
 }
 
-// Размер букв задаётся в долях ширины самой обложки. Учитываем широкие
-// иероглифы и длинные слова, а переносы и баланс строк оставляем браузеру.
+// Ширина букв Binding Ink в сотых долях кегля, от А до я.
+const bindingAdvances = [
+    91,78,84,67,93,71,121,71,98,98,90,90,114,94,90,92,81,82,99,88,105,91,101,85,120,124,94,103,73,81,116,78,
+    52,51,48,43,53,45,77,45,54,54,50,53,71,54,49,52,53,46,79,51,76,52,59,49,76,84,62,66,47,47,73,49
+];
+
 function novelBindingTitle(title) {
     const chars = Array.from(String(title || '').trim().replace(/\s+/gu, ' '));
     const value = chars.length > 160 ? chars.slice(0, 158).join('') + '…' : chars.join('');
-    const units = Array.from(value).reduce((sum, ch) => sum + (
-        /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(ch) ? 1 :
-        /[\s.,:;!']/u.test(ch) ? .29 : /[ШЩЮЖМW]/u.test(ch) ? .93 : .56
-    ), 0);
-    const size = Math.min(15, Math.sqrt(3000 / Math.max(1, units))).toFixed(2);
-    return { value, size };
+    const words = value.replaceAll('ё', 'е').replaceAll('Ё', 'Е').split(' ').map(word =>
+        Array.from(word).reduce((width, ch) => width + (bindingAdvances[ch.charCodeAt(0) - 1040]
+            ?? (/[.,:;!']/u.test(ch) ? 34 : ch.charCodeAt(0) < 128 ? 67 : 105)), 0) / 100);
+    // Сначала стараемся вместить каждое слово целиком. Для сплошного
+    // текста без пробелов оставляем возможность переноса внутри слова.
+    const longest = Math.max(...words);
+    const total = words.reduce((sum, w) => sum + w + .33, 0);
+    let size = Math.min(14, Math.sqrt(2200 / total), Math.max(6, 59 / longest));
+    // Равные по длине заголовки занимают разное число строк из-за пробелов.
+    while (size > 3) {
+        const capacity = 60 / size;
+        let lines = 1, used = 0;
+        for (const word of words) {
+            if (used && used + .33 + word > capacity) {
+                lines++;
+                used = 0;
+            }
+            used += (used ? .33 : 0) + word;
+            while (used > capacity) {
+                used -= capacity;
+                lines++;
+            }
+        }
+        if (lines * size * 1.58 <= 76) break;
+        size *= .94;
+    }
+    return { value, size: size.toFixed(2) };
 }
 
 function renderNovelCoverPlaceholder(novel, hidden = false) {

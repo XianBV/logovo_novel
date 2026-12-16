@@ -644,12 +644,17 @@ body:has(#admin-tab-branding:not([hidden]) [data-brand-workbench]:not([hidden]))
 }
 #main-header .header-actions #user-info { margin-inline-start: var(--header-avatar-gap); }
 #main-header .header-actions #profile-btn { width: var(--header-avatar-box); min-width: var(--header-avatar-box); }
+#main-header .header-actions #login-btn {
+    width: var(--header-avatar-box); min-width: var(--header-avatar-box);
+    height: var(--header-avatar-box);
+}
 #main-header:not(.is-admin-workspace) #admin-btn .ui-icon { fill: none; }
  @media (max-width: 640px) {
     #main-header .header-actions { --header-action-box: 30px; --header-avatar-box: 32px; --header-avatar-gap: 5px; }
 }
  @media (max-width: 390px) {
     #main-header .header-actions { --header-action-box: 29px; --header-avatar-box: 31px; --header-avatar-gap: 4px; }
+    #main-header .header-actions #login-btn .ui-icon { width: 1.1rem; height: 1.1rem; }
 }
 
 /* Use a near-white blue for utility glyphs, not the account avatar. */

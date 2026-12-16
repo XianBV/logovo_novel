@@ -80,8 +80,7 @@
     width:100%;padding:0;font-weight:600;font-size:.88rem;background:none}
 .site-prefs .prefs-cover {position:relative;display:block;aspect-ratio:5/7;width:100%;height:auto;overflow:hidden;
     border-radius:.25rem .5rem .5rem .25rem;background:var(--admin-surface);color:var(--admin-muted)}
-.site-prefs .prefs-cover img,.site-prefs .prefs-cover .novel-cover-placeholder {display:block;width:100%;height:100%;object-fit:cover}
-.site-prefs .prefs-cover .novel-cover-placeholder {display:grid;place-items:center;padding:0}
+.site-prefs .prefs-cover img {display:block;width:100%;height:100%;object-fit:cover}
 .site-prefs .prefs-cover .ui-icon {width:28%;height:auto;aspect-ratio:1;opacity:.55}
 .site-prefs .picked .prefs-cover {outline:2px solid var(--admin-accent);outline-offset:2px}
 .pick-open b {position:absolute;right:.42rem;top:.42rem;color:var(--bg-primary);background:var(--admin-accent);border-radius:50%;
@@ -141,6 +140,25 @@
 .prefs-cycle,.prefs-pair {display:grid;align-items:center;gap:1rem}
 .prefs-cycle {grid-template-columns:auto 1fr auto;text-align:center;color:var(--admin-accent);background:var(--admin-surface);border-radius:.6rem;margin-bottom:.55rem}
 .prefs-cycle button {min-width:44px}
+.site-prefs [data-login-preview] {
+    display:flex;flex-direction:column;width:100%;padding:1.1rem .4rem;gap:.8rem;color:var(--admin-accent)
+}
+.prefs-login-sample {
+    position:relative;width:min(100%,21rem);aspect-ratio:1.65;display:flex;flex-direction:column;
+    align-items:flex-end;justify-content:center;gap:8%;padding-right:6%;
+    background:var(--admin-surface);border:1px solid var(--admin-edge);border-radius:.65rem;overflow:hidden
+}
+.prefs-login-sample::before {
+    content:"";position:absolute;inset:0 63% 0 0;background:url("../assets/login-river.svg") left center/cover no-repeat
+}
+.prefs-login-sample::after {
+    content:"";position:absolute;top:66%;left:8%;width:20%;aspect-ratio:1.6;background:url("../assets/login-boat.svg") center/contain no-repeat
+}
+.prefs-login-sample i {width:55%;height:12%;border:1px solid var(--admin-edge);border-radius:.3rem}
+.prefs-login-sample i:last-child {background:var(--admin-ink);border:none}
+[data-theme="quiet"] .prefs-login-sample {width:min(100%,13rem);aspect-ratio:1.02;align-items:center;padding:0}
+[data-theme="quiet"] .prefs-login-sample i {width:77%}
+[data-theme="quiet"] .prefs-login-sample::before,[data-theme="quiet"] .prefs-login-sample::after {display:none}
 .prefs-pair {grid-template-columns:minmax(7rem,38%) 1.1rem minmax(0,1fr);padding:.68rem .55rem;border-bottom:1px solid var(--admin-edge);min-height:3.4rem;color:var(--admin-muted)}
 .prefs-pair .ui-icon,.prefs-cycle [data-cycle="1"] .ui-icon {transform:rotate(180deg)}
 .prefs-pair strong {font-weight:500}
@@ -194,7 +212,7 @@ body:has(#admin-tab-settings.site-prefs:not([hidden])) .footer {display:none}
 }
 @container prefs (max-width:46rem) {
     .site-prefs .prefs-grid {grid-template-columns:minmax(0,1fr);gap:1.25rem;padding-top:0;align-content:start}
-    .site-prefs nav {border:none;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.2rem}
+    .site-prefs nav {border:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.2rem}
     .site-prefs nav button {margin:0;padding:.6rem .3rem;gap:.4rem;font-size:.9rem;justify-content:center;align-items:center}
     .site-prefs nav button small {display:none}
     .site-prefs .prefs-work {padding:0}

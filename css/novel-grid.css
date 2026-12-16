@@ -58,6 +58,12 @@
     transform: scale(1.02);
 }
 
+@font-face {
+    font-family: "Binding Ink";
+    src: url("../assets/binding-ink.woff") format("woff");
+    font-display: swap;
+}
+
 .novel-cover-placeholder {
     display: block;
     position: relative;
@@ -68,7 +74,7 @@
     overflow: hidden;
     background:
         linear-gradient(90deg, #10152440, #fff3 1.6%, transparent 4%, #0b112532 7.2%, #fff2 8%, transparent 10%),
-        repeating-linear-gradient(0deg, #fbe9d310 0 .55px, transparent .55px 1.8px),
+        repeating-linear-gradient(0deg, #fbe9d309 0 .55px, transparent .55px 1.8px),
         linear-gradient(125deg, #fff1, #1412201f), var(--binding-color);
 }
 .novel-cover-placeholder::before {
@@ -85,7 +91,7 @@
     position: absolute;
     inset: 14% 10% 15% 19%;
     display: grid;
-    grid-template-rows: minmax(0, 1fr) 11%;
+    grid-template-rows: minmax(0, 1fr) 14%;
     justify-items: center;
     align-items: center;
     padding: 5% 4%;
@@ -95,12 +101,10 @@
     outline-offset: -2cqi;
 }
 .novel-cover-placeholder .binding-title {
-    max-height: 100%;
     max-width: 100%;
     min-width: 0;
-    overflow: hidden;
     color: #252536;
-    font: 600 var(--binding-size)/1.05 Caveat, 'Segoe Print', var(--font-display);
+    font: 400 var(--binding-size)/1.58 "Binding Ink", Caveat, var(--font-display);
     text-align: center;
     text-wrap: balance;
     overflow-wrap: anywhere;
@@ -109,21 +113,9 @@
     text-transform: none;
 }
 .novel-cover-placeholder .binding-seal {
-    width: 5.2cqi;
-    aspect-ratio: 3 / 4;
-    background: #ac4233;
-    outline: .4cqi solid #f8ecd7;
-    outline-offset: -.9cqi;
-    transform: rotate(-3deg);
-}
-.novel-cover-placeholder .binding-seal::before {
-    content: "";
-    display: block;
-    width: 45%;
-    height: 70%;
-    margin: auto;
-    background: #f8ecd7;
-    clip-path: polygon(0 0,100% 0,100% 100%,50% 76%,0 100%,0 0,18% 0,18% 79%,50% 59%,82% 79%,82% 0);
+    width: 10cqi;
+    aspect-ratio: 1;
+    background: url("../assets/branding/binding-moth.svg") center / contain no-repeat;
 }
 @container (max-width: 68px) {
     .novel-cover-placeholder .binding-label { outline: none; }
@@ -131,7 +123,7 @@
 
 .novel-cover-placeholder[hidden],
 img[hidden]:has(+ .novel-cover-placeholder) {
-    display: none;
+    display: none !important;
 }
 
 :is(.novel-cover-float, .fixed-mobile-overview-cover) > .novel-cover-placeholder {

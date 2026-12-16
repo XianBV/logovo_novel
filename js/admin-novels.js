@@ -15,7 +15,7 @@ function adminNovelRegistryRow(item, expanded) {
     const title = item.title || 'Без названия';
     const access = ADMIN_NOVEL_VISIBILITY[item.access_type];
     const cover = /^https?:\/\//i.test(item.cover_url || '')
-        ? `<img src="${catalogAttribute(item.cover_url)}" alt="" width="40" height="60" loading="lazy">` : '';
+        ? item.cover_url : '';
     const creator = item.creator?.username || 'Не указан';
     const authorList = item.author_links?.length ? item.author_links : (item.authors || []).map(name=>({name}));
     const authors = authorList.filter(author=>author?.name).map(author=>
@@ -39,7 +39,7 @@ function adminNovelRegistryRow(item, expanded) {
         chapterTitle === `Глава ${chapter?.number}` ? '' : chapterTitle].filter(Boolean).join(' · ');
     const publication = item.published_count === null ? 'Нет доступа к главам'
         : !lastDate ? 'Главы ещё не выходили' : chapterLabel || 'Без названия';
-    const coverContent = renderUiIcon('book') + cover;
+    const coverContent = renderNovelCover(item, cover);
     return `<li class="admin-novel-item" data-novel-item="${escapedId}">
         <div class="admin-novel-row" data-novel-row="${escapedId}"${expanded ? ' data-expanded' : ''}>
             <button type="button" class="admin-novel-expand" data-novel-expand="${escapedId}"

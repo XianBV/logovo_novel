@@ -59,26 +59,27 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261215-header-lens">
+    <link rel="stylesheet" href="style.css?v=20261216-profile-role-2">
     <link rel="stylesheet" href="css/chapter-manager.css?v=art-manager-20261215">
     <link rel="stylesheet" href="css/reader.css?v=reader-spacing-20261215">
     <link rel="stylesheet" href="css/admin-workspace.css?v=20261213-footer">
     <link rel="stylesheet" href="css/admin-users.css?v=20261213-personal">
     <link rel="stylesheet" href="css/admin-authors.css?v=20261211-author-ink-blue-works">
     <link rel="stylesheet" href="css/admin-novels.css?v=20261211-novels-reset-icon">
-    <link rel="stylesheet" href="css/admin-tags.css?v=20261212-space">
+    <link rel="stylesheet" href="css/admin-tags.css?v=20261216-binding">
     <link rel="stylesheet" href="css/admin-trash.css?v=20261213-footer">
     <link rel="stylesheet" href="css/admin-submissions.css?v=20261211-submission-number">
-    <link rel="stylesheet" href="css/novel-grid.css?v=20261215-novel-rows">
-    <link rel="stylesheet" href="css/admin-settings.css?v=20261214-map">
+    <link rel="stylesheet" href="css/novel-grid.css?v=20261216-moth">
+    <link rel="stylesheet" href="css/admin-settings.css?v=20261216-login">
+    <link rel="stylesheet" href="css/login.css?v=20261216-river">
     <link rel="stylesheet" href="css/home.css?v=20261215-compact-mobile">
-    <link rel="stylesheet" href="css/profile-library.css?v=20261215-shelf-search-left">
+    <link rel="stylesheet" href="css/profile-library.css?v=20261216-binding">
     <link rel="stylesheet" href="css/profile-projects.css?v=20261213-projects">
     <link rel="stylesheet" href="css/profile-requests.css?v=20261215-proposal-types">
     <link rel="stylesheet" href="vendor/quill-2.0.3.css">
-    <link rel="stylesheet" href="css/novel-editor.css?v=20261214-phrase-click">
+    <link rel="stylesheet" href="css/novel-editor.css?v=20261216-binding">
     <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261209-no-novel-rule">
-    <link rel="stylesheet" href="css/header-branding.css?v=20261215-header-lens">
+    <link rel="stylesheet" href="css/header-branding.css?v=20261216-guest-avatar-all">
     <link rel="stylesheet" href="css/site-search.css?v=20261215-search-refine">
     <script type="module">
         import * as description from './js/novel-description.js?v=20261214-phrase-notes';
@@ -430,7 +431,7 @@
                     </div>
                 </div>
             </template>
-            <script src="js/novel-editor.js?v=20261215-novel-publication"></script>
+            <script src="js/novel-editor.js?v=20261216-cover-choice"></script>
             <script>
                 if (document.documentElement.hasAttribute('data-admin-boot')) {
                     document.getElementById('page-content-container').append(
@@ -472,9 +473,10 @@
         </div>
     </dialog>
 
-    <div id="auth-modal" class="modal" style="display: none;" role="dialog" aria-modal="true">
-        <div class="modal-content auth-form-container">
-            <button class="close-btn" onclick="hideModal('auth-modal')" aria-label="Закрыть">×</button>
+    <div id="auth-modal" class="modal" role="dialog" aria-modal="true" aria-label="Вход в библиотеку" aria-hidden="true">
+        <div class="modal-content auth-form-container login-window" data-theme="river">
+            <button type="button" class="login-close" onclick="hideModal('auth-modal')" aria-label="Закрыть"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#icon-close"></use></svg></button>
+            <div class="login-sheet">
 
             <!-- ФОРМА ВХОДА/РЕГИСТРАЦИИ -->
             <div id="auth-container">
@@ -486,32 +488,35 @@
                     autocomplete="on"
                     onsubmit="handleEmailLogin(); return false;"
                 >
+                    <label for="auth-email">Электронная почта</label>
                     <input
                         type="email"
                         id="auth-email"
                         name="username"
                         class="form-input"
-                        placeholder="Email"
+                        placeholder="name@example.com"
                         autocomplete="section-login username"
                         inputmode="email"
                         required
                     >
 
+                    <div class="login-password"><label for="auth-password">Пароль</label>
+                        <a href="#" onclick="showAccountHelp('forgot', document.getElementById('auth-email').value.trim()); return false;">Забыли пароль?</a>
+                    </div>
                     <input
                         type="password"
                         id="auth-password"
                         name="current-password"
                         class="form-input"
-                        placeholder="Пароль"
                         autocomplete="section-login current-password"
                         required
                     >
 
+                    <div class="login-error" role="alert"></div>
                     <button type="submit" class="btn btn-primary">
                         Войти
                     </button>
                 </form>
-                <p class="auth-hint"><a href="#" onclick="showAccountHelp('forgot'); return false;">Забыли пароль?</a></p>
                 <div class="auth-divider">или</div>
                 <div class="auth-method" id="telegram-login-slot">
                     <div class="telegram-widget-container" id="telegram-widget-placeholder">
@@ -529,29 +534,31 @@
                     autocomplete="on"
                     onsubmit="handleRegistration(); return false;"
                 >
+                    <label for="reg-username">Имя пользователя</label>
                     <input
                         type="text"
                         id="reg-username"
                         name="registration_nickname"
                         class="form-input"
-                        placeholder="Имя пользователя"
                         autocomplete="section-register nickname"
                         autocapitalize="off"
                         spellcheck="false"
                         required
                     >
 
+                    <label for="reg-email">Электронная почта</label>
                     <input
                         type="email"
                         id="reg-email"
                         name="registration_email"
                         class="form-input"
-                        placeholder="Email"
+                        placeholder="name@example.com"
                         autocomplete="section-register email"
                         inputmode="email"
                         required
                     >
 
+                    <label for="reg-password">Пароль</label>
                     <input
                         type="password"
                         id="reg-password"
@@ -562,10 +569,12 @@
                         minlength="8"
                         maxlength="128"
                         pattern="[!-~]{8,128}"
-                        title="Латинские буквы, цифры и стандартные знаки, без пробелов. Регистр важен."
+                        aria-describedby="login-password-help"
                         required
                     >
 
+                    <small id="login-password-help">Латинские буквы, цифры и знаки без пробелов.</small>
+                    <div class="login-error" role="alert"></div>
                     <button type="submit" class="btn btn-primary" disabled>
                         Зарегистрироваться
                     </button>
@@ -576,6 +585,7 @@
                 <p class="auth-hint">Уже есть аккаунт? <a href="#" onclick="showLogin(); return false;">Войти</a></p>
             </div>
             <div id="account-help-container" style="display: none;"></div>
+            </div>
         </div>
     </div>
 
@@ -964,45 +974,47 @@
     <script src="js/api.js?v=catalog-server-1-publication"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261216-session-display"></script>
+    <script src="js/ui.js?v=20261216-login"></script>
     <script src="js/theme.js?v=20261202theme"></script>
 
     <!-- Страницы и предметные области -->
     <script src="js/navigation.js?v=20261215-search-refine"></script>
-    <script src="js/catalog.js?v=20261215-catalog-edge"></script>
-    <script src="js/site-search.js?v=20261215-search-refine"></script>
-    <script src="js/home.js?v=20261213-picks"></script>
+    <script src="js/novel-cover.js?v=20261216-binding"></script>
+    <script src="js/catalog.js?v=20261216-binding"></script>
+    <script src="js/site-search.js?v=20261216-binding"></script>
+    <script src="js/home.js?v=20261216-binding"></script>
     <script src="js/glossary-requests.js?v=20261209-catalog-entry"></script>
-    <script src="js/novels.js?v=20261215-novel-publication"></script>
+    <script src="js/novels.js?v=20261216-binding"></script>
     <script src="js/novel-gallery.js?v=20261214-inline-glossary"></script>
     <script src="js/reader.js?v=reader-spacing-20261215"></script>
     <script src="js/chapters.js?v=20261215-publication-hold"></script>
     <script src="js/chapter-manager.js?v=20261215-publication-hold"></script>
-    <script src="js/profile-projects.js?v=20261215-novel-publication"></script>
+    <script src="js/profile-projects.js?v=20261216-binding"></script>
     <script src="js/profile-requests.js?v=20261215-novel-publication"></script>
-    <script src="js/profile.js?v=20261215-request-icon"></script>
+    <script src="js/profile.js?v=20261216-profile-hints"></script>
     <script src="js/notifications.js?v=20261213-shelves"></script>
-    <script src="js/auth.js?v=20261030b"></script>
+    <script src="js/login-presentation.js?v=20261216-river"></script>
+    <script src="js/auth.js?v=20261216-river"></script>
     <script src="js/account-email.js?v=20261028e"></script>
     <script src="js/account-links.js?v=20261105a"></script>
     <script src="js/telegram-login.js?v=20261105a"></script>
-    <script src="js/authors.js?v=20261211-author-romanization"></script>
+    <script src="js/authors.js?v=20261216-binding"></script>
     <script src="js/author-editor.js?v=20261211-author-alternative-names"></script>
     <script src="js/translation-calendar-controls.js?v=20261206range"></script>
-    <script src="js/admin-translation-plans.js?v=20261118deadlines"></script>
+    <script src="js/admin-translation-plans.js?v=20261216-binding"></script>
     <script src="js/admin-overview.js?v=20261214-map"></script>
     <script src="js/admin-supabase-usage.js?v=20261211-statistics-resources"></script>
     <script src="js/header-branding.js?v=20261210-lit-windows"></script>
     <script src="js/admin-submissions.js?v=20261215-novel-publication"></script>
-    <script src="js/admin-novels.js?v=20261211-novels-reset-icon"></script>
+    <script src="js/admin-novels.js?v=20261216-binding"></script>
     <script src="js/admin-library-statistics.js?v=20261211-library-gestures"></script>
     <script src="js/admin-author-trash.js?v=20261212-days"></script>
-    <script src="js/admin-trash.js?v=20261213-chapters"></script>
+    <script src="js/admin-trash.js?v=20261216-binding"></script>
     <script src="js/admin-authors.js?v=20261211-author-count-left"></script>
-    <script src="js/admin-tags.js?v=20261212-scroll"></script>
+    <script src="js/admin-tags.js?v=20261216-binding"></script>
     <script src="js/admin-tag-constellation.js?v=20261211-tag-label-fit"></script>
-    <script src="js/admin-picks.js?v=20261214-map"></script>
-    <script src="js/admin-settings.js?v=20261213-picks"></script>
+    <script src="js/admin-picks.js?v=20261216-binding"></script>
+    <script src="js/admin-settings.js?v=20261216-login"></script>
     <script src="js/admin.js?v=20261215-novel-publication"></script>
     <script src="js/admin-users.js?v=20261215-novel-publication"></script>
 
@@ -1010,7 +1022,7 @@
     <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261215-no-header-hints"></script>
+    <script src="script.js?v=20261216-login"></script>
 
 </body>
 </html>

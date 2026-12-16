@@ -26,6 +26,7 @@ function formatDateShort(dateString) {
 function showModal(modalId, options = {}) {
     const modal = document.getElementById(modalId);
     if (modal) {
+        if (modalId === 'auth-modal') window.loginPresentation?.open(modal);
         modal.classList.add('show', 'visible');
         modal.setAttribute('aria-hidden', 'false');
         document.body.style.overflow = 'hidden';
@@ -44,6 +45,7 @@ function hideModal(modalId) {
         modal.classList.remove('show', 'visible');
         modal.setAttribute('aria-hidden', 'true');
         document.body.style.overflow = '';
+        if (modalId === 'auth-modal') window.loginPresentation?.close();
     }
 }
 

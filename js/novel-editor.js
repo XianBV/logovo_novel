@@ -164,7 +164,7 @@ async function renderNovelFormPage(novelId = null) {
         setupNovelForm();
         void setupNovelEditorDescription(container);
         setupNovelEditorTags(container);
-        setupNovelEditorCover();
+        setupNovelEditorCover(isEdit);
         if (canChoosePersonal) setupNovelEditorPersonalChoice();
         if (isEdit && canChangeVisibility) setupNovelEditorVisibility(container, novel);
         setupAuthorAutocomplete();
@@ -981,7 +981,7 @@ function renderNovelEditorCover(novel) {
             <div class="novel-editor-cover-preview">
                 <div class="novel-editor-cover-frame">
                     <img id="cover-preview-image" alt="Предпросмотр обложки" hidden>
-                    <div data-cover-placeholder>${renderUiIcon('image')}<span>Без обложки</span></div>
+                    <div data-cover-placeholder></div>
                 </div>
                 <button type="button" class="btn btn-ghost btn-sm" id="reset-cover-choice" aria-label="Сбросить выбор обложки" hidden>Сбросить</button>
             </div>
@@ -1248,7 +1248,7 @@ function clearNovelEditorError(error) {
     error.remove();
 }
 
-function setupNovelEditorCover() {
+function setupNovelEditorCover(isEdit) {
     const url = document.getElementById('cover-url');
     const file = document.getElementById('cover-file');
     const form = url.form;
@@ -1259,6 +1259,21 @@ function setupNovelEditorCover() {
     const initialUrl = url.value;
     let previewTimer;
     let objectUrl;
+
+    const emptyCover = `${renderUiIcon('image')}<span>Без обложки</span>`;
+    if (isEdit) {
+        const fields = ['title', 'era', 'perspective', 'orientation'];
+        function refreshBinding() {
+            const novel = Object.fromEntries(fields.map(name => [name, form.elements.namedItem(name)?.value || '']));
+            placeholder.innerHTML = novel.title.trim() ? renderNovelCoverPlaceholder(novel) : emptyCover;
+        }
+        for (const name of fields) {
+            form.elements.namedItem(name)?.addEventListener(name === 'title' ? 'input' : 'change', refreshBinding);
+        }
+        refreshBinding();
+    } else {
+        placeholder.innerHTML = emptyCover;
+    }
 
     function refreshPreview() {
         clearTimeout(previewTimer);

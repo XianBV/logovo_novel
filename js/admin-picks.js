@@ -55,7 +55,7 @@ function setupHomePicks(root, catalog, draft, saved, group, changed) {
     const browse = () => view === 'fit' || view === 'all';
     const visibleIds = () => list.slice(page*pageSize,(page+1)*pageSize);
     const suggest = () => catalog.order[group].find(id => !current().plan.includes(id));
-    const cover = b => `<span class="prefs-cover novel-cover">${homeCover(b, true)}</span>`;
+    const cover = b => `<span class="prefs-cover novel-cover">${renderNovelCover(b)}</span>`;
     const focus = el => el?.focus({preventScroll:true});
     function reveal(el) {
         if (!el) return;

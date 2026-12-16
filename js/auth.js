@@ -69,62 +69,59 @@ function showRegistration() {
     }
 }
 
-/**
- * Вход по email и паролю
- */
-async function handleEmailLogin() {
+let authRequestPending = false;
+
+function authFailure(message, form = 'login-form') {
+    if (!window.loginPresentation?.error(form, message)) showToast(message, 'error');
+}
+
+function handleEmailLogin() {
     const email = document.getElementById('auth-email').value.trim();
     const password = document.getElementById('auth-password').value;
-    
-    if (!email || !password) {
-        showToast('Заполните все поля', 'warning');
-        return;
-    }
-    
+    if (!email || !password) return authFailure('Заполните все поля');
+    return authenticateUser('loginWithEmail', { email, password });
+}
+
+async function authenticateUser(action, credentials) {
+    if (authRequestPending) return false;
+    const telegram = action === 'authenticateTelegram';
+    authRequestPending = true;
+    let endWait;
+    let signedIn = false;
     try {
-        showLoading(true, { title: 'Вход...' });
-        
-        // ✅ ВОЗВРАЩАЕМ apiRequest и ПРАВИЛЬНОЕ НАЗВАНИЕ 'loginWithEmail'
-        const response = await apiPostRequest('loginWithEmail', {
-            email: email,
-            password: password
-        });
-        
-        // ВАЖНО: Проверяем, что сервер вернул успешный ответ и объект пользователя
-        if (response && response.success && response.user) {
-            
-            // ✅ ИСПОЛЬЗУЕМ ПРАВИЛЬНЫЙ КЛЮЧ 'session_token'
-            localStorage.setItem('session_token', response.session_token);
-            localStorage.setItem('currentUser', JSON.stringify(response.user));
-            
-            // ✨ Сохраняем и новые данные, как вы хотели
-            localStorage.setItem('userRole', response.user.role);
-            localStorage.setItem('userFeatures', JSON.stringify(response.user.features || []));
-
-            STATE.currentUser = response.user;
-            
-            updateUserDisplay();
-            hideModal('auth-modal');
-            showToast('Добро пожаловать, ' + response.user.username + '!', 'success');
-
-            // Перезагрузка для чистого обновления состояния
-            setTimeout(() => {
-                window.location.reload();
-            }, 500);
-
-        } else if (response?.code === 'EMAIL_CONFIRMATION_REQUIRED') {
-            showAccountHelp('resend', email);
-        } else {
-            // Обрабатываем ошибку, которую вернул сервер (например, "Неверный пароль")
-            showToast('Ошибка: ' + (response.error || 'Неверный email или пароль'), 'error');
+        endWait = window.loginPresentation?.wait(telegram ? 'telegram' : 'login');
+        const response = await apiPostRequest(action, credentials);
+        if (!response?.success || !response.user || !response.session_token) {
+            if (!telegram && response?.code === 'EMAIL_CONFIRMATION_REQUIRED') {
+                endWait?.();
+                endWait = null;
+                showAccountHelp('resend', credentials.email);
+            } else {
+                authFailure(response?.error || (telegram ? 'Не удалось войти через Telegram.' : 'Неверная почта или пароль.'));
+            }
+            return false;
         }
-        
-    } catch (error) {
-        console.error('Ошибка входа:', error);
-        // Эта ошибка сработает, если сам запрос apiRequest упадет (например, таймаут)
-        showToast('Сетевая ошибка или ошибка сервера', 'error');
+        const { user } = response;
+        localStorage.setItem('session_token', response.session_token);
+        localStorage.setItem('currentUser', JSON.stringify(user));
+        localStorage.setItem('userRole', user.role);
+        localStorage.setItem('userFeatures', JSON.stringify(user.features || []));
+        STATE.currentUser = user;
+        signedIn = true;
+        // Обновляем весь сеанс, включая разрешения и персональные данные каталога.
+        setTimeout(() => window.location.reload(), 0);
+        window.loginPresentation?.beforeReload();
+        updateUserDisplay();
+        return true;
+    } catch {
+        if (signedIn) return true;
+        authFailure('Не удалось войти. Проверьте соединение и попробуйте снова.');
+        return false;
     } finally {
-        showLoading(false);
+        if (!signedIn) {
+            authRequestPending = false;
+            endWait?.();
+        }
     }
 }
 
@@ -150,8 +147,11 @@ async function handleRegistration() {
         return;
     }
     
+    if (authRequestPending) return;
+    authRequestPending = true;
+    let endWait;
     try {
-        showLoading(true, { title: 'Регистрация...' });
+        endWait = window.loginPresentation?.wait('register');
         
         const response = await apiPostRequest('registerWithEmail', {
             username: username,
@@ -160,6 +160,8 @@ async function handleRegistration() {
         });
         
         if (response.success) {
+            endWait?.();
+            endWait = null;
             if (response.verification_required) {
                 document.getElementById('reg-password').value = '';
                 if (response.retry_after) rememberAccountEmailCooldown(email, 'resend', response.retry_after);
@@ -180,14 +182,13 @@ async function handleRegistration() {
             // Сразу переводим курсор в пароль
             document.getElementById('auth-password').focus();
         } else {
-            showToast('Ошибка: ' + response.error, 'error');
+            authFailure(response.error || 'Не удалось зарегистрироваться.', 'registration-form');
         }
-        
-    } catch (error) {
-        console.error('Ошибка регистрации:', error);
-        showToast('Не удалось зарегистрироваться', 'error');
+    } catch {
+        authFailure('Не удалось зарегистрироваться.', 'registration-form');
     } finally {
-        showLoading(false);
+        authRequestPending = false;
+        endWait?.();
     }
 }
 
@@ -222,46 +223,4 @@ async function handleLogout() {
     }, 500);
 }
 
-/**
- * ✅ НОВАЯ ФУНКЦИЯ
- * Вызывается автоматически виджетом Telegram после успешной авторизации.
- * Разместите эту функцию в глобальной области видимости (не внутри других функций).
- */
-window.onTelegramAuth = async function(credentials) {
-    showLoading(true, { title: 'Вход через Telegram...' });
-
-    try {
-        // Сервер проверяет подписанный ID token и одноразовое подтверждение браузера.
-        const response = await apiPostRequest('authenticateTelegram', credentials);
-
-        if (response && response.success && response.user) {
-            // Эта та же логика, что и в handleEmailLogin
-            
-            localStorage.setItem('session_token', response.session_token);
-            localStorage.setItem('currentUser', JSON.stringify(response.user));
-            localStorage.setItem('userRole', response.user.role);
-            localStorage.setItem('userFeatures', JSON.stringify(response.user.features || []));
-
-            STATE.currentUser = response.user;
-            
-            updateUserDisplay();
-            hideModal('auth-modal'); // Закрываем модальное окно
-            showToast('Добро пожаловать, ' + response.user.username + '!', 'success');
-
-            // Перезагрузка страницы для чистого обновления состояния
-            setTimeout(() => {
-                window.location.reload();
-            }, 500);
-            return true;
-
-        } else {
-            // Сервер отклонил подпись или подтверждение входа.
-            throw new Error(response.error || 'Не удалось войти. Сервер отклонил данные.');
-        }
-    } catch (error) {
-        console.error('Не удалось завершить вход через Telegram');
-        showToast('Ошибка: ' + error.message, 'error');
-        showLoading(false); // Прячем загрузку при ошибке
-        return false;
-    }
-}
+window.onTelegramAuth = credentials => authenticateUser('authenticateTelegram', credentials);

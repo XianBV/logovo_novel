@@ -621,10 +621,10 @@ async function renderProfilePage(tab) {
             <div class="page-header profile-page-header">
                  ${breadcrumbs}
                  <div class="profile-header-actions">
-                     <button class="profile-icon-action" type="button" onclick="navigateTo('profile-settings')" aria-label="Настройки профиля" ${adminHint('Настройки профиля')}>
+                     <button class="profile-icon-action" type="button" onclick="navigateTo('profile-settings')" aria-label="Настройки профиля">
                          ${renderUiIcon('sliders')}
                      </button>
-                     <button class="profile-icon-action profile-logout-action" type="button" onclick="handleLogout()" aria-label="Выйти из аккаунта" ${adminHint('Выйти из аккаунта')}>
+                     <button class="profile-icon-action profile-logout-action" type="button" onclick="handleLogout()" aria-label="Выйти из аккаунта">
                          ${renderUiIcon('logout')}
                      </button>
                  </div>
@@ -1046,10 +1046,7 @@ function renderShelfNovelCard(novel) {
         <a class="shelf-novel-item novel-card" href="?page=novel-details&amp;id=${encodeURIComponent(novel.novel_id)}" data-novel-id="${escapeHtml(String(novel.novel_id))}" aria-label="${escapeHtml(novel.title)}" ${adminHint(novel.title)}
              onclick="if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigateTo('novel-details', {id: this.dataset.novelId}); }">
             <div class="novel-cover">
-                ${novel.cover_url ? 
-                    `<img src="${escapeHtml(novel.cover_url)}" alt="${escapeHtml(novel.title)}" loading="lazy">` : 
-                    `<div class="no-cover"><span class="shelf-cover-ornament">${renderUiIcon('book-open')}</span><span class="shelf-cover-name">${escapeHtml(novel.title)}</span></div>`
-                }
+                ${renderNovelCover(novel)}
             </div>
             <div class="novel-info"><h3 class="novel-title">${escapeHtml(novel.title)}</h3></div>
         </a>
@@ -1465,7 +1462,7 @@ async function loadAndRenderReadingLists() {
             const count = getProfileShelfItems(type).length;
             return `<button class="shelf-nav-btn ${index === 0 ? 'active' : ''}"
                             type="button" data-shelf-type="${type}" data-count="${count}" onclick="switchShelfView('${type}')"
-                            aria-pressed="${index === 0}" aria-label="${escapeHtml(shelf.title)}: ${count}" ${adminHint(shelf.title)}>
+                            aria-pressed="${index === 0}" aria-label="${escapeHtml(shelf.title)}: ${count}">
                         <span class="shelf-nav-icon" aria-hidden="true">${renderUiIcon(shelf.icon)}</span>
                         <span class="shelf-nav-label">${escapeHtml(shelf.title)}</span>
                         <span class="shelf-count">${count}</span>

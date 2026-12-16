@@ -170,16 +170,16 @@ function renderSiteSearchHits(data, raw, query, partial = false) {
         return;
     }
     document.getElementById('site-search-status').textContent = partial ? 'Не все разделы ответили. Enter — повторить.' : '';
-    const resultLink = (href, icon, title, caption, cover = '', avatar = false) =>
-        '<a class="catalog-suggestion" href="' + href + '"><span class="catalog-suggestion-cover' + (cover ? ' has-image' : '') + (avatar ? ' site-search-avatar' : '') + '" aria-hidden="true">'
-        + renderUiIcon(icon)
-        + (cover ? '<img src="' + catalogAttribute(cover) + '" alt="" loading="lazy" onerror="this.remove()">' : '')
+    const resultLink = (href, icon, title, caption, cover = '', avatar = false, book = null) =>
+        '<a class="catalog-suggestion" href="' + href + '"><span class="catalog-suggestion-cover' + (cover || book ? ' has-image' : '') + (avatar ? ' site-search-avatar' : '') + '" aria-hidden="true">'
+        + (book ? renderNovelCover(book) : renderUiIcon(icon)
+        + (cover ? '<img src="' + catalogAttribute(cover) + '" alt="" loading="lazy" onerror="this.remove()">' : ''))
         + '</span><span class="catalog-suggestion-text"><strong>' + highlightMatch(title, query) + '</strong>'
         + (caption ? '<small><bdi>' + highlightMatch(caption, query) + '</bdi></small>' : '') + '</span></a>';
     const bookLinks = books.slice(0, 8).map(({ novel }) => {
         const reference = ['private', 'link_only'].includes(novel.access_type) && novel.slug ? novel.slug : novel.novel_id;
         return resultLink('?page=novel-details&amp;id=' + encodeURIComponent(reference), 'book-open', novel.title,
-            getSiteSearchOriginalTitle(novel), novel.cover_url);
+            getSiteSearchOriginalTitle(novel), novel.cover_url, false, novel);
     });
     const authorLinks = people.slice(0, 6).map(({ author }) => {
         const { title, caption } = getSiteSearchAuthorLabels(author);

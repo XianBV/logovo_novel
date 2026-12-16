@@ -80,9 +80,7 @@ function projectReason(p) {
 }
 
 function projectCover(p) {
-    const src = p.cover_url && p.cover_url !== 'null' ? escapeHtml(p.cover_url).replaceAll('"', '&quot;') : '';
-    return `<span class="project-cover" aria-hidden="true">${renderUiIcon('book-open')}
-        ${src ? `<img loading="lazy" alt="" src="${src}" onerror="this.hidden=true">` : ''}</span>`;
+    return `<span class="project-cover" aria-hidden="true">${renderNovelCover(p)}</span>`;
 }
 
 function projectLink(page, params, label, cls = '') {

@@ -123,13 +123,8 @@ function setupAdminTrash(root) {
             const src = new URL(item.cover_url, location.origin);
             if (item.cover_url && ['http:', 'https:'].includes(src.protocol)) url = src.href;
         } catch {}
-        const tone = ((Number(item.novel_id || item.item_id) || 1) * 61) % 360;
-        return '<div class="bin-art" aria-hidden="true" style="--hue:' + tone + '">' + initial +
-            (url ? '<img loading="lazy" decoding="async" alt="" src="' + h(url) + '">' : '') + '</div>';
+        return '<div class="bin-art" aria-hidden="true">' + renderNovelCover({ ...item, title: item.name }, url) + '</div>';
     }
-    body.addEventListener('error', e => {
-        if (e.target.matches?.('.bin-art img')) e.target.remove();
-    }, true);
     function meta(rows) {
         const first = rows[0];
         if (first.type === 'novel') return 'Новелла';

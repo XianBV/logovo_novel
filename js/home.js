@@ -44,14 +44,6 @@ function pickHomeDailyNovels(novels, shelves, userId, editorial) {
     return plan.map(id => fixed.has(id) && !excluded.has(id) ? byId.get(id) : ranked[next++]?.novel).filter(Boolean);
 }
 
-function homeCover(novel, compact = false) {
-    const fallback = compact
-        ? `<span class="novel-cover-placeholder" aria-hidden="true"${novel.cover_url ? ' hidden' : ''}>${renderUiIcon('book')}</span>`
-        : renderNovelCoverPlaceholder({ hidden: Boolean(novel.cover_url) });
-    if (!novel.cover_url) return fallback;
-    return `<img src="${catalogAttribute(novel.cover_url)}" alt="" loading="lazy" onerror="handleCoverError(this)" onload="handleCoverLoad(this)">${fallback}`;
-}
-
 function homeNovelReference(novel) {
     return encodeURIComponent(novel.access_type === 'public' ? novel.novel_id : novel.slug || novel.novel_id);
 }
@@ -63,7 +55,7 @@ function homeNovelUrl(novel) {
 function renderHomeShelf(novels) {
     return novels.map(novel => `<li class="home-pick">
         <a href="${homeNovelUrl(novel)}" aria-label="${catalogAttribute(novel.title)}" onclick="handleLinkClick(event)" draggable="false">
-            <span class="home-pick-cover novel-cover">${homeCover(novel)}</span>
+            <span class="home-pick-cover novel-cover">${renderNovelCover(novel)}</span>
             <span class="home-pick-name">${escapeHtml(novel.title)}</span>
         </a>
     </li>`).join('');
@@ -255,7 +247,7 @@ function renderHomePage() {
             const novel = byId.get(String(row.novel_id));
             const chapterUrl = `?page=chapter-read&amp;novel=${homeNovelReference(novel)}&amp;chapter=${encodeURIComponent(row.chapter_number)}`;
             return `<li class="home-resume">
-                <span class="home-resume-cover novel-cover">${homeCover(novel, true)}</span>
+                <span class="home-resume-cover novel-cover">${renderNovelCover(novel)}</span>
                 <div class="home-resume-text">
                     <a class="home-resume-title" href="${homeNovelUrl(novel)}" onclick="handleLinkClick(event)">${escapeHtml(novel.title)}</a>
                     <a class="home-resume-chapter" href="${chapterUrl}" onclick="handleLinkClick(event)">Глава ${escapeHtml(String(row.chapter_number))}</a>
