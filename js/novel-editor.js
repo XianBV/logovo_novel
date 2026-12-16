@@ -881,6 +881,7 @@ function renderNovelEditorProperties(novel, isEdit) {
     </fieldset>
     <fieldset class="novel-editor-property-group">
         <legend>Содержание</legend>
+        <label class="novel-adult-opt"><input type="checkbox" name="adult_content" ${novel.adult_content === true ? 'checked' : ''}> <span>18+ · Предупреждение о содержании</span></label>
         <div class="novel-editor-field-grid">
             ${select('era', 'era', 'Эра', config.eras || config.ERAS)}
             ${select('perspective', 'perspective', 'Перспектива', config.perspectives || config.PERSPECTIVES)}

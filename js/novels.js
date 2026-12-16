@@ -1033,6 +1033,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
                 <span class="author-label">Автор:</span>
                 <span class="author-name"><a href="${getAuthorHref(novel.authors?.[0] || { name: authorName })}" onclick="handleLinkClick(event)">${escapeHtml(authorName)}${readableAuthorName ? ` <span lang="zh-Latn">(${escapeHtml(readableAuthorName)})</span>` : ''}</a></span>
             </div>
+            ${novel.adult_content === true ? '<small class="novel-adult-mark">18+</small>' : ''}
             ${alternateTitles.length ? `
                 <dialog id="novel-alt-titles" class="novel-alt-titles-dialog" aria-labelledby="novel-alt-titles-heading" onclick="closeDialogOnBackdrop(event)">
                     <header>
@@ -1945,6 +1946,8 @@ async function handleNovelSubmit(e) {
     if (formData.get('novel_id')) formData.delete('access_type');
     formData.forEach((value, key) => { novelData[key] = value; });
 
+    const adultContent = form.querySelector('input[name=adult_content]');
+    if (adultContent) novelData.adult_content = adultContent.checked;
     novelData.is_personal = form.querySelector('#is-personal-novel')?.checked || false;
     novelData.tags = Array.from(form.querySelectorAll('#tags-container input:checked'), tag => tag.value);
 

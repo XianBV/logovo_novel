@@ -1054,3 +1054,6 @@ button.novel-description-term:enabled:is(:hover, :focus-visible, [aria-expanded=
 html[data-novel-editor-boot] #loading { display: none; }
 html[data-novel-editor-boot] #page-content-container { display: block !important; }
 
+
+.novel-adult-opt { display:flex; align-items:center; gap:.5rem; margin-block:.15rem .8rem; min-height:2rem; cursor:pointer; }
+.novel-adult-opt input { flex:none; accent-color:var(--accent-primary); }

@@ -322,7 +322,7 @@ function renderNovelListMetadata(novel) {
         .map(tag => typeof tag === 'string' ? tag : tag.name).filter(Boolean);
     const tagIcon = renderUiIcon('tag-mark');
     return `
-        <h3 class="novel-title">${escapeHtml(novel.title)}</h3>
+        <h3 class="novel-title">${escapeHtml(novel.title)}${novel.adult_content === true ? ' <small class="novel-adult-mark">18+</small>' : ''}</h3>
         ${authors.length ? `<p class="novel-author">${authors.map(author => `<a href="${getAuthorHref(author)}" class="author-link-inline" onclick="handleLinkClick(event)">${escapeHtml(author.name)}</a>`).join(', ')}</p>` : ''}
         ${progress !== null && progress <= 100 ? `<span class="novel-row-progress" aria-label="Прочитано ${progress}% опубликованных глав">${progress}%</span>` : ''}
         ${meta ? `<p class="novel-row-classification">${escapeHtml(meta)}</p>` : ''}
@@ -386,11 +386,11 @@ function renderNovelCard(novel, view = STATE.viewMode, extraClass = '') {
         </div>`;
     if (!isListView) {
         return `<a ${linkAttributes}><div class="${cardClass}">
-            ${cover}<div class="novel-info"><h3 class="novel-title">${title}</h3></div>
+            ${cover}<div class="novel-info"><h3 class="novel-title">${title}${novel.adult_content === true ? ' <small class="novel-adult-mark">18+</small>' : ''}</h3></div>
         </div></a>`;
     }
     return `<article class="${cardClass}">
-        <a ${linkAttributes} aria-label="${attribute(novel.title)}"></a>
+        <a ${linkAttributes} aria-label="${attribute(novel.title)}${novel.adult_content === true ? ', 18+' : ''}"></a>
         ${cover}
         ${renderNovelListMetadata(novel)}
     </article>`;

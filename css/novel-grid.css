@@ -454,3 +454,5 @@ img[hidden]:has(+ .novel-cover-placeholder) {
 @media (prefers-reduced-motion: reduce) {
     .novel-card .novel-cover, .novel-card .novel-cover img { transition: none !important; transform: none !important; }
 }
+
+.novel-adult-mark { display:inline-block; vertical-align:baseline; margin-inline-start:.2em; padding:.05em .35em; border:1px solid var(--border-color); border-radius:.3em; color:var(--text-secondary); font:600 .72rem/1.25 var(--font-body,sans-serif); white-space:nowrap; }

@@ -333,6 +333,9 @@ function setupAdminTrash(root) {
                     chapter ? (first.novel_in_trash ? 'Чтобы открыть главу, потребуется также восстановить новеллу.' :
                         'Глава вернётся в оглавление этой новеллы.') :
                     'Новелла вернётся в каталог. Отдельно удалённые главы останутся в корзине.';
+            } else if (cmd === 'record-only') {
+                title = 'Убрать только запись главы?';
+                note = 'Google Диск не видит файл. Он мог быть удалён или остаться на Диске без доступа сайта. Удалится только запись из корзины сайта, без возможности восстановления. На Диске ничего не изменится.';
             } else {
                 title = 'Удалить навсегда?';
                 note = chapter ? 'Вернуть выбранные главы через корзину уже не получится.' :
@@ -341,7 +344,7 @@ function setupAdminTrash(root) {
             content = '<p>' + note + '</p><div class="bin-summary"><strong>' + h(what) + '</strong>' +
                 (chapter && !purgeAll ? rows.map(e => '<div>' + h(e.chapter) +
                     '<small>' + dateLabel(e.date) + (e.time ? ' · ' + e.time : '') + '</small></div>').join('') : '') + '</div>';
-            controls = button('cancel', 'Отмена') + button('apply', restore ? 'Восстановить' : 'Удалить навсегда',
+            controls = button('cancel', 'Отмена') + button('apply', restore ? 'Восстановить' : cmd === 'record-only' ? 'Убрать только запись' : 'Удалить навсегда',
                 restore ? 'bin-main' : 'bin-danger');
         }
         dialog.classList.toggle('bin-picker', cmd === 'choose');
@@ -353,14 +356,14 @@ function setupAdminTrash(root) {
         if (!dialog.open) dialog.showModal();
         q('[data-bin=close]').focus({ preventScroll: true });
     }
-    function request(e, restore) {
+    function request(e, restore, recordOnly = false) {
         if (e.type === 'author') return apiPostRequest('restoreAuthor', { author_id: e.item_id });
         const expectedDeletedAt = e.deleted_at ?? null;
         if (restore) return apiPostRequest('restoreFromTrash', {
             itemType: e.type, itemId: e.item_id, expectedDeletedAt
         });
         return e.type === 'chapter' ?
-            apiPostRequest('permanentDeleteChapter', { chapterId: e.item_id, expectedDeletedAt }) :
+            apiPostRequest('permanentDeleteChapter', { chapterId: e.item_id, expectedDeletedAt, ...(recordOnly && { deleteRecordOnly: true }) }) :
             apiPostRequest('permanentDeleteNovel', { novelId: e.item_id, expectedDeletedAt });
     }
     async function apply() {
@@ -368,6 +371,8 @@ function setupAdminTrash(root) {
         if (!rows?.length || !dialog.open || busy || loading) return;
         const restore = mode === 'restore' || mode === 'choose';
         const all = mode === 'purge';
+        const recordOnly = mode === 'record-only';
+        let unavailable = null;
         const index = [...body.querySelectorAll('button')].indexOf(opener);
         const top = body.scrollTop;
         busy = true;
@@ -388,8 +393,16 @@ function setupAdminTrash(root) {
                 // Обновления оглавления одной книги выполняются последовательно.
                 for (const [i,e] of rows.entries()) {
                     if (rows.length > 1) progress.textContent = (restore ? 'Восстанавливаем' : 'Удаляем') + ' · ' + (i+1) + ' из ' + rows.length;
-                    const result = await request(e, restore);
+                    const result = await request(e, restore, recordOnly).catch(error => {
+                        if (error.code === 'CHAPTER_DRIVE_FILE_UNAVAILABLE') return {success:false,code:error.code,error:error.message};
+                        throw error;
+                    });
                     if (!result.success) {
+                        if (!restore && !recordOnly && rows.length === 1 && e.type === 'chapter' &&
+                            e.deleted_at && result.code === 'CHAPTER_DRIVE_FILE_UNAVAILABLE') {
+                            unavailable = e;
+                            break;
+                        }
                         warnings.push((rows.length > 1 ? e.chapter + ' · ' : '') + (result.error || 'Действие не выполнено.'));
                         break;
                     }
@@ -403,6 +416,12 @@ function setupAdminTrash(root) {
         } catch (error) {
             warnings.push(error.message || 'Не удалось подтвердить результат. Проверьте корзину.');
         } finally {
+            if (unavailable && root.isConnected) {
+                busy = false;
+                dialog.removeAttribute('aria-busy');
+                promptFor('record-only', [unavailable]);
+                return;
+            }
             clearCache();
             if (rows[0].type === 'author') {
                 const authorsTab = document.getElementById('admin-tab-authors');
