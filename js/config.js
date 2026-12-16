@@ -12,5 +12,5 @@ const localHosts = [
 
 if (!localHosts.includes(window.location.hostname)) {
     window.LOVO_API_BASE = window.LOVO_API_BASE ||
-        'https://ldyjdfxlgltsysriftwn.supabase.co/functions/v1/api';
+        'https://tecvjvzlniqnpsdemocy.supabase.co/functions/v1/api';
 }
