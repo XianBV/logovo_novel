@@ -559,6 +559,7 @@ function updateHeaderProfileAvatar(button = document.getElementById('profile-btn
     }
 }
 function updateUserDisplay() {
+    document.documentElement.classList.toggle('user-logged-in', Boolean(STATE.currentUser));
     const loginBtn = document.getElementById('login-btn');
     const userInfoBlock = document.getElementById('user-info');
     const adminBtn = document.getElementById('admin-btn');
