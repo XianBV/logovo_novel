@@ -264,7 +264,5 @@ function setupChapterReader(root, chapter, { back, description, content }) {
 }
 
 function showReaderArtwork(art, value) {
-    const file = value.startsWith('data:image/webp;base64,');
-    art.dataset.image = file ? 'file' : value;
-    art.style.backgroundImage = file ? 'url("' + value + '")' : '';
+    art.dataset.image = ['peaks', 'lake', 'none'].includes(value) ? value : 'peaks';
 }

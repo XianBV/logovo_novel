@@ -227,7 +227,7 @@ function apiRequest(action, data = {}, forceFresh = false) {
     }
 
     const cacheKey = `${action}_${JSON.stringify(data)}`;
-    const cacheResponse = !sessionToken || !AUTHORIZED_READS.has(action);
+    const cacheResponse = action !== 'getChapter' && (!sessionToken || !AUTHORIZED_READS.has(action));
     
 // Проверяем кэш, НО игнорируем его для опроса статуса
     if (cacheResponse && !forceFresh && STATE.cache.data[cacheKey]) {

@@ -131,7 +131,7 @@ function setupChapterManager(root, novel, access) {
     const ctrl = (id, glyph, label, disabled = false) =>
         `<button type="button" data-act="${id}" aria-label="${label}" data-description="${label}" ${disabled?'disabled':''}>${icon(glyph)}</button>`;
 
-    const drafts = new Map();
+    const artworkDraft = new Map();
     root.innerHTML = `<header class="cm-head">
         <div><div class="cm-muted">Управление главами · ${total}</div>
         <h1><a href="?page=novel-details&amp;id=${encodeURIComponent(reference)}" onclick="handleLinkClick(event)">${h(novel.title)}</a></h1></div>
@@ -142,7 +142,7 @@ function setupChapterManager(root, novel, access) {
         root.insertAdjacentHTML('beforeend', `<div class="cm-empty"><h2>${novel.can_read_chapters === false
             ? 'Список глав недоступен' : 'Глав пока нет'}</h2>
             ${access.art ? action('art','image','Рисунок для новеллы') : ''}</div>`);
-        get('[data-act=art]')?.addEventListener('click', e => openChapterArtwork(root, novel, null, drafts, e.currentTarget));
+        get('[data-act=art]')?.addEventListener('click', e => openChapterArtwork(root, novel, artworkDraft, e.currentTarget));
         get('[data-act="add"]')?.addEventListener('click', () => openEditor(false));
         return;
     }
@@ -150,6 +150,7 @@ function setupChapterManager(root, novel, access) {
         <div class="cm-tools">
             <label class="cm-find">${icon('search')}<input type="search" autocomplete="off" aria-label="Поиск глав" placeholder="Номер или название"></label>
             ${access.bulk ? action('batch','check','<span>Выбрать</span>') : ''}
+            ${access.art ? ctrl('art','image','Фон всех глав') : ''}
             <div class="cm-modes" role="group" aria-label="Вид глав">${action('map','grid','Карта')}${action('list','list','Список')}</div>
         </div>
         ${gaps.length ? `<details class="cm-gaps"><summary>${icon('warning')}Возможные пропуски · ${gaps.map(g => g.end - g.start + 1).reduce((a,b)=>a+b,0)}${icon('chevron-down')}</summary>
@@ -259,8 +260,7 @@ function setupChapterManager(root, novel, access) {
                 ${isChapterPublicationHeld(ch) ? `<div class="cm-scheduled">${icon('clock')}<span>Черновик · без даты выхода</span></div>` : future ? `<div class="cm-scheduled">${icon('clock')}<span>Запланирована<br><time datetime="${h(ch.publish_at)}">${stamp(ch.publish_at,true)}</time></span></div>` : ''}
                 <dl>${novel.has_volumes ? `<dt>Том</dt><dd>${h(ch.volume_name || 'Без тома')}</dd>` : ''}
                 <dt>Слов</dt><dd>${formatNumber(ch.word_count || 0)}</dd>
-                <dt>Обновлено</dt><dd>${stamp(ch.updated_at || ch.created_at)}</dd>
-                ${access.art ? '<dt class="cm-art-label">Рисунок</dt><dd class="cm-art-link">' + action('art','image','Настроить') + '</dd>' : ''}</dl>
+                <dt>Обновлено</dt><dd>${stamp(ch.updated_at || ch.created_at)}</dd></dl>
                 ${access.edit || access.remove ? `<footer>${access.edit ? action('edit','edit','Редактировать',primary) : ''}
                 ${access.remove ? ctrl('trash','trash','Переместить в корзину') : ''}</footer>` : ''}`;
         }
@@ -328,11 +328,11 @@ function setupChapterManager(root, novel, access) {
         if (!button || busy) return;
         hideDescriptionTooltip();
         const { act, gap, index, volume } = button.dataset;
-        if (act === 'art' && access.art) return openChapterArtwork(root, novel, chapters[current], drafts, button);
         if (act === 'confirm') return void remove();
         if (act === 'cancel') return cancel();
         confirming = false;
         if ((act === 'add' || gap) && access.add) return openEditor(false, gap);
+        if (act === 'art' && access.art) return openChapterArtwork(root, novel, artworkDraft, button);
         if (act === 'edit' && access.edit) {
             if (batch) current = [...selected][0];
             return openEditor(true);
@@ -414,91 +414,72 @@ function setupChapterManager(root, novel, access) {
     };
 }
 
-function openChapterArtwork(root, novel, chapter, drafts, trigger) {
+function openChapterArtwork(root, novel, drafts, trigger) {
     const box = document.createElement('dialog');
-    const h = catalogAttribute;
-    const number = chapter ? 'Глава ' + chapter.chapter_number : '';
+    const key = novel.novel_id;
+    const target = { novel_id: key, scope: 'novel' };
+    const choices = ['peaks', 'lake', 'none'];
     box.className = 'cm-art-dialog';
     box.setAttribute('aria-labelledby','cm-art-title');
-    box.innerHTML = `<header><h2 id="cm-art-title">Рисунок у заголовка</h2>
-        <button data-close aria-label="Закрыть">${renderUiIcon('close')}</button></header>
-        <div class="cm-art-choices" role="group" aria-label="Где применить рисунок" ${chapter ? '' : 'hidden'}>
-            <button data-scope="chapter">${h(number)}</button><button data-scope="novel">Вся новелла</button>
+    box.innerHTML = `<header><h2 id="cm-art-title">Фон глав новеллы</h2>
+        <button type="button" data-close aria-label="Закрыть">${renderUiIcon('close')}</button></header>
+        <div class="cm-art-preview"><div class="rd-art" aria-hidden="true" hidden></div>
+            <span>${catalogAttribute(novel.title)}</span></div>
+        <div class="cm-art-choices" role="group" aria-label="Фон">
+            <button type="button" data-art="peaks">Горы</button><button type="button" data-art="lake">Озеро</button>
+            <button type="button" data-art="none">Без рисунка</button>
         </div>
-        <div class="cm-art-preview"><div class="rd-art" hidden></div>
-            <span>${h(chapter?.chapter_title || number || novel.title)}</span></div>
-        <div class="cm-art-choices" role="group" aria-label="Рисунок">
-            <button data-art="peaks">Горы</button><button data-art="lake">Озеро</button>
-            <button data-art="none">Без рисунка</button>
-            <button data-art="file">${renderUiIcon('image')} Свой</button>
-        </div>
-        <input hidden type="file" accept="image/png,image/jpeg,image/webp">
         <p role="status"></p>
-        <footer><button data-art="inherit" ${chapter ? '' : 'hidden'}>Как в новелле</button>
-            <button data-save class="btn btn-primary">Сохранить</button></footer>`;
+        <footer><button type="button" data-save class="btn btn-primary">Сохранить</button></footer>`;
     root.append(box);
-    const q = selector => box.querySelector(selector);
-    const message = q('[role=status]'), input = q('input'), submit = q('[data-save]');
-    const art = q('.rd-art');
-    const key = s => s === 'novel' ? 'novel' : chapter.chapter_id;
-    const target = {novel_id:novel.novel_id, ...(chapter && {chapter_id:chapter.chapter_id})};
-    let scope = chapter ? 'chapter' : 'novel';
+    const message = box.querySelector('[role=status]');
+    const submit = box.querySelector('[data-save]');
+    const art = box.querySelector('.rd-art');
     let saved, busy = false;
-    function refresh() {
-        const selected = drafts.get(key(scope)) ?? saved?.[scope];
-        box.querySelectorAll('button:not([data-close])').forEach(b => b.disabled = busy || !saved);
-        box.querySelectorAll('[data-scope]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scope === scope));
-        box.querySelectorAll('[data-art]').forEach(b => {
-            b.setAttribute('aria-pressed', b.dataset.art === (selected?.startsWith('data:') ? 'file' : selected));
+    function refresh(status) {
+        const selected = drafts.get(key) ?? saved;
+        box.querySelectorAll('[data-art]').forEach(button => {
+            button.disabled = busy || !saved;
+            button.setAttribute('aria-pressed', button.dataset.art === selected);
         });
-        q('[data-art=inherit]').hidden = scope !== 'chapter';
         submit.textContent = saved ? 'Сохранить' : busy ? 'Загрузка…' : 'Повторить';
-        submit.disabled = busy || Boolean(saved && selected === saved[scope]);
-        if (!saved) return;
-        art.hidden = false;
-        showReaderArtwork(art, selected === 'inherit' ? saved.novel : selected);
-        message.textContent = scope === 'novel'
-            ? 'На компьютере рисунок появится во всех главах без своего оформления.'
-            : 'Рисунок увидят читатели этой главы на компьютере.';
+        submit.disabled = busy || Boolean(saved && selected === saved);
+        art.hidden = !saved;
+        if (saved) showReaderArtwork(art, selected);
+        message.textContent = status ?? 'Этот фон увидят читатели всех глав новеллы.';
     }
     async function load() {
         busy = true;
-        refresh();
-        message.textContent = 'Загружаем оформление…';
+        refresh('Загружаем оформление…');
+        let error;
         try {
-            const result = await apiRequest('getReaderArtwork', {...target, scope}, true);
+            const result = await apiRequest('getReaderArtwork', target, true);
             if (!result.success) throw new Error(result.error);
-            saved = result;
-        } catch (error) {
-            message.textContent = error.message || 'Не удалось загрузить оформление.';
+            saved = choices.includes(result.novel) ? result.novel : 'peaks';
+        } catch (e) {
+            error = e.message || 'Не удалось загрузить оформление.';
         }
         busy = false;
-        refresh();
-    }
-    function choose(value) {
-        if (value === saved[scope]) drafts.delete(key(scope));
-        else drafts.set(key(scope), value);
-        refresh();
+        refresh(error);
     }
     async function save() {
-        const value = drafts.get(key(scope));
+        const value = drafts.get(key);
+        if (!choices.includes(value)) return;
         busy = true;
-        refresh();
-        message.textContent = 'Сохраняем…';
+        refresh('Сохраняем…');
+        let status;
         try {
-            const result = await apiPostRequest('saveReaderArtwork', {...target, scope, artwork:value});
+            const result = await apiPostRequest('saveReaderArtwork', { ...target, artwork: value });
             if (!result.success) throw new Error(result.error);
-            saved[scope] = value;
-            if (drafts.get(key(scope)) === value) drafts.delete(key(scope));
+            saved = result.novel ?? value;
+            drafts.delete(key);
             clearCache();
-            busy = false;
-            refresh();
-            message.textContent = scope === 'chapter' ? 'Оформление главы сохранено.' : 'Оформление новеллы сохранено.';
-        } catch (error) {
-            busy = false;
-            refresh();
-            message.textContent = error.message || 'Не удалось сохранить рисунок.';
+            status = 'Фон сохранён для всех глав новеллы.';
+        } catch (e) {
+            status = e.message || 'Не удалось сохранить фон.';
         }
+        busy = false;
+        refresh(status);
     }
     box.addEventListener('close', () => {
         box.remove();
@@ -511,46 +492,16 @@ function openChapterArtwork(root, novel, chapter, drafts, trigger) {
             if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) box.close();
             return;
         }
-        const b = event.target.closest('button');
-        if (!b) return;
-        if (b.hasAttribute('data-close')) return box.close();
+        const button = event.target.closest('button');
+        if (!button) return;
+        if (button.hasAttribute('data-close')) return box.close();
         if (busy) return;
-        if (b === submit) return saved ? save() : load();
-        if (b.dataset.scope) { scope = b.dataset.scope; refresh(); }
-        else if (b.dataset.art === 'file') input.click();
-        else choose(b.dataset.art);
+        if (button === submit) return saved ? save() : load();
+        if (!saved || !choices.includes(button.dataset.art)) return;
+        if (button.dataset.art === saved) drafts.delete(key);
+        else drafts.set(key, button.dataset.art);
+        refresh();
     });
     box.showModal();
-    input.addEventListener('change', async () => {
-        const file = input.files[0];
-        input.value = '';
-        if (!file || busy) return;
-        if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 5*1024*1024) {
-            message.textContent = 'Выберите PNG, JPEG или WebP до 5 МБ.';
-            return;
-        }
-        busy = true;
-        refresh();
-        message.textContent = 'Подготавливаем рисунок…';
-        let image;
-        try {
-            image = await createImageBitmap(file);
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.min(1200,image.width);
-            canvas.height = Math.min(600,Math.max(1,Math.round(image.height * canvas.width / image.width)));
-            const scale = Math.max(canvas.width/image.width,canvas.height/image.height);
-            canvas.getContext('2d').drawImage(image,0,(canvas.height-image.height*scale)/2,image.width*scale,image.height*scale);
-            const value = canvas.toDataURL('image/webp',.88);
-            if (!value.startsWith('data:image/webp;base64,') || value.length > 1024*1024) throw new Error();
-            busy = false;
-            if (box.open) choose(value);
-        } catch {
-            busy = false;
-            refresh();
-            message.textContent = 'Не удалось открыть изображение. Попробуйте другой файл.';
-        } finally {
-            image?.close();
-        }
-    });
     load();
 }
