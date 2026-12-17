@@ -9066,6 +9066,120 @@ h1, h2, h3,
   transition: none;
 }
 
+
+.novel-cover-carousel { position: relative; container-type: inline-size; width: 100%; }
+.novel-cover-carousel .novel-cover-open, .cover-gallery-main {
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-x: contain;
+  user-select: none;
+}
+.novel-cover-carousel .novel-cover-open img, .cover-gallery-main img { pointer-events: none; }
+.novel-cover-open img[hidden] { display: none; }
+.cover-slide-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.novel-cover-controls {
+  position: absolute;
+  bottom: clamp(.33rem, 4cqi, .65rem);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  background: #16192368;
+  border-radius: 99rem;
+  color: #fff;
+  font-size: clamp(.62rem, 5cqi, .73rem);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px #000;
+  transition: background-color .18s ease;
+}
+.novel-cover-controls:is(:hover, :focus-within) { background: #161923bf; }
+.novel-cover-position { pointer-events: none; padding: 0 .13rem; }
+.novel-cover-controls button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: clamp(1.5rem, 20cqi, 1.9rem);
+  height: clamp(1.48rem, 19cqi, 1.8rem);
+  font: inherit;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.novel-cover-controls button:hover { background: #ffffff21; }
+.novel-cover-controls button:focus-visible { outline: 1px solid #c9d1e6; outline-offset: -2px; }
+.novel-cover-controls .ui-icon { width: 1.05em; height: 1.05em; }
+[data-cover-step="-1"] svg { transform: rotate(90deg); }
+[data-cover-step="1"] svg { transform: rotate(-90deg); }
+.cover-gallery-popup {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.cover-gallery-popup::backdrop { background: rgba(15, 15, 18, .96); }
+html:has(.cover-gallery-popup[open]),
+body:has(.cover-gallery-popup[open]) {
+  overflow: hidden !important;
+  scrollbar-gutter: auto;
+}
+
+.cover-gallery-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.cover-gallery-dialog > .popup-close {
+  position: absolute;
+  top: max(.3rem, env(safe-area-inset-top));
+  right: max(.3rem, env(safe-area-inset-right));
+  z-index: 3;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: none;
+  color: #fff;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.cover-gallery-dialog > .popup-close:hover { background: #ffffff12; }
+.cover-gallery-dialog > .popup-close:focus-visible {
+  outline: 1px solid #aeb9d3;
+  outline-offset: -5px;
+  background: #151825b0;
+}
+
+.ui-icon { width: 1.15em; height: 1.15em; }
+[data-cover-step="-1"] svg { transform: rotate(90deg); }
+[data-cover-step="1"] svg { transform: rotate(-90deg); }
+@container (max-width: 115px) {
+  .novel-cover-controls [data-cover-step] { display: none; }
+  .novel-cover-controls [data-cover-auto] { padding-inline: .7rem; }
+}
 .cover-gallery-popup {
   position: fixed;
   inset: 0;
@@ -9084,6 +9198,7 @@ html:has(.cover-gallery-popup[open]) { overflow: hidden; }
 
 .cover-gallery-dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
@@ -9124,8 +9239,11 @@ html:has(.cover-gallery-popup[open]) { overflow: hidden; }
 }
 
 .cover-gallery-main {
+  position: relative;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  outline: none;
 }
 
 
@@ -9137,11 +9255,14 @@ html:has(.cover-gallery-popup[open]) { overflow: hidden; }
 }
 
 .cover-gallery-thumbnails {
+  scrollbar-width: none;
   display: flex;
   justify-self: center;
   max-width: 100%;
   gap: .45rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   padding: .4rem .65rem calc(.4rem + env(safe-area-inset-bottom, 0px));
 }
 

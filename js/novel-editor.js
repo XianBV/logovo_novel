@@ -167,11 +167,10 @@ async function renderNovelFormPage(novelId = null) {
 
     if (canEdit) {
         const form = container.querySelector('#novel-form');
-        setupNovelEditorDraft(form, user?.user_id, isEdit);
+        setupNovelEditorDraft(form, user?.user_id, isEdit, novel);
         setupNovelForm();
         void setupNovelEditorDescription(container);
         setupNovelEditorTags(container);
-        setupNovelEditorCover(isEdit);
         if (canChoosePersonal) setupNovelEditorPersonalChoice();
         if (isEdit && canChangeVisibility) setupNovelEditorVisibility(container, novel);
         setupAuthorAutocomplete();
@@ -241,7 +240,7 @@ function renderNovelEditorDetails(novel) {
             <textarea id="novel-links" name="additional_links" class="form-textarea" rows="2"
                 placeholder="Например, ссылка на оригинал">${escapeHtml(novel.additional_links || '')}</textarea>
         </div>
-        ${renderNovelEditorCover(novel)}
+        ${renderNovelEditorCover()}
     </div>`;
 }
 
@@ -985,35 +984,35 @@ function setupNovelEditorTags(container) {
     });
 }
 
-function renderNovelEditorCover(novel) {
+function renderNovelEditorCover() {
     return `<section class="novel-editor-card-cover" aria-labelledby="novel-editor-cover-heading">
-        <h2 id="novel-editor-cover-heading">Обложка</h2>
+        <div class="cover-set-heading">
+            <h2 id="novel-editor-cover-heading">Обложки</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="reset-cover-choice" hidden>Сбросить</button>
+        </div>
         <div class="novel-editor-cover-layout">
-            <div class="novel-editor-cover-preview">
-                <div class="novel-editor-cover-frame">
-                    <img id="cover-preview-image" alt="Предпросмотр обложки" hidden>
-                    <div data-cover-placeholder></div>
-                </div>
-                <button type="button" class="btn btn-ghost btn-sm" id="reset-cover-choice" aria-label="Сбросить выбор обложки" hidden>Сбросить</button>
+            <div class="novel-editor-cover-frame">
+                <img id="cover-preview-image" alt="Предпросмотр обложки" hidden>
+                <div data-cover-placeholder></div>
             </div>
-            <div class="novel-editor-fields">
-                <fieldset class="novel-editor-cover-source">
-                    <legend class="visually-hidden">Источник обложки</legend>
-                    <div class="novel-editor-segmented">
-                        <label><input type="radio" name="cover-type" value="url" checked><span>${renderUiIcon('link')} Ссылка</span></label>
-                        <label><input type="radio" name="cover-type" value="file"><span>${renderUiIcon('image')} Файл</span></label>
-                    </div>
-                </fieldset>
-                <div class="form-group" data-cover-source="url">
-                    <label for="cover-url">Ссылка на изображение</label>
-                    <input type="url" id="cover-url" name="cover_url" class="form-input" placeholder="https://" value="${catalogAttribute(novel.cover_url)}">
+            <div class="cover-set-body">
+                <div class="cover-set-actions">
+                    <input type="file" id="cover-file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+                    <button type="button" class="btn btn-secondary btn-sm" data-pick-covers>${renderUiIcon('plus')} Добавить файлы</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-cover-link aria-expanded="false" aria-controls="cover-link-field">${renderUiIcon('link')} По ссылке</button>
                 </div>
-                <div class="form-group" data-cover-source="file" hidden>
-                    <label for="cover-file">Файл обложки</label>
-                    <input type="file" id="cover-file" accept="image/*" class="form-input" disabled>
-                    <small class="form-help">Изображение до 10 МБ</small>
+                <div id="cover-link-field" hidden>
+                    <input type="url" id="cover-url" name="cover_url" class="form-input" aria-label="Ссылка на обложку" placeholder="https://">
+                    <button type="button" class="btn btn-secondary btn-sm" data-add-link aria-label="Добавить обложку по ссылке">${renderUiIcon('plus')}</button>
                 </div>
-                <p class="novel-editor-cover-status form-help" role="status" data-cover-status></p>
+                <div class="cover-set-strip" role="group" aria-label="Выбор обложки"></div>
+                <div class="cover-set-actions" data-cover-selection hidden>
+                    <span data-main-label>${renderUiIcon('check')} Основная</span>
+                    <button type="button" class="btn btn-ghost btn-sm" data-make-main>Сделать основной</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-remove-cover>Убрать</button>
+                </div>
+                <small class="form-help">До 12 обложек по 10 МБ. В каталоге видна только основная.</small>
+                <p class="form-help" role="status" data-cover-status></p>
             </div>
         </div>
     </section>`;
@@ -1023,7 +1022,7 @@ let activeNovelDraftKey = null;
 let reloadNovelDraftUrl = globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'reload'
     ? location.pathname + location.search : null;
 
-function setupNovelEditorDraft(form, userId, isEdit) {
+function setupNovelEditorDraft(form, userId, isEdit, novel) {
     const id = form.elements.namedItem('novel_id').value || 'new';
     const key = userId == null ? null : `novel-editor:draft:v1:${userId}:${id}`;
     const button = form.querySelector('button[type="submit"]');
@@ -1041,7 +1040,7 @@ function setupNovelEditorDraft(form, userId, isEdit) {
     const description = form.elements.namedItem('description');
     const canonical = value => window.NovelDescription.writeNovelDescription(window.NovelDescription.readNovelDescription(value));
     const initialDescription = canonical(description.value);
-    let restored, needsCover = false, closed = false;
+    let restored, closed = false;
     const route = readPageRoute(new URLSearchParams(location.search));
     const mayRestore = activeNovelDraftKey === key ||
         (reloadNovelDraftUrl === location.pathname + location.search && isNovelEditorPage(route.page));
@@ -1060,8 +1059,7 @@ function setupNovelEditorDraft(form, userId, isEdit) {
     }
     const plain = form.querySelector('#novel-description');
     plain.value = window.NovelDescription.novelDescriptionText(description.value);
-    const file = form.querySelector('#cover-file');
-    needsCover = Boolean(restored?.coverFile);
+    const covers = setupNovelEditorCover(isEdit, novel, restored, refresh);
     function collect() {
         const fields = {};
         for (const field of controls) {
@@ -1074,32 +1072,27 @@ function setupNovelEditorDraft(form, userId, isEdit) {
             const name = controlKey(tag);
             if (!initial.has(name)) fields[name] = true;
         }
-        const coverFile = form.elements['cover-type'].value === 'file' && Boolean(file.files.length || needsCover);
-        return { fields, coverFile };
+        return { fields, covers: covers.draft() };
     }
     function refresh() {
         if (closed) return;
         const draft = collect();
         const changes = Object.keys(draft.fields);
-        const transient = [form.querySelector('#alt-title-input'), ...form.querySelectorAll('[name="cover-type"]')].map(controlKey);
-        const dirty = changes.some(key => !transient.includes(key)) || Boolean(file.files.length);
-        button.disabled = (isEdit && !dirty) || Boolean(draft.coverFile && !file.files.length);
+        const dirty = changes.some(key => key !== controlKey(form.querySelector('#alt-title-input'))) || !!draft.covers;
+        button.disabled = (isEdit && !dirty) || covers.blocked();
         try {
             if (key) {
-                if (changes.length || draft.coverFile) sessionStorage.setItem(key, JSON.stringify(draft));
+                if (changes.length || draft.covers) sessionStorage.setItem(key, JSON.stringify(draft));
                 else sessionStorage.removeItem(key);
             }
-            status.textContent = needsCover && !file.files.length ? 'Выберите файл обложки заново.'
-                : changes.length || draft.coverFile ? (key ? 'Черновик сохранится при перезагрузке' : '') : '';
+            status.textContent = covers.hasFiles() ? 'После перезагрузки выберите файлы заново.'
+                : (changes.length || draft.covers) && key ? 'Черновик сохранится при перезагрузке' : '';
         } catch {
             status.textContent = 'Браузер не смог сохранить черновик.';
         }
     }
     form.addEventListener('input', refresh);
-    form.addEventListener('change', event => {
-        if ((event.target === file && file.files.length) || form.elements['cover-type'].value !== 'file') needsCover = false;
-        refresh();
-    });
+    form.addEventListener('change', refresh);
     form.addEventListener('click', () => queueMicrotask(refresh));
     form.canSubmitNovelDraft = () => !button.disabled;
     form.clearNovelDraft = () => {
@@ -1363,17 +1356,25 @@ function clearNovelEditorError(error) {
     error.remove();
 }
 
-function setupNovelEditorCover(isEdit) {
+function setupNovelEditorCover(isEdit, novel, restored, refresh) {
     const url = document.getElementById('cover-url');
     const file = document.getElementById('cover-file');
     const form = url.form;
-    const image = document.getElementById('cover-preview-image');
-    const placeholder = form.querySelector('[data-cover-placeholder]');
-    const status = form.querySelector('[data-cover-status]');
-    const reset = document.getElementById('reset-cover-choice');
-    const initialUrl = url.defaultValue;
-    let previewTimer;
-    let objectUrl;
+    const find = selector => form.querySelector(selector);
+    const image = find('#cover-preview-image');
+    const previewFrame = image.parentElement;
+    const placeholder = find('[data-cover-placeholder]');
+    const status = find('[data-cover-status]');
+    const reset = find('#reset-cover-choice');
+    const strip = find('.cover-set-strip');
+    const pick = find('[data-pick-covers]');
+    const link = find('[data-cover-link]');
+    const original = novelCoverUrls(novel);
+    const initial = () => original.map(url => ({ url }));
+    let items = initial(), selected = 0, busy = false;
+    let previewTimer, previewTimeout, linkPreview = null, selectedImageFailed = false;
+    const saved = restored?.covers;
+    if (saved && JSON.stringify(saved.original) === JSON.stringify(original)) items = saved.items;
 
     const emptyCover = `${renderUiIcon('image')}<span>Без обложки</span>`;
     if (isEdit) {
@@ -1390,64 +1391,223 @@ function setupNovelEditorCover(isEdit) {
         placeholder.innerHTML = emptyCover;
     }
 
-    function refreshPreview() {
-        clearTimeout(previewTimer);
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = null;
-        const useFile = form.elements['cover-type'].value === 'file';
-        const chosen = file.files[0];
-        url.disabled = useFile;
-        file.disabled = !useFile;
-        form.querySelector('[data-cover-source="url"]').hidden = useFile;
-        form.querySelector('[data-cover-source="file"]').hidden = !useFile;
-        reset.hidden = !useFile && url.value === initialUrl && !chosen;
-        status.textContent = '';
-        image.hidden = true;
-        placeholder.hidden = false;
-        image.removeAttribute('src');
-        const address = (useFile ? initialUrl : url.value).trim();
-        if (useFile && chosen) {
-            objectUrl = URL.createObjectURL(chosen);
-            image.src = objectUrl;
-        } else if (/^https?:\/\//i.test(address) && (!url.validity.typeMismatch || useFile)) {
-            image.src = address;
-        }
+    function draft() {
+        if (items.length === original.length && items.every((item, i) => item.url === original[i])) return null;
+        return { original, items: items.map(({ base64, ...source }) => source) };
     }
-
+    const missing = () => items.find(item => item.name && !item.base64);
+    const source = item => item?.base64 || item?.url || item?.link;
+    function syncCoverFrame() {
+        const showingLink = linkPreview && !linkPreview.hidden;
+        image.hidden = !!showingLink || !image.hasAttribute('src') || selectedImageFailed;
+        placeholder.hidden = !!showingLink || !image.hidden;
+    }
+    function selectedCoverStatus() {
+        const missingFile = missing();
+        return missingFile ? 'Выберите заново файл «' + missingFile.name + '» или уберите его.'
+            : selectedImageFailed ? 'Не удалось открыть изображение для предпросмотра.' : '';
+    }
+    function clearLinkPreview() {
+        clearTimeout(previewTimer);
+        clearTimeout(previewTimeout);
+        if (linkPreview) {
+            const previous = linkPreview;
+            linkPreview = null;
+            previous.removeAttribute('src');
+            previous.remove();
+        }
+        syncCoverFrame();
+    }
+    function draw(focus = false) {
+        clearLinkPreview();
+        const src = source(items[selected]);
+        if ((src || null) !== image.getAttribute('src')) {
+            selectedImageFailed = false;
+            if (src) image.src = src;
+            else image.removeAttribute('src');
+        }
+        syncCoverFrame();
+        reset.hidden = !draft() && !url.value;
+        find('[data-cover-selection]').hidden = !items.length;
+        find('[data-main-label]').hidden = selected !== 0;
+        find('[data-make-main]').hidden = selected === 0;
+        const buttons = items.map((item, i) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.setAttribute('aria-pressed', String(i === selected));
+            button.setAttribute('aria-label', i ? 'Обложка ' + (i + 1) : 'Основная обложка');
+            if (source(item)) {
+                const thumb = new Image();
+                thumb.src = source(item);
+                thumb.alt = '';
+                button.append(thumb);
+            } else button.innerHTML = renderUiIcon('image');
+            if (!i) button.insertAdjacentHTML('beforeend', renderUiIcon('check'));
+            button.addEventListener('click', () => { selected = i; draw(true); });
+            return button;
+        });
+        strip.replaceChildren(...buttons);
+        const active = buttons[selected];
+        if (focus) (active || pick).focus({ preventScroll: true });
+        if (active) {
+            const offset = active.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+            if (offset < 0 || offset + active.offsetWidth > strip.clientWidth) {
+                strip.scrollLeft += offset - (strip.clientWidth - active.offsetWidth) / 2;
+            }
+        }
+        status.textContent = selectedCoverStatus();
+    }
     image.addEventListener('load', () => {
-        image.hidden = false;
-        placeholder.hidden = true;
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = null;
+        if (!selectedImageFailed || !image.naturalWidth) return;
+        selectedImageFailed = false;
+        syncCoverFrame();
+        if (!linkPreview) status.textContent = selectedCoverStatus();
     });
     image.addEventListener('error', () => {
-        if (!image.hasAttribute('src')) return;
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = null;
-        status.textContent = 'Не удалось открыть изображение для предпросмотра.';
+        if (!image.hasAttribute('src') || !image.complete || image.naturalWidth) return;
+        selectedImageFailed = true;
+        syncCoverFrame();
+        if (!linkPreview) status.textContent = selectedCoverStatus();
+    });
+    function coverLinkAddress() {
+        const address = url.value.trim();
+        if (!/^https?:\/\//i.test(address) || url.validity.typeMismatch) return '';
+        try {
+            const parsed = new URL(address);
+            return parsed.username || parsed.password ? '' : address;
+        } catch { return ''; }
+    }
+    function queueLinkPreview() {
+        clearLinkPreview();
+        status.textContent = selectedCoverStatus();
+        const address = coverLinkAddress();
+        if (!address || url.parentElement.hidden) return;
+        previewTimer = setTimeout(() => {
+            if (!form.isConnected || url.parentElement.hidden || coverLinkAddress() !== address) return;
+            const candidate = new Image();
+            linkPreview = candidate;
+            candidate.alt = 'Предпросмотр обложки по ссылке';
+            candidate.referrerPolicy = 'no-referrer';
+            candidate.hidden = true;
+            const current = () => linkPreview === candidate && form.isConnected &&
+                !url.parentElement.hidden && coverLinkAddress() === address;
+            const failed = () => {
+                if (!current()) return;
+                clearLinkPreview();
+                status.textContent = 'Не удалось показать обложку по ссылке. Проверьте прямой адрес изображения.';
+            };
+            candidate.addEventListener('load', () => {
+                if (!current()) return;
+                clearTimeout(previewTimeout);
+                candidate.hidden = false;
+                syncCoverFrame();
+                status.textContent = 'Предпросмотр по ссылке. Нажмите «+», чтобы добавить обложку.';
+            }, { once: true });
+            candidate.addEventListener('error', failed, { once: true });
+            previewFrame.append(candidate);
+            status.textContent = 'Загружаем предпросмотр…';
+            previewTimeout = setTimeout(failed, 10000);
+            candidate.src = address;
+        }, 320);
+    }
+    function setLink(open) {
+        find('#cover-link-field').hidden = !open;
+        link.setAttribute('aria-expanded', String(open));
+        if (!open) url.value = '';
+    }
+    link.addEventListener('click', () => {
+        setLink(find('#cover-link-field').hidden);
+        if (!url.parentElement.hidden) url.focus();
+        draw();
+    });
+    function addLink() {
+        const address = coverLinkAddress();
+        if (!address) throw new Error('Проверьте ссылку на изображение.');
+        if (items.some(item => (item.link || item.url) === address)) throw new Error('Эта обложка уже добавлена.');
+        if (items.length >= 12) throw new Error('Можно добавить до 12 обложек.');
+        selected = items.push({ link: address }) - 1;
+        url.value = '';
+        draw();
+        refresh();
+    }
+    function acceptLink() {
+        try { addLink(); } catch (error) { status.textContent = error.message; }
+        url.focus();
+    }
+    find('[data-add-link]').addEventListener('click', acceptLink);
+    url.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); acceptLink(); }
     });
     url.addEventListener('input', () => {
-        clearTimeout(previewTimer);
-        previewTimer = setTimeout(refreshPreview, 400);
+        reset.hidden = !draft() && !url.value;
+        queueLinkPreview();
     });
-    file.addEventListener('change', () => {
-        const chosen = file.files[0];
-        if (chosen && (!chosen.type.startsWith('image/') || chosen.size > 10 * 1024 * 1024)) {
-            file.value = '';
-            refreshPreview();
-            status.textContent = 'Выберите изображение размером до 10 МБ.';
-            return;
-        }
-        refreshPreview();
-    });
-    for (const radio of form.elements['cover-type']) radio.addEventListener('change', refreshPreview);
-    reset.addEventListener('click', () => {
-        url.value = initialUrl;
+    pick.addEventListener('click', () => file.click());
+    file.addEventListener('change', async () => {
+        const files = [...file.files];
         file.value = '';
-        form.elements['cover-type'].value = 'url';
-        refreshPreview();
-        form.dispatchEvent(new Event('change'));
-        url.focus();
+        if (!files.length || busy) return;
+        clearLinkPreview();
+        busy = pick.disabled = true;
+        find('.novel-editor-card-cover').inert = true;
+        refresh();
+        status.textContent = 'Подготавливаем обложки…';
+        try {
+            const next = items.slice();
+            let index = selected;
+            for (const f of files) {
+                const replace = next.findIndex(item => item.name === f.name && !item.base64);
+                if (replace < 0 && next.length >= 12) throw new Error('Можно добавить до 12 обложек.');
+                const base64 = await fileToBase64(f, 800, 0.85);
+                if (next.some(item => item.base64 === base64)) throw new Error('Обложка «' + f.name + '» уже добавлена.');
+                index = replace < 0 ? next.length : replace;
+                next[index] = { name: f.name, base64 };
+            }
+            selected = items.length ? index : 0;
+            items = next;
+            draw();
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            busy = pick.disabled = false;
+            find('.novel-editor-card-cover').inert = false;
+            refresh();
+        }
     });
-    refreshPreview();
+    find('[data-make-main]').addEventListener('click', () => {
+        items.unshift(...items.splice(selected, 1));
+        selected = 0;
+        draw(true);
+    });
+    find('[data-remove-cover]').addEventListener('click', () => {
+        items.splice(selected, 1);
+        selected = Math.max(0, Math.min(items.length - 1, selected));
+        draw(true);
+    });
+    reset.addEventListener('click', () => {
+        items = initial();
+        selected = 0;
+        setLink(false);
+        draw();
+        pick.focus();
+    });
+    form.prepareCovers = async () => {
+        if (url.value.trim()) addLink();
+        if (!draft()) return {};
+        const covers = [];
+        for (const [i, item] of items.entries()) {
+            if (item.link && !item.base64) {
+                updateProgress(20 + Math.floor(35 * i / items.length), 'Загружаем обложку ' + (i + 1) + '…');
+                try { item.base64 = await fileToBase64(await loadCoverFromUrl(item.link), 800, 0.85); }
+                catch (error) { selected = i; draw(); throw new Error('№ ' + (i + 1) + '. ' + error.message); }
+            }
+            covers.push(item.url ? { url: item.url } : { base64: item.base64 });
+        }
+        return { covers, original_cover_urls: original };
+    };
+    setLink(!!url.value);
+    draw();
+    if (url.value) queueLinkPreview();
+    if (restored?.coverFile) status.textContent = 'Выберите файл обложки заново.';
+    return { draft, blocked: () => busy || !!missing(), hasFiles: () => items.some(item => item.name) };
 }

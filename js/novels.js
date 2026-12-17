@@ -6,7 +6,7 @@
 console.log('📦 novels.js загружен');
 
 function renderUiIcon(name) {
-    const sprite = { 'shelf-reading':'20261213-shelves', 'shelf-planned':'20261213-shelves', 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors', 'error-bug':'20261210-error-bug-mark', 'glossary-az':'20261210-admin-icon-set', 'library-trend':'20261210-admin-icon-set', 'author-writing':'20261210-author-writing', 'novel-spines':'20261210-novel-spines', 'door-open':'20261211-registry-door', 'tag-mark':'20261211-tag-label' }[name] || '20261124rich-editor';
+    const sprite = { play:"20261217-covers", pause:"20261217-covers", 'shelf-reading':'20261213-shelves', 'shelf-planned':'20261213-shelves', 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors', 'error-bug':'20261210-error-bug-mark', 'glossary-az':'20261210-admin-icon-set', 'library-trend':'20261210-admin-icon-set', 'author-writing':'20261210-author-writing', 'novel-spines':'20261210-novel-spines', 'door-open':'20261211-registry-door', 'tag-mark':'20261211-tag-label' }[name] || '20261124rich-editor';
     return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=${sprite}#icon-${name}"></use></svg>`;
 }
 
@@ -925,10 +925,7 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     container.classList.toggle('is-edition-preview', editionPreview);
 
     const actualTranslationWordCount = chapters.reduce((sum, chapter) => sum + (Number(chapter.word_count) || 0), 0);
-    const coverUrls = [...new Set(
-        (Array.isArray(novel.cover_urls) ? novel.cover_urls : [novel.cover_url])
-            .filter(url => typeof url === 'string' && url.trim())
-    )];
+    const coverUrls = novelCoverUrls(novel);
     
     const canEdit = novel.can_edit ?? checkUserPermission('edit', novel);
     const canEditChapters = novel.can_edit_chapters ?? canEdit;
@@ -1008,13 +1005,22 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
     const authorName = novel.author || 'Автор не указан';
     const readableAuthorName = novel.authors?.[0]?.pinyin;
 
-    const coverHtml = coverUrls.length ? `
+    const coverButton = coverUrls.length ? `
         <button type="button" class="novel-cover-open" aria-label="Открыть обложки новеллы «${escapeHtml(novel.title)}»">
             <img src="${escapeHtml(coverUrls[0])}" alt="Обложка новеллы «${escapeHtml(novel.title)}»"
                 onerror="handleCoverError(this)" onload="handleCoverLoad(this)">
             ${renderNovelCoverPlaceholder(novel, true)}
         </button>
     ` : renderNovelCoverPlaceholder(novel);
+    const coverHtml = coverUrls.length < 2 ? coverButton : `
+        <div class="novel-cover-carousel" role="group" aria-label="Обложки новеллы">
+            ${coverButton}
+            <div class="novel-cover-controls">
+                <button type="button" data-cover-step="-1" aria-label="Предыдущая обложка">${renderUiIcon('chevron-down')}</button>
+                <span class="novel-cover-position" data-cover-position>1 / ${coverUrls.length}</span>
+                <button type="button" data-cover-step="1" aria-label="Следующая обложка">${renderUiIcon('chevron-down')}</button>
+            </div>
+        </div>`;
 
     const headingHtml = `
         <div class="novel-header-center" data-debug="header-container">
@@ -1425,22 +1431,216 @@ function setupFixedMobilePanels() {
     requestAnimationFrame(syncHeight);
 }
 
-function initializeNovelPageFeatures(novel) {
-    const coverButtons = document.querySelectorAll('.novel-cover-open');
-
-    if (coverButtons.length) {
-        const coverUrls = [...new Set(
-            (Array.isArray(novel.cover_urls) ? novel.cover_urls : [novel.cover_url])
-                .filter(url => typeof url === 'string' && url.trim())
-        )];
-        coverButtons.forEach(button => {
-            button.addEventListener('click', () => showCoverGallery(coverUrls, novel.title));
-        });
-    }
-
+function novelCoverUrls(novel) {
+    const urls = Array.isArray(novel.cover_urls) && novel.cover_urls.length ? novel.cover_urls : [novel.cover_url];
+    return [...new Set(urls.filter(url => typeof url === 'string' && url.trim()))];
 }
 
-function showCoverGallery(coverUrls, title) {
+const COVER_AUTO_ADVANCE_MS = 9000;
+const COVER_WHEEL_IDLE_MS = 150;
+const COVER_WHEEL_ACTIVE_PX = 7;
+const COVER_WHEEL_THRESHOLD_PX = 58;
+const coverSlides = new WeakMap();
+
+function slideCoverImage(image, src, direction = 0) {
+    const previous = coverSlides.get(image);
+    if (previous?.url === src) return;
+    previous?.stop?.();
+    coverSlides.delete(image);
+    if (image.getAttribute('src') === src) return;
+
+    const setImage = () => { image.src = src; };
+    if (!direction || matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        !image.naturalWidth || image.hidden || !image.parentElement?.getClientRects().length ||
+        typeof image.animate !== 'function') {
+        setImage();
+        return;
+    }
+
+    const pending = new Image();
+    pending.referrerPolicy = image.referrerPolicy;
+    let cancelled = false;
+    let clearAnimation;
+    let state = { url: src, stop: () => { cancelled = true; clearAnimation?.(); } };
+    coverSlides.set(image, state);
+
+    pending.onload = () => {
+        if (cancelled || !image.isConnected) return;
+        const ghost = image.cloneNode(false);
+        ghost.removeAttribute('onload');
+        ghost.removeAttribute('onerror');
+        ghost.removeAttribute('id');
+        ghost.alt = '';
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.classList.add('cover-slide-ghost');
+        image.parentElement.append(ghost);
+        setImage();
+        const sign = Math.sign(direction);
+        const options = { duration: 285, easing: 'cubic-bezier(.22,.65,.32,1)' };
+        const outgoing = ghost.animate([
+            { transform: 'translateX(0)' },
+            { transform: 'translateX(' + (-sign * 100) + '%)' }
+        ], options);
+        const incoming = image.animate([
+            { transform: 'translateX(' + (sign * 100) + '%)' },
+            { transform: 'translateX(0)' }
+        ], options);
+        clearAnimation = () => {
+            ghost.remove();
+            outgoing.cancel();
+            incoming.cancel();
+        };
+        const done = () => {
+            ghost.remove();
+            if (coverSlides.get(image) === state) coverSlides.delete(image);
+        };
+        incoming.finished.then(done, done);
+    };
+    pending.onerror = () => {
+        if (cancelled || !image.isConnected) return;
+        coverSlides.delete(image);
+        // Keep the existing cover fallback path in charge of a failed download.
+        setImage();
+    };
+    pending.src = src;
+}
+
+function coverWheelBurst(previous, distance, cross, time) {
+    const magnitude = Math.abs(distance);
+    const horizontal = !!distance && magnitude > Math.abs(cross) * 1.2;
+    const strong = horizontal && magnitude >= COVER_WHEEL_ACTIVE_PX;
+    // Only active movement extends the gesture. Tiny inertia may continue
+    // while fingers are already off the pad, so it cannot keep it locked.
+    const fresh = !previous || time - previous.lastActive >= COVER_WHEEL_IDLE_MS;
+    let state = fresh ? null : { ...previous };
+    if (!horizontal && Math.abs(cross) >= COVER_WHEEL_ACTIVE_PX && !state?.used) state = null;
+    if (!strong) return { state, step: 0, horizontal };
+    if (!state) state = { distance: 0, used: false, lastActive: time };
+    state.lastActive = time;
+    if (state.used) return { state, step: 0, horizontal };
+    if (state.distance * distance < 0) state.distance = 0;
+    state.distance += distance;
+    if (Math.abs(state.distance) < COVER_WHEEL_THRESHOLD_PX) return { state, step: 0, horizontal };
+    state.used = true;
+    return { state, step: Math.sign(state.distance), horizontal };
+}
+
+const coverWheelSurfaces = new WeakMap();
+const coverWheelSelector = '.novel-cover-open, .cover-gallery-main';
+let coverWheelSurface, coverWheelState;
+
+function resolveCoverWheelSurface(doc, x, y) {
+    const hit = doc.elementFromPoint(x, y);
+    const direct = hit?.closest(coverWheelSelector);
+    if (direct) return direct;
+    // The quiet controls sit over the image. Keep the same target even if
+    // the browser has latched the wheel on the panel instead of the cover.
+    const controls = hit?.closest('.novel-cover-controls');
+    return controls?.closest('.novel-cover-carousel')?.querySelector('.novel-cover-open') || null;
+}
+
+function handleCoverWheel(event) {
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    const surface = resolveCoverWheelSurface(document, event.clientX, event.clientY);
+    const step = surface && coverWheelSurfaces.get(surface);
+    if (surface !== coverWheelSurface) coverWheelState = null;
+    coverWheelSurface = surface;
+    if (!step) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
+    const result = coverWheelBurst(coverWheelState, event.deltaX * unit, event.deltaY * unit, event.timeStamp);
+    coverWheelState = result.state;
+    if (result.horizontal) {
+        if (event.cancelable) event.preventDefault();
+        event.stopPropagation();
+    }
+    if (result.step) step(result.step);
+}
+
+let coverWheelListenerInstalled = false;
+function installCoverWheelListener() {
+    if (coverWheelListenerInstalled) return;
+    coverWheelListenerInstalled = true;
+    document.addEventListener('wheel', handleCoverWheel, { passive: false, capture: true });
+}
+
+function bindCoverGestures(surface, root, step) {
+    let start, suppressClick = false;
+    coverWheelSurfaces.set(surface, step);
+    installCoverWheelListener();
+    surface.addEventListener('dragstart', event => event.preventDefault());
+    surface.addEventListener('pointerdown', event => {
+        suppressClick = false;
+        start = event.isPrimary && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+        if (start) surface.setPointerCapture(event.pointerId);
+    });
+    surface.addEventListener('pointercancel', () => { start = null; });
+    surface.addEventListener('pointerup', event => {
+        if (event.pointerId !== start?.id) return;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        start = null;
+        suppressClick = Math.hypot(dx, dy) > 10;
+        if (Math.abs(dx) > 28 && Math.abs(dx) > Math.abs(dy) * 1.25) step(dx < 0 ? 1 : -1);
+    });
+    surface.addEventListener('click', event => {
+        if (suppressClick && event.detail) event.stopImmediatePropagation();
+        suppressClick = false;
+    }, true);
+    root.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault();
+        step(event.key === 'ArrowRight' ? 1 : -1);
+    });
+}
+
+function initializeNovelPageFeatures(novel) {
+    const urls = novelCoverUrls(novel);
+    const buttons = [...document.querySelectorAll('button.novel-cover-open')];
+    if (urls.length < 2) {
+        buttons.forEach(button => button.addEventListener('click', () => showCoverGallery(urls, novel.title)));
+        return;
+    }
+    // Desktop and mobile copies always point to the same cover.
+    const roots = buttons.map(button => button.closest('.novel-cover-carousel'));
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const hover = matchMedia('(hover: hover)');
+    let index = 0, timer;
+    function schedule() {
+        clearTimeout(timer);
+        if (motion.matches || !roots.some(root => root.isConnected)) return;
+        timer = setTimeout(() => {
+            if (document.hidden || document.querySelector('dialog[open]') ||
+                roots.some(root => (hover.matches && root.matches(':hover')) ||
+                    root.matches(':has(:focus-visible), :active'))) schedule();
+            else if (roots.some(root => root.isConnected)) step(1);
+        }, COVER_AUTO_ADVANCE_MS);
+    }
+    function select(next, direction = Math.sign(next - index)) {
+        const newIndex = (next + urls.length) % urls.length;
+        if (newIndex !== index) {
+            index = newIndex;
+            roots.forEach((root, i) => {
+                slideCoverImage(buttons[i].querySelector('img:not(.cover-slide-ghost)'), urls[index], direction);
+                buttons[i].setAttribute('aria-label', 'Открыть обложку ' + (index + 1) + ' из ' + urls.length);
+                root.querySelector('[data-cover-position]').textContent = (index + 1) + ' / ' + urls.length;
+            });
+        }
+        schedule();
+    }
+    function step(direction) { select(index + direction, direction); }
+    roots.forEach((root, i) => {
+        const button = buttons[i];
+        bindCoverGestures(button, root, step);
+        button.addEventListener('click', () => showCoverGallery(urls, novel.title, index, select));
+        root.querySelectorAll('[data-cover-step]').forEach(control =>
+            control.addEventListener('click', () => step(Number(control.dataset.coverStep))));
+        root.addEventListener('pointerleave', schedule);
+        root.addEventListener('focusout', schedule);
+    });
+    schedule();
+}
+
+function showCoverGallery(coverUrls, title, index = 0, onSelect) {
     const images = [...new Set((coverUrls || []).filter(url => typeof url === 'string' && url.trim()))];
     if (!images.length) return;
 
@@ -1452,8 +1652,8 @@ function showCoverGallery(coverUrls, title) {
     gallery.setAttribute('aria-label', 'Обложки новеллы');
     gallery.innerHTML = `
         <div class="cover-gallery-dialog">
-            <button type="button" class="popup-close" aria-label="Закрыть просмотр обложек" autofocus>${renderUiIcon('close')}</button>
-            <div class="cover-gallery-main"><img src="${escapeHtml(images[0])}" alt="Обложка новеллы «${escapeHtml(title || '')}»"></div>
+            <button type="button" class="popup-close" aria-label="Закрыть просмотр обложек">${renderUiIcon('close')}</button>
+            <div class="cover-gallery-main" tabindex="-1" autofocus><img src="${escapeHtml(images[index])}" alt="Обложка новеллы «${escapeHtml(title || '')}»"></div>
             ${images.length > 1 ? `
                 <div class="cover-gallery-thumbnails" aria-label="Выбор обложки">
                     ${images.map((url, index) => `
@@ -1465,11 +1665,12 @@ function showCoverGallery(coverUrls, title) {
         </div>
     `;
 
-    const mainImage = gallery.querySelector('.cover-gallery-main img');
+    const stage = gallery.querySelector('.cover-gallery-main');
+    const mainImage = stage.querySelector('img');
     gallery.querySelector('.popup-close').addEventListener('click', () => gallery.close());
     gallery.addEventListener('click', event => {
         if (event.target.closest('.cover-gallery-thumbnails, .popup-close')) return;
-        if (event.target === mainImage && mainImage.naturalWidth) {
+        if (event.target === stage && mainImage.naturalWidth) {
             const box = mainImage.getBoundingClientRect();
             const scale = Math.min(box.width / mainImage.naturalWidth, box.height / mainImage.naturalHeight);
             const imageWidth = mainImage.naturalWidth * scale;
@@ -1479,16 +1680,32 @@ function showCoverGallery(coverUrls, title) {
         }
         gallery.close();
     });
-    gallery.querySelectorAll('.cover-gallery-thumbnail').forEach(button => {
-        button.addEventListener('click', () => {
-            const index = Number(button.dataset.coverIndex);
-            mainImage.src = images[index];
-            gallery.querySelectorAll('.cover-gallery-thumbnail').forEach(item => item.classList.toggle('is-active', item === button));
+    const thumbnails = [...gallery.querySelectorAll('.cover-gallery-thumbnail')];
+    function select(next, direction = Math.sign(next - index)) {
+        const newIndex = (next + images.length) % images.length;
+        if (index !== newIndex) slideCoverImage(mainImage, images[newIndex], direction);
+        index = newIndex;
+        thumbnails.forEach((item, i) => {
+            item.classList.toggle('is-active', i === index);
+            item.setAttribute('aria-pressed', String(i === index));
         });
-    });
-    gallery.addEventListener('close', () => gallery.remove(), { once: true });
+        const current = thumbnails[index];
+        if (current) {
+            const strip = current.parentElement;
+            const bounds = strip.getBoundingClientRect();
+            const item = current.getBoundingClientRect();
+            if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
+            else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
+        }
+    }
+    if (thumbnails.length) {
+        bindCoverGestures(stage, gallery, step => select(index + step, step));
+        thumbnails.forEach((button, i) => button.addEventListener('click', () => select(i)));
+    }
+    gallery.addEventListener('close', () => { gallery.remove(); onSelect?.(index); }, { once: true });
     document.body.appendChild(gallery);
     gallery.showModal();
+    if (thumbnails.length) select(index);
 }
 
 function closeCoverGallery() {
@@ -1735,9 +1952,10 @@ function handleCoverError(img) {
         const fileId = img.src.split('/d/')[1];
         if (fileId) {
             // Пробуем другую форму ссылки
+            const failedUrl = img.src;
             const alternativeUrl = `https://drive.google.com/thumbnail?id=${fileId}&sz=s1000`;
             setTimeout(() => {
-                if (img.isConnected) img.src = alternativeUrl;
+                if (img.isConnected && img.src === failedUrl) img.src = alternativeUrl;
             }, 1000);
         }
     }
@@ -1944,24 +2162,17 @@ async function handleNovelSubmit(e) {
     novelData.is_personal = form.querySelector('#is-personal-novel')?.checked || false;
     novelData.tags = Array.from(form.querySelectorAll('#tags-container input:checked'), tag => tag.value);
 
-    const coverType = document.querySelector('input[name="cover-type"]:checked')?.value;
-    const coverFile = document.getElementById('cover-file');
-
-    const coverUrl = form.querySelector('#cover-url');
-    const newCoverUrl = coverType === 'url' && coverUrl?.value.trim() &&
-        (!novelData.novel_id || coverUrl.value.trim() !== coverUrl.defaultValue.trim());
-    if ((coverType === 'file' && coverFile?.files.length > 0) || newCoverUrl) {
-        try {
-            updateProgress(20, newCoverUrl ? 'Загружаем изображение…' : 'Сжатие изображения...');
-            const image = newCoverUrl ? await loadCoverFromUrl(coverUrl.value.trim()) : coverFile.files[0];
-            novelData.cover_base64 = await fileToBase64(image, 800, 0.85);
-            novelData.cover_url = '';
-        } catch (error) {
-            showToast('Ошибка загрузки обложки: ' + error.message, 'error');
-            STATE.isSubmittingNovel = false;
-            showLoading(false);
-            return;
+    delete novelData.cover_url;
+    try {
+        Object.assign(novelData, await form.prepareCovers?.());
+        if (novelData.covers?.length && new Blob([JSON.stringify(novelData)]).size > 16 * 1024 * 1024 - 1024) {
+            throw new Error('Добавьте часть обложек после первого сохранения.');
         }
+    } catch (error) {
+        showToast('Ошибка загрузки обложки: ' + error.message, 'error');
+        STATE.isSubmittingNovel = false;
+        showLoading(false);
+        return;
     }
 
     try {
