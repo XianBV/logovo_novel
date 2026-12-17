@@ -1,6 +1,7 @@
 const HEADER_BRAND_SLOTS = { lair:'Логово', novels:'новелл', admin:'Админ-панель' };
 let brandRefreshTimer;
 let brandRequestSequence = 0;
+let brandNextRefreshAt = 0;
 function brandSvgUrl(value) {
     return 'url("data:image/svg+xml;charset=utf-8,' + encodeURIComponent(value).replaceAll("'", '%27') + '")';
 }
@@ -27,6 +28,7 @@ function setBrandWord(element, url) {
 async function refreshHeaderBranding() {
     clearTimeout(brandRefreshTimer);
     const seq = ++brandRequestSequence;
+    brandNextRefreshAt = Date.now() + 5000;
     let wait = 120000;
     try {
         const resp = await fetch(getNormalApiBase() + '/query?action=getHeaderBranding', { cache:'no-store', signal:AbortSignal.timeout(5000) });
@@ -49,12 +51,17 @@ async function refreshHeaderBranding() {
     } catch {
         if (seq === brandRequestSequence) document.querySelectorAll('#main-header [data-brand-word], #main-header [data-admin-brand-label]').forEach(el => setBrandWord(el, null));
     } finally {
-        if (seq === brandRequestSequence) brandRefreshTimer = setTimeout(() => {
-            if (!document.hidden) refreshHeaderBranding();
-        }, wait);
+        if (seq === brandRequestSequence) {
+            brandNextRefreshAt = Date.now() + wait;
+            brandRefreshTimer = setTimeout(() => {
+                if (!document.hidden) refreshHeaderBranding();
+            }, wait);
+        }
     }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshHeaderBranding(); });
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() >= brandNextRefreshAt) refreshHeaderBranding();
+});
 
 function brandLocalDate(value) {
     if (!value) return '';
