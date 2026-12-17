@@ -10123,14 +10123,6 @@ body:has(#page-content-container > .profile-page) {
   flex: 0 0 2.75rem;
   height: 2.75rem;
 }
-.novel-editor-draft-status {
-  color: var(--text-secondary);
-  display: block;
-  width: min(65rem, calc(100% - 2 * var(--editor-gutter, 1rem)));
-  margin: .15rem auto;
-  font-size: .83rem;
-}
-.novel-editor-draft-status:empty { display: none; }
 .novel-editor-actions button[type="submit"]:disabled {
   opacity: .55;
   cursor: not-allowed;

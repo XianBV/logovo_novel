@@ -46,9 +46,10 @@ function setupAdminTagDictionary(root) {
         ready = false,
         owner = false,
         writing = false;
+    let sortChosen = view.sortChosen === true;
     let scope = view.scope || 'all',
-        sort = view.sort || 'popular',
-        page = view.page || 0;
+        sort = (sortChosen && ['az', 'za', 'popular', 'rare'].includes(view.sort)) ? view.sort : 'az',
+        page = !view.sort || view.sort === sort ? (view.page || 0) : 0;
     let selected = requested || view.id || '',
         reading = !!requested,
         editing = '',
@@ -92,7 +93,7 @@ function setupAdminTagDictionary(root) {
     }
     function remember() {
         try {
-            sessionStorage.setItem(storageKey, JSON.stringify({ id: selected, scope, sort, page, term: input.value }));
+            sessionStorage.setItem(storageKey, JSON.stringify({ id: selected, scope, sort, sortChosen, page, term: input.value }));
         } catch {}
     }
     function list() {
@@ -783,6 +784,7 @@ function setupAdminTagDictionary(root) {
                 return;
             case 'alpha':
             case 'count':
+                sortChosen = true;
                 sort = at === 'alpha' ? (sort === 'az' ? 'za' : 'az') : sort === 'popular' ? 'rare' : 'popular';
                 refresh();
                 query('[data-at="' + at + '"]').focus({ preventScroll: true });

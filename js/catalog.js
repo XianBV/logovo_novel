@@ -1428,10 +1428,11 @@ function handleTooltipMouseOver(event) {
     const target = event.target.closest(tooltipTargetSelector);
     if (!target || target.contains(event.relatedTarget)) return;
     const anchored = target.matches(novelHintSelector);
-    const delayed = anchored || target.matches(delayedTooltipSelector);
+    const glossary = target.hasAttribute('data-glossary-hint');
+    const delayed = anchored || glossary || target.matches(delayedTooltipSelector);
     if (delayed && (event.sourceCapabilities?.firesTouchEvents ||
         (activeDescriptionHint?.touch && activeDescriptionHint.target === target))) return;
-    startDescriptionTooltip(target, event, anchored ? 1000 : delayed ? deliberateHoverDelay : 0);
+    startDescriptionTooltip(target, event, anchored || glossary ? 1000 : delayed ? deliberateHoverDelay : 0);
 }
 
 function handleTooltipTap(event) {

@@ -134,17 +134,21 @@ async function renderNovelFormPage(novelId = null) {
         </div>` : ''}
         <div class="novel-editor-body">
             ${sections.map(([id, , , markup], index) => `<section id="novel-editor-panel-${id}" role="tabpanel"
-                aria-labelledby="novel-editor-tab-${id}" class="novel-editor-panel" ${index === 0 ? '' : 'hidden'}>
+                aria-labelledby="novel-editor-tab-${id}" tabindex="-1" class="novel-editor-panel" ${index === 0 ? '' : 'hidden'}>
                 ${markup}
             </section>`).join('')}
+            ${sections.length > 1 ? `<nav class="novel-editor-bottom-nav" aria-label="Переход к разделу редактора">
+                ${sections.map(([id, title], index) => `<button type="button" data-novel-editor-jump="${id}"
+                    aria-controls="novel-editor-panel-${id}"${index === 0 ? ' aria-current="true"' : ''}>${title}</button>`).join('')}
+            </nav>` : ''}
             <footer class="novel-editor-actions">
-                ${canEdit ? '<span class="novel-editor-draft-status" role="status" data-novel-draft-status></span>' : ''}
                 <div class="novel-editor-action-buttons">
-                    ${canDelete ? `<button type="button" class="btn btn-ghost novel-editor-trash"
+                    ${canDelete ? `<button type="button" class="btn btn-ghost novel-editor-trash" aria-label="Удалить новеллу"
                         onclick="handleDeleteNovel(${Number(novel.novel_id)})">
-                        ${renderUiIcon('trash')} Удалить
+                        ${renderUiIcon('trash')} <span class="novel-editor-trash-label">Удалить</span>
                     </button>` : ''}
-                    <button type="button" class="btn btn-ghost" onclick="goBackInHistory()">${canEdit || canDelete ? 'Отмена' : 'Назад'}</button>
+                    ${canEdit ? '<span class="novel-editor-draft-status" role="status" data-novel-draft-status></span>' : ''}
+                    <button type="button" class="btn btn-ghost novel-editor-cancel" onclick="goBackInHistory()">${canEdit || canDelete ? 'Отмена' : 'Назад'}</button>
                     ${canEdit ? `<button type="submit" class="btn btn-primary">${isEdit ? 'Сохранить' : directPublish ? 'Создать новеллу' : 'Сохранить черновик'}</button>` : ''}
                 </div>
             </footer>
@@ -1273,6 +1277,15 @@ function setupNovelEditorTabs(container, loadAccess) {
         const tab = event.target.closest('[role="tab"]');
         if (tab) activateNovelEditorTab(tab);
     });
+    container.querySelector('.novel-editor-bottom-nav')?.addEventListener('click', event => {
+        const shortcut = event.target.closest('[data-novel-editor-jump]');
+        const tab = tabs.find(item => shortcut && item.getAttribute('aria-controls') === shortcut.getAttribute('aria-controls'));
+        if (!tab) return;
+        activateNovelEditorTab(tab);
+        const panel = container.querySelector('#' + tab.getAttribute('aria-controls'));
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: 'start', inline: 'nearest' });
+    });
     tablist.addEventListener('keydown', event => {
         const index = tabs.indexOf(event.target);
         if (index < 0) return;
@@ -1297,6 +1310,11 @@ function setupNovelEditorTabs(container, loadAccess) {
 function activateNovelEditorTab(tab) {
     if (tab.getAttribute('aria-selected') === 'true') return;
     const tabs = tab.parentElement.querySelectorAll('[role="tab"]');
+    const panelId = tab.getAttribute('aria-controls');
+    tab.closest('.novel-editor-page').querySelectorAll('[data-novel-editor-jump]').forEach(button => {
+        if (button.getAttribute('aria-controls') === panelId) button.setAttribute('aria-current', 'true');
+        else button.removeAttribute('aria-current');
+    });
     for (const item of tabs) {
         const active = item === tab;
         item.setAttribute('aria-selected', String(active));
