@@ -1362,7 +1362,7 @@ function filterByTag(tagName) {
 
 const novelHintSelector = '.novel-page-actions [data-novel-hint], .chapter-item-v2 [data-tooltip]';
 const tooltipTargetSelector = '[data-description], ' + novelHintSelector;
-const delayedTooltipSelector = '.novel-editor-tag-item, .chapter-item-v2 [data-tooltip], .cm-tile';
+const delayedTooltipSelector = '.novel-editor-tag-item, .chapter-item-v2 [data-tooltip], .cm-tile, .chapter-form-page [data-description]';
 const deliberateHoverDelay = 900;
 let activeDescriptionHint = null;
 
@@ -1432,7 +1432,9 @@ function handleTooltipMouseOver(event) {
     const delayed = anchored || glossary || target.matches(delayedTooltipSelector);
     if (delayed && (event.sourceCapabilities?.firesTouchEvents ||
         (activeDescriptionHint?.touch && activeDescriptionHint.target === target))) return;
-    startDescriptionTooltip(target, event, anchored || glossary ? 1000 : delayed ? deliberateHoverDelay : 0);
+    const delay = target.closest('.chapter-form-page') ? 1500 :
+        anchored || glossary ? 1000 : delayed ? deliberateHoverDelay : 0;
+    startDescriptionTooltip(target, event, delay);
 }
 
 function handleTooltipTap(event) {

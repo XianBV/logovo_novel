@@ -61,14 +61,14 @@
 
     <link rel="stylesheet" href="style.css?v=20261217-request-title">
     <link rel="stylesheet" href="css/chapter-manager.css?v=art-manager-20261215">
-    <link rel="stylesheet" href="css/reader.css?v=20261216-novel-art">
+    <link rel="stylesheet" href="css/reader.css?v=20261217-chapter-illustrations">
     <link rel="stylesheet" href="css/admin-workspace.css?v=20261216-tooltip-thirds">
     <link rel="stylesheet" href="css/admin-users.css?v=20261213-personal">
     <link rel="stylesheet" href="css/admin-authors.css?v=20261211-author-ink-blue-works">
     <link rel="stylesheet" href="css/admin-novels.css?v=20261211-novels-reset-icon">
     <link rel="stylesheet" href="css/admin-tags.css?v=20261216-binding">
     <link rel="stylesheet" href="css/admin-trash.css?v=20261213-footer">
-    <link rel="stylesheet" href="css/admin-submissions.css?v=20261211-submission-number">
+    <link rel="stylesheet" href="css/admin-submissions.css?v=20261217-copy-fields">
     <link rel="stylesheet" href="css/novel-grid.css?v=20261216-warning-trash">
     <link rel="stylesheet" href="css/admin-settings.css?v=20261216-login">
     <link rel="stylesheet" href="css/login.css?v=20261216-river">
@@ -77,7 +77,8 @@
     <link rel="stylesheet" href="css/profile-projects.css?v=20261213-projects">
     <link rel="stylesheet" href="css/profile-requests.css?v=20261215-proposal-types">
     <link rel="stylesheet" href="vendor/quill-2.0.3.css">
-    <link rel="stylesheet" href="css/novel-editor.css?v=20261217-author-live">
+    <link rel="stylesheet" href="css/novel-editor.css?v=20261217-draft-exit">
+    <link rel="stylesheet" href="css/chapter-desk.css?v=20261217-chapter-size">
     <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261209-no-novel-rule">
     <link rel="stylesheet" href="css/header-branding.css?v=20261216-guest-avatar-all">
     <link rel="stylesheet" href="css/site-search.css?v=20261215-search-refine">
@@ -189,7 +190,10 @@
                 const overlay = document.getElementById('chapter-load-overlay');
                 const isMissing = document.querySelector('meta[name="lovo-not-found"]');
                 document.body.classList.toggle('chapter-manager-open', page === 'manage-chapters' && !isMissing);
-                if (page === 'chapter-read' && !isMissing && overlay) {
+                if ((page === 'add-chapter' || page === 'edit-chapter') && !isMissing) {
+                    document.body.classList.add('chapter-editor-page-open');
+                    header?.classList.add('is-hidden');
+                } else if (page === 'chapter-read' && !isMissing && overlay) {
                     overlay.append(document.getElementById('reader-bookmark-loading-template').content.cloneNode(true));
                     overlay.style.display = 'grid';
                 } else {
@@ -431,8 +435,12 @@
                     </div>
                 </div>
             </template>
-            <script src="js/novel-editor.js?v=20261217-author-dropdown"></script>
+            <script src="js/novel-editor.js?v=20261217-draft-exit"></script>
+            <script src="js/chapter-desk.js?v=20261217-chapter-size"></script>
             <script>
+                if (document.body.classList.contains('chapter-editor-page-open')) {
+                    showChapterDeskLoading(document.getElementById('page-content-container'));
+                }
                 if (document.documentElement.hasAttribute('data-admin-boot')) {
                     document.getElementById('page-content-container').append(
                         document.getElementById('admin-startup-template').content.cloneNode(true)
@@ -973,16 +981,16 @@
     <script src="js/theme.js?v=20261202theme"></script>
 
     <!-- Страницы и предметные области -->
-    <script src="js/navigation.js?v=20261215-search-refine"></script>
+    <script src="js/navigation.js?v=20261217-desk"></script>
     <script src="js/novel-cover.js?v=20261216-binding"></script>
-    <script src="js/catalog.js?v=20261217-glossary-hint"></script>
+    <script src="js/catalog.js?v=20261217-chapter-size"></script>
     <script src="js/site-search.js?v=20261216-binding"></script>
     <script src="js/home.js?v=20261216-binding"></script>
     <script src="js/glossary-requests.js?v=20261209-catalog-entry"></script>
     <script src="js/novels.js?v=20261217-review"></script>
     <script src="js/novel-gallery.js?v=20261214-inline-glossary"></script>
     <script src="js/reader.js?v=20261216-novel-art"></script>
-    <script src="js/chapters.js?v=20261215-publication-hold"></script>
+    <script src="js/chapters.js?v=20261217-chapter-size"></script>
     <script src="js/chapter-manager.js?v=20261216-novel-art"></script>
     <script src="js/profile-projects.js?v=20261216-binding"></script>
     <script src="js/profile-requests.js?v=20261217-request-title"></script>
@@ -1000,7 +1008,7 @@
     <script src="js/admin-overview.js?v=20261216-tooltip-thirds"></script>
     <script src="js/admin-supabase-usage.js?v=20261216-tooltip-thirds"></script>
     <script src="js/header-branding.js?v=20261210-lit-windows"></script>
-    <script src="js/admin-submissions.js?v=20261217-review-author-live"></script>
+    <script src="js/admin-submissions.js?v=20261217-copy-fields"></script>
     <script src="js/admin-novels.js?v=20261216-binding"></script>
     <script src="js/admin-library-statistics.js?v=20261211-library-gestures"></script>
     <script src="js/admin-author-trash.js?v=20261212-days"></script>
@@ -1017,7 +1025,7 @@
     <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261216-login"></script>
+    <script src="script.js?v=20261217-desk"></script>
 
 </body>
 </html>

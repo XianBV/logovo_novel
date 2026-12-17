@@ -152,6 +152,11 @@ async function renderPage(page, params = {}, options = {}) {
 }
 
 async function renderPageContent(page, params = {}, options = {}) {
+    const editorForm = document.querySelector('#novel-form.novel-editor-workspace');
+    const editorRoute = editorForm?.novelDraftRoute;
+    if (editorRoute && (page !== editorRoute.page || String(params.id || '') !== editorRoute.id)) {
+        editorForm.clearNovelDraft?.();
+    }
     if (typeof closeSiteSearchSurface === 'function') closeSiteSearchSurface();
     const { scrollToTop = false, restoreReaderScroll = false, readerEntryId = null } = options;
     const readerOptions = { previousReaderEntryId: readerEntryId, restoreFromHistory: restoreReaderScroll };
@@ -232,6 +237,7 @@ async function renderPageContent(page, params = {}, options = {}) {
             else if (page === 'novel-glossary' || page === 'novel-term-editor') showNovelGlossaryLoading(pageViewContainer);
             else if (page === 'novel-gallery') showNovelGlossaryLoading(pageViewContainer, 'Загрузка галереи');
             else if (page === 'novel-details') showNovelDetailsSkeleton(pageViewContainer, params.id);
+            else if (isChapterEditorPage) showChapterDeskLoading(pageViewContainer);
             else if (page === 'manage-chapters') showChapterManagerSkeleton(pageViewContainer);
             else if (page === 'home') showHomeSkeleton(pageViewContainer);
             else if (page === 'profile') showProfileStartup(pageViewContainer, params.tab);
@@ -578,6 +584,16 @@ function getBreadcrumbs(page, params = {}) {
     // Возвращаем готовый HTML в контейнере
     return `<div class="breadcrumbs">${breadcrumbs}</div>`;
 }
+
+// A document restored from the browser's back/forward cache is not a reload.
+window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    const form = document.querySelector('#novel-form.novel-editor-workspace');
+    if (!form?.novelDraftRoute) return;
+    form.clearNovelDraft?.();
+    const { page, params } = readPageRoute(new URLSearchParams(location.search));
+    void renderPage(page, params);
+});
 
 window.addEventListener('popstate', event => {
     if (typeof syncSiteSearchHistory === 'function' && syncSiteSearchHistory(event)) return;

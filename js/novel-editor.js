@@ -1019,6 +1019,10 @@ function renderNovelEditorCover(novel) {
     </section>`;
 }
 
+let activeNovelDraftKey = null;
+let reloadNovelDraftUrl = globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type === 'reload'
+    ? location.pathname + location.search : null;
+
 function setupNovelEditorDraft(form, userId, isEdit) {
     const id = form.elements.namedItem('novel_id').value || 'new';
     const key = userId == null ? null : `novel-editor:draft:v1:${userId}:${id}`;
@@ -1038,7 +1042,16 @@ function setupNovelEditorDraft(form, userId, isEdit) {
     const canonical = value => window.NovelDescription.writeNovelDescription(window.NovelDescription.readNovelDescription(value));
     const initialDescription = canonical(description.value);
     let restored, needsCover = false, closed = false;
-    try { restored = key && JSON.parse(sessionStorage.getItem(key)); } catch {}
+    const route = readPageRoute(new URLSearchParams(location.search));
+    const mayRestore = activeNovelDraftKey === key ||
+        (reloadNovelDraftUrl === location.pathname + location.search && isNovelEditorPage(route.page));
+    activeNovelDraftKey = key;
+    reloadNovelDraftUrl = null;
+    form.novelDraftRoute = { page: route.page, id: String(route.params.id || '') };
+    try {
+        if (key && mayRestore) restored = JSON.parse(sessionStorage.getItem(key));
+        else if (key) sessionStorage.removeItem(key);
+    } catch {}
     for (const field of controls) {
         const previous = restored?.fields?.[controlKey(field)];
         if (typeof previous !== typeof read(field)) continue;
@@ -1077,7 +1090,7 @@ function setupNovelEditorDraft(form, userId, isEdit) {
                 else sessionStorage.removeItem(key);
             }
             status.textContent = needsCover && !file.files.length ? 'Выберите файл обложки заново.'
-                : changes.length || draft.coverFile ? (key ? 'Черновик в этой вкладке' : '') : '';
+                : changes.length || draft.coverFile ? (key ? 'Черновик сохранится при перезагрузке' : '') : '';
         } catch {
             status.textContent = 'Браузер не смог сохранить черновик.';
         }
@@ -1091,6 +1104,7 @@ function setupNovelEditorDraft(form, userId, isEdit) {
     form.canSubmitNovelDraft = () => !button.disabled;
     form.clearNovelDraft = () => {
         closed = true;
+        if (activeNovelDraftKey === key) activeNovelDraftKey = null;
         try { if (key) sessionStorage.removeItem(key); } catch {}
     };
     refresh();

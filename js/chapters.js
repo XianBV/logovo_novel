@@ -7,7 +7,6 @@ console.log('📦 chapters.js загружен');
 
 let chapterSortOrder = 'asc';
 let chapterNumberCheckTimeout = null;
-let lastCheckedNumber = null;
 
 //======================================================
 // ПРОГРЕСС ЧТЕНИЯ
@@ -639,7 +638,9 @@ function normalizeChapterRichColor(color) {
         .join('')}`;
 }
 
-function normalizeChapterRichSize(size, fallback = 18) {
+const CHAPTER_BASE_PX = 18;
+
+function normalizeChapterRichSize(size, fallback = CHAPTER_BASE_PX) {
     const numeric = Number(size);
     return Number.isFinite(numeric) && numeric >= 10 && numeric <= 48
         ? Math.round(numeric)
@@ -653,7 +654,7 @@ function parseChapterRichDocument(value) {
         const parsed = typeof value === 'string' ? JSON.parse(value) : value;
         if (!parsed || !Array.isArray(parsed.blocks)) return null;
         return {
-            version: 1,
+            version: parsed.version === 2 ? 2 : 1,
             blocks: parsed.blocks
         };
     } catch (error) {
@@ -766,9 +767,89 @@ async function setupChapterHistoryScroll(entryId, restoreFromHistory) {
     };
 }
 
-function renderChapterRichRuns(runs = [], editing = false) {
+const CHAPTER_NEW_IMAGE_LIMIT = 4;
+const CHAPTER_IMAGE_DATA = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const CHAPTER_IMAGE_ID = /^[A-Za-z0-9_.:-]{1,160}$/;
+
+function safeChapterImageSource(value) {
+    if (!value) return '';
+    try {
+        const url = new URL(value);
+        if (url.protocol !== 'https:' || url.port || url.username || url.password) return '';
+        return (url.hostname.endsWith('.googleusercontent.com') || (url.hostname === 'docs.google.com' && url.pathname.startsWith('/docs-images-rt/')))
+            ? url.href : '';
+    } catch {
+        return '';
+    }
+}
+
+function renderChapterImage(image, editing = false, allowDraftImages = false) {
+    const id = CHAPTER_IMAGE_ID.test(image.id || '') ? image.id : '';
+    const data = (editing || allowDraftImages) && String(image.data || '').length <= 1398130 &&
+        CHAPTER_IMAGE_DATA.test(image.data || '') ? image.data : '';
+    if (!id && !data) return '';
+    const src = id ? safeChapterImageSource(image.src) : data;
+    const alt = escapeHtml(String(image.alt || 'Иллюстрация к главе').slice(0, 160));
+    const content = src
+        ? `<img src="${escapeHtml(src)}" alt="${alt}" draggable="false" decoding="async"${editing ? '' : ' loading="lazy" referrerpolicy="no-referrer"'}>`
+        : '<span class="chapter-inline-image-unavailable">Иллюстрация недоступна</span>';
+    if (!editing) return `<span class="chapter-inline-image">${content}</span>`;
+    return `<span class="chapter-inline-image" contenteditable="false" data-chapter-image="1" data-image-id="${id}" data-image-alt="${alt}">
+        ${content}<button type="button" class="chapter-inline-image-remove" aria-label="Удалить иллюстрацию" title="Удалить иллюстрацию">×</button>
+    </span>`;
+}
+
+async function prepareChapterImage(file) {
+    if (!file.size || file.size > 20 * 1024 * 1024 || !/^image\/(jpeg|png|webp|gif)$/i.test(file.type)) {
+        throw new Error('Выберите изображение JPG, PNG, WebP или GIF размером до 20 МБ.');
+    }
+    const url = URL.createObjectURL(file);
+    try {
+        const image = new Image();
+        image.src = url;
+        try {
+            await image.decode();
+        } catch {
+            throw new Error('Не удалось открыть изображение. Попробуйте другой файл.');
+        }
+        if (image.naturalWidth * image.naturalHeight > 50_000_000) {
+            throw new Error('У изображения слишком большое разрешение. Сначала уменьшите его.');
+        }
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d', { alpha: false });
+        const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+        for (const [size, quality] of [[1, .84], [1, .7], [.8, .75], [.6, .7], [.45, .65]]) {
+            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale * size));
+            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale * size));
+            context.fillStyle = '#fff';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const data = canvas.toDataURL('image/jpeg', quality);
+            // Stay below the API budget and leave room in local draft storage.
+            if (data.length <= 820000 && CHAPTER_IMAGE_DATA.test(data)) {
+                return { data, alt: String(file.name || '').replace(/\.[^.]+$/, '').slice(0, 160) || 'Иллюстрация к главе' };
+            }
+        }
+        throw new Error('Не удалось уменьшить иллюстрацию. Попробуйте файл меньшего размера.');
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+function chapterRichHasImages(value) {
+    return parseChapterRichDocument(value)?.blocks.some(block =>
+        Array.isArray(block.runs) && block.runs.some(run => !!run?.image)
+    ) || false;
+}
+
+function renderChapterRichRuns(runs = [], editing = false, allowDraftImages = false) {
     const groups = [];
     for (const run of runs) {
+        if (run.image) {
+            const html = renderChapterImage(run.image, editing, allowDraftImages);
+            if (html) groups.push({ term: null, html });
+            continue;
+        }
         let content = escapeHtml(run.text || '').replace(/\n/g, '<br>');
         if (!content) continue;
         if (run.bold) content = `<strong>${content}</strong>`;
@@ -778,9 +859,12 @@ function renderChapterRichRuns(runs = [], editing = false) {
 
         const styles = [];
         const color = normalizeChapterRichColor(run.color);
-        const size = run.size ? normalizeChapterRichSize(run.size, 18) : null;
+        const size = run.size ? normalizeChapterRichSize(run.size) : CHAPTER_BASE_PX;
         if (color) styles.push(`color:${color}`);
-        if (size) styles.push(`font-size:${size}px`);
+        // Keep absolute sizes in the editor, but scale with the reader in preview and reading mode.
+        if (size !== CHAPTER_BASE_PX) {
+            styles.push(editing ? `font-size:${size}px` : `font-size:${size / CHAPTER_BASE_PX}em`);
+        }
         if (styles.length) content = `<span style="${styles.join(';')}">${content}</span>`;
         const term = run.term && window.NovelDescription.descriptionTermReference(run.term);
         if (groups.length && groups.at(-1).term === term) groups.at(-1).html += content;
@@ -789,13 +873,13 @@ function renderChapterRichRuns(runs = [], editing = false) {
     return groups.map(({ term, html }) => term ? window.NovelDescription.renderPhraseMark(term, html, editing) : html).join('');
 }
 
-function renderChapterRichContent(value, fallbackText = '') {
+function renderChapterRichContent(value, fallbackText = '', allowDraftImages = false) {
     const documentData = parseChapterRichDocument(value);
     if (!documentData) return formatChapterText(fallbackText);
 
     const blocks = documentData.blocks.map(block => {
         if (block.type === 'divider') return '<hr class="chapter-divider">';
-        const content = renderChapterRichRuns(Array.isArray(block.runs) ? block.runs : []);
+        const content = renderChapterRichRuns(Array.isArray(block.runs) ? block.runs : [], false, allowDraftImages);
         if (block.type === 'quote') {
             return `<blockquote class="chapter-quote"><p>${content || '<br>'}</p></blockquote>`;
         }
@@ -845,10 +929,10 @@ function collectChapterEditorRuns(root) {
             underline: !!style.underline,
             strike: !!style.strike,
             color: normalizeChapterRichColor(style.color),
-            size: style.size ? normalizeChapterRichSize(style.size, 18) : null
+            size: style.size && style.size !== CHAPTER_BASE_PX ? normalizeChapterRichSize(style.size) : null
         };
         const previous = runs[runs.length - 1];
-        const sameStyle = previous &&
+        const sameStyle = previous && !previous.image &&
             previous.term === normalized.term &&
             previous.bold === normalized.bold &&
             previous.italic === normalized.italic &&
@@ -868,6 +952,17 @@ function collectChapterEditorRuns(root) {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
 
         const element = node;
+        if (element.dataset?.chapterImage) {
+            const alt = String(element.dataset.imageAlt || '').slice(0, 160);
+            const id = element.dataset.imageId || '';
+            const src = element.querySelector('img')?.getAttribute('src') || '';
+            if (CHAPTER_IMAGE_ID.test(id)) {
+                runs.push({ image: { id, src: safeChapterImageSource(src), alt } });
+            } else if (src.length <= 1398130 && CHAPTER_IMAGE_DATA.test(src)) {
+                runs.push({ image: { data: src, alt } });
+            }
+            return;
+        }
         if (element.tagName === 'BR') {
             appendRun('\n', inherited);
             return;
@@ -940,7 +1035,7 @@ function serializeChapterEditorContent() {
     if (blocks.length === 0) blocks.push({ type: 'paragraph', runs: [] });
 
     return {
-        version: 1,
+        version: 2,
         blocks
     };
 }
@@ -1161,11 +1256,9 @@ async function renderChapterFormPage(
     let novelData = null;
     let nextChapterNumber = '';
     let lastVolumeName = '';
-    let existingVolumes = [];
     let uniqueVolumes = [];
-    let volumeShortcutButtons = '';
-
-    showLoading(true, { title: 'Загрузка данных...' });
+    const loading = showChapterDeskLoading(container);
+    const request = loading.request = {};
 
     try {
         // Если это редактирование, сначала получаем данные главы
@@ -1241,23 +1334,19 @@ async function renderChapterFormPage(
             console.log('ℹ️ Нет глав для автозаполнения тома (isEdit:', isEdit, ', глав:', novelData?.chapters?.length || 0, ')');
         }
         
-        // Собираем уникальные названия томов для datalist
-        existingVolumes = novelData.chapters.map(ch => ch.volume_name).filter(Boolean);
-        uniqueVolumes = [...new Set(existingVolumes)];
-        volumeShortcutButtons = uniqueVolumes.map(vol => `
-            <button type="button" class="chapter-volume-chip" data-volume-name="${escapeHtml(vol)}">
-                ${escapeHtml(vol)}
-            </button>
-        `).join('');
-       
+        uniqueVolumes = [...new Set((novelData.chapters || []).map(ch => ch.volume_name).filter(Boolean))];
     } catch (error) {
-        showToast('Ошибка загрузки: ' + error.message, 'error');
-        showLoading(false);
-        goBackInHistory();
+        if (!loading.isConnected || loading.request !== request) return;
+        loading.remove();
+        container.innerHTML = `<div class="desk-error"><p>${escapeHtml(error.message || 'Не удалось открыть редактор')}</p>
+            <button type="button" class="btn btn-secondary" data-desk-back>Назад</button>
+            <button type="button" class="btn btn-primary" data-desk-retry>Повторить</button></div>`;
+        container.querySelector('[data-desk-back]').onclick = () => goBackInHistory();
+        container.querySelector('[data-desk-retry]').onclick = () => renderChapterFormPage(
+            novelId, chapterId, chapterNumber, returnTo, suggestedNumber);
         return;
     }
-    
-    showLoading(false);
+    if (!loading.isConnected || loading.request !== request) return;
 
     const useNovelSlug = (novelData.access_type === 'link_only' || novelData.access_type === 'private') && novelData.slug;
     const novelReference = useNovelSlug ? novelData.slug : novelData.novel_id;
@@ -1286,10 +1375,6 @@ async function renderChapterFormPage(
         );
     }
 
-    const breadcrumbs = getBreadcrumbs(isEdit ? 'edit-chapter' : 'add-chapter', {
-        novelId: novelReference,
-        novelTitle: novelData.title
-    });
     const chapterHeld = isChapterPublicationHeld(chapterData);
     const publishAtValue = chapterData && !chapterHeld
         ? formatChapterDateTimeLocal(chapterData.publish_at)
@@ -1312,20 +1397,8 @@ async function renderChapterFormPage(
         };
     
     container.innerHTML = `
-        <div class="page-content chapter-form-page">
-            <div class="chapter-editor-topbar">
-                ${breadcrumbs}
-                <div class="chapter-editor-topbar-actions">
-                    <button type="button" class="chapter-editor-action-btn"
-                            onclick="returnFromChapterEditor()">
-                        Отмена
-                    </button>
-                    <button type="submit" class="chapter-editor-action-btn chapter-editor-action-btn-primary"
-                            form="chapter-form">
-                        ${isEdit ? 'Сохранить' : 'Создать'}
-                    </button>
-                </div>
-            </div>
+        <div class="chapter-form-page" data-layout="${chapterDeskLayout()}">
+            ${chapterDeskHeader(novelData.title, isEdit)}
 
             <div class="chapter-draft-banner" id="chapter-draft-banner" hidden>
                 <div>
@@ -1342,112 +1415,30 @@ async function renderChapterFormPage(
                 <input type="hidden" id="chapter-novel-id" name="novel_id" value="${novelId}">
                 ${chapterId ? `<input type="hidden" name="chapter_id" value="${chapterId}">` : ''}
 
-                <section class="chapter-editor-meta-card">
-                    <div class="form-row chapter-editor-meta-grid chapter-editor-meta-grid-primary">
-                        <div class="form-group">
-                            <label for="volume-name">Том</label>
-                            <input type="text" id="volume-name" name="volume_name"
-                                   class="form-input"
-                                   value="${chapterData && chapterData.volume_name ? escapeHtml(chapterData.volume_name) : escapeHtml(lastVolumeName)}"
-                                   placeholder="${lastVolumeName ? 'Текущий том: ' + escapeHtml(lastVolumeName) : 'Например: Том 1'}"
-                                   autocomplete="off">
-                            ${volumeShortcutButtons ? `
-                                <div class="chapter-volume-shortcuts" aria-label="Существующие тома">
-                                    ${volumeShortcutButtons}
-                                </div>
-                            ` : '<small class="form-help">У новеллы пока нет созданных томов.</small>'}
-                        </div>
-
-                        <div class="form-group">
-                            <label for="chapter-number">Номер главы *</label>
-                            <input type="number" id="chapter-number" name="chapter_number"
-                                   class="form-input" required step="any" min="0"
-                                   value="${chapterData ? chapterData.chapter_number : nextChapterNumber}"
-                                   placeholder="1">
-                            <small class="form-help" id="chapter-number-hint">Можно использовать дробные номера (1.5, 2.1)</small>
-                        </div>
-
-                    </div>
-
-                    <div class="form-row chapter-editor-meta-grid chapter-editor-meta-grid-secondary">
-                        <div class="form-group chapter-title-group">
-                            <label for="chapter-title">Название главы *</label>
-                            <input type="text" id="chapter-title" name="chapter_title"
-                                   class="form-input chapter-title-input" required
-                                   value="${chapterData ? escapeHtml(chapterData.chapter_title) : ''}"
-                                   placeholder="Введите название главы"
-                                   autocomplete="off">
-                        </div>
-
-                        <div class="form-group">
-                            <label for="chapter-publish-at">Дата публикации</label>
-                            <input type="datetime-local" id="chapter-publish-at" name="publish_at"
-                                   class="form-input" value="${publishAtValue}">
-                            ${chapterHeld ? `<small class="form-help">Без даты глава останется черновиком.</small>
-                            <label><input type="checkbox" name="release_held"> Опубликовать сразу, если дата не задана</label>
-                            <input type="hidden" name="publication_hold" value="1">`
-                            : '<small class="form-help">Оставьте пустым, чтобы опубликовать сразу.</small>'}
-                        </div>
-                    </div>
-                </section>
-
                 <section class="chapter-editor-card" id="chapter-editor-card" data-novel-reference="${catalogAttribute(novelReference)}" data-language="${catalogAttribute(novelData.language || '')}">
                     <div class="chapter-editor-toolbar-shell">
-                      <div class="chapter-editor-toolbar" role="toolbar" aria-label="Инструменты редактора">
-                        <div class="chapter-editor-toolbar-group">
-                            <label class="visually-hidden" for="chapter-selection-size-select">Размер выделения</label>
-                            <select class="editor-tool-select editor-tool-select-size" id="chapter-selection-size-select" title="Размер выделения или нового текста">
-                                <option value="">Размер</option>
-                                <option value="12">12</option>
-                                <option value="14">14</option>
-                                <option value="16">16</option>
-                                <option value="18">18</option>
-                                <option value="20">20</option>
-                                <option value="24">24</option>
-                                <option value="28">28</option>
-                                <option value="32">32</option>
-                            </select>
-                            <label class="editor-color-tool" title="Цвет выделения или нового текста">
-                                <span>A</span>
-                                <input type="color" id="chapter-selection-color" value="#7a7a7a" aria-label="Цвет выделения или нового текста">
-                            </label>
-                            <button type="button" class="editor-tool-btn editor-tool-reset" id="chapter-selection-format-reset" title="Сбросить оформление выделения" aria-label="Сбросить оформление выделения">×</button>
-                        </div>
-                        <div class="chapter-editor-toolbar-group chapter-editor-formatting-group">
-                            <button type="button" class="editor-tool-btn" data-editor-action="bold" title="Жирный (Ctrl+B)" aria-label="Жирный"><strong>Ж</strong></button>
-                            <button type="button" class="editor-tool-btn" data-editor-action="italic" title="Курсив (Ctrl+I)" aria-label="Курсив"><em>К</em></button>
-                            <button type="button" class="editor-tool-btn" data-editor-action="underline" title="Подчёркнутый (Ctrl+U)" aria-label="Подчёркнутый"><u>Ч</u></button>
-                            <button type="button" class="editor-tool-btn" data-editor-action="strike" title="Зачёркнутый" aria-label="Зачёркнутый"><s>З</s></button>
-                            <button type="button" class="editor-tool-btn" data-editor-action="quote" title="Цитата" aria-label="Цитата">❝</button>
-                            <button type="button" class="editor-tool-btn" data-editor-action="divider" title="Линия-разделитель" aria-label="Линия-разделитель">―</button>
-                        </div>
-                        <div class="chapter-editor-toolbar-group">
-                            ${renderGlossaryTool('editor-tool-btn')}
-                            <button type="button" class="editor-tool-btn" id="chapter-find-toggle" title="Поиск и замена (Ctrl+F)" aria-label="Поиск и замена">⌕</button>
-                            <button type="button" class="editor-tool-btn" id="chapter-preview-toggle" title="Предпросмотр (Ctrl+Shift+P)" aria-label="Предпросмотр">◫</button>
-                            <button type="button" class="editor-tool-btn" id="chapter-fullscreen-toggle" title="Полноэкранный режим (Ctrl+Shift+E)" aria-label="Полноэкранный режим">⛶</button>
-                        </div>
-                      </div>
+                      ${chapterDeskTools()}
 
                       <div class="chapter-find-panel" id="chapter-find-panel" hidden>
                         <div class="chapter-find-row">
                             <button type="button" class="chapter-find-icon-btn chapter-replace-toggle" id="chapter-replace-toggle" aria-label="Показать замену" aria-expanded="false">›</button>
                             <input type="text" class="chapter-find-input" id="chapter-find-input" placeholder="Найти">
                             <span class="chapter-find-count" id="chapter-find-count">0/0</span>
-                            <button type="button" class="chapter-find-icon-btn" id="chapter-find-prev-btn" title="Предыдущее совпадение" aria-label="Предыдущее совпадение">↑</button>
-                            <button type="button" class="chapter-find-icon-btn" id="chapter-find-next-btn" title="Следующее совпадение" aria-label="Следующее совпадение">↓</button>
-                            <button type="button" class="chapter-find-icon-btn" id="chapter-find-close-btn" title="Закрыть" aria-label="Закрыть поиск">×</button>
+                            ${chapterDeskButton('chapter-find-prev-btn','chevron-down','Предыдущее совпадение')}
+                            ${chapterDeskButton('chapter-find-next-btn','chevron-down','Следующее совпадение')}
+                            ${chapterDeskButton('chapter-find-close-btn','close','Закрыть поиск')}
                         </div>
                         <div class="chapter-replace-row" id="chapter-replace-row" hidden>
                             <input type="text" class="chapter-find-input" id="chapter-replace-input" placeholder="Заменить на">
-                            <button type="button" class="chapter-find-icon-btn" id="chapter-replace-btn" title="Заменить текущее" aria-label="Заменить текущее">↔</button>
-                            <button type="button" class="chapter-find-icon-btn" id="chapter-replace-all-btn" title="Заменить всё" aria-label="Заменить всё">≋</button>
+                            <button type="button" id="chapter-replace-btn" data-description="Заменить текущее совпадение">Заменить</button>
+                            <button type="button" id="chapter-replace-all-btn" aria-label="Заменить всё" data-description="Заменить всё">Все</button>
                         </div>
                       </div>
                     </div>
 
                     <div class="chapter-editor-workspace" id="chapter-editor-workspace">
                         <div class="chapter-editor-input-pane">
+                            ${chapterDeskMetadata(chapterData, nextChapterNumber, lastVolumeName, uniqueVolumes)}
                             <label class="visually-hidden" for="chapter-content-editor">Содержание главы</label>
                              <div id="chapter-content-editor" class="chapter-editor-surface" contenteditable="true"
                                   role="textbox" aria-multiline="true" spellcheck="true"
@@ -1456,6 +1447,7 @@ async function renderChapterFormPage(
                             <textarea id="chapter-content-rich" name="content_rich" hidden>${escapeHtml(initialRichValue)}</textarea>
                         </div>
                         ${renderPhrasePicker()}
+                        ${chapterDeskSide(publishAtValue,chapterHeld)}
                         <article class="chapter-editor-preview" id="chapter-editor-preview" hidden>
                             <div class="chapter-editor-preview-empty">Предпросмотр появится здесь.</div>
                         </article>
@@ -1475,97 +1467,46 @@ async function renderChapterFormPage(
         </div>
     `;
     
-    setupChapterForm(novelId, chapterId);
+    setupChapterForm(novelId, chapterId, novelData);
 }
 
-function setupChapterForm(novelId, chapterId) {
+function setupChapterForm(novelId, chapterId, novel) {
     const form = document.getElementById('chapter-form');
     if (form) {
         form.addEventListener('submit', handleChapterSubmit);
     }
     
-    // Проверка номера главы на дубликаты
-    const numberInput = document.getElementById('chapter-number');
-    const hint = document.getElementById('chapter-number-hint'); // Получаем элемент подсказки один раз
-
-    let checkAttempt = 0; // Счетчик попыток проверки
-
-    if (numberInput && hint) {
-        numberInput.addEventListener('input', function() {
-            clearTimeout(chapterNumberCheckTimeout);
-            const number = this.value.trim();
-
-            // ✅ Очищаем подсказку, если поле пустое
-            if (!number) {
-                hint.textContent = 'Можно использовать дробные номера (1.5, 2.1)';
-                hint.style.color = ''; // Возвращаем стандартный цвет
-                numberInput.style.borderColor = ''; // Возвращаем стандартную рамку
-                lastCheckedNumber = null; // Сбрасываем последнее проверенное
-                checkAttempt++;
-                return;
+    const numberInput = form.querySelector('#chapter-number');
+    const hint = form.querySelector('#chapter-number-hint');
+    let attempt = 0;
+    numberInput.addEventListener('input', () => {
+        clearTimeout(chapterNumberCheckTimeout);
+        const current = ++attempt;
+        const raw = numberInput.value;
+        const number = normalizeChapterNumber(raw);
+        numberInput.setCustomValidity('');
+        hint.textContent = '';
+        if (!raw) return;
+        if (!Number.isFinite(number)) {
+            const message = 'Введите номер главы, например 12 или 12,5';
+            if (!/^\d+[.,]$/.test(raw)) hint.textContent = message;
+            numberInput.setCustomValidity(message);
+            return;
+        }
+        chapterNumberCheckTimeout = setTimeout(async () => {
+            if (!form.isConnected) return;
+            try {
+                const exists = await checkChapterNumberExists(novelId, number, chapterId);
+                if (attempt !== current || raw !== numberInput.value) return;
+                hint.textContent = exists ? 'Глава с таким номером уже существует' : '';
+                numberInput.setCustomValidity(hint.textContent);
+            } catch {
+                if (attempt === current) hint.textContent = 'Не удалось проверить номер главы';
             }
+        }, 500);
+    });
 
-            const currentAttempt = ++checkAttempt; // Увеличиваем счетчик для этой попытки
-            
-            // Уменьшаем задержку до 500мс
-            chapterNumberCheckTimeout = setTimeout(async () => {
-                if (currentAttempt !== checkAttempt) {
-                    console.log('Проверка номера отменена (устарела)');
-                    return;
-                }
-
-                // ✅ Проверяем снова на всякий случай, если пользователь быстро стёр
-                const currentNumber = numberInput.value.trim();
-                if (!currentNumber) {
-                     hint.textContent = 'Можно использовать дробные номера (1.5, 2.1)';
-                     hint.style.color = '';
-                     numberInput.style.borderColor = '';
-                     lastCheckedNumber = null;
-                     return;
-                }
-                if (currentNumber === lastCheckedNumber) return; // Не проверяем то же самое число повторно
-
-                lastCheckedNumber = currentNumber; // Запоминаем число, которое проверяем
-                hint.textContent = 'Проверка...';
-                hint.style.color = '';
-                numberInput.style.borderColor = '';
-
-                try { // ✅ Добавляем try...catch
-                  const exists = await checkChapterNumberExists(novelId, currentNumber, chapterId);
-
-                  // Снова проверяем актуальность попытки ПОСЛЕ await
-                  if (currentAttempt !== checkAttempt) {
-                     console.log('Результат проверки номера отменен (устарел)');
-                     return;
-                  }
-                  
-                  // Проверяем, не изменилось ли значение, пока ждали ответа
-                  if (numberInput.value.trim() !== currentNumber) return;
-
-                  if (exists) {
-                      hint.textContent = '⚠️ Глава с таким номером уже существует!';
-                      hint.style.color = '#d32f2f'; // Красный
-                      numberInput.style.borderColor = '#d32f2f';
-                  } else {
-                      hint.textContent = '✓ Номер доступен';
-                      hint.style.color = '#4CAF50'; // Зеленый
-                      numberInput.style.borderColor = '#4CAF50';
-                  }
-                } catch (error) {
-                    // Проверяем актуальность перед показом ошибки
-                    if (currentAttempt !== checkAttempt) return;
-                    if (numberInput.value.trim() !== currentNumber) return;
-                    console.error("Ошибка проверки номера главы:", error);
-                    hint.textContent = 'Ошибка проверки';
-                    hint.style.color = '#d32f2f';
-                    numberInput.style.borderColor = '#d32f2f';
-                }
-
-            }, 500); // Задержка 500 мс
-        });
-    }
-
-    setupChapterEditor(novelId, chapterId);
+    setupChapterEditor(novelId, chapterId, novel);
 }
 
 function getChapterDraftKey(novelId, chapterId) {
@@ -1591,6 +1532,15 @@ function syncChapterEditorFields() {
     return { content, content_rich: contentRich };
 }
 
+function serializeChapterImageReferences(value) {
+    const richDocument = parseChapterRichDocument(value);
+    if (!richDocument || !chapterRichHasImages(richDocument)) return value;
+    for (const block of richDocument.blocks) for (const run of block.runs || []) {
+        if (run.image?.id) delete run.image.src;
+    }
+    return JSON.stringify(richDocument);
+}
+
 function getChapterEditorState() {
     const contentState = syncChapterEditorFields();
     return {
@@ -1599,11 +1549,11 @@ function getChapterEditorState() {
         chapter_title: document.getElementById('chapter-title')?.value || '',
         publish_at: document.getElementById('chapter-publish-at')?.value || '',
         content: contentState.content,
-        content_rich: contentState.content_rich
+        content_rich: serializeChapterImageReferences(contentState.content_rich)
     };
 }
 
-function applyChapterEditorState(state) {
+function applyChapterEditorState(state, liveImages = null) {
     if (!state) return;
 
     const fields = {
@@ -1623,6 +1573,11 @@ function applyChapterEditorState(state) {
     const editor = document.getElementById('chapter-content-editor');
     const richDocument = parseChapterRichDocument(state.content_rich);
     if (editor) {
+        if (liveImages && richDocument) {
+            for (const block of richDocument.blocks) for (const run of block.runs || []) {
+                if (run.image?.id && liveImages.has(run.image.id)) run.image.src = liveImages.get(run.image.id);
+            }
+        }
         editor.innerHTML = renderChapterEditorContent(richDocument, state.content || '');
     }
     syncChapterEditorFields();
@@ -1709,7 +1664,7 @@ function captureChapterPhrase(editor, range, checkpoint, notify) {
     };
 }
 
-function setupChapterEditor(novelId, chapterId) {
+function setupChapterEditor(novelId, chapterId, novel) {
     if (typeof STATE.chapterEditorCleanup === 'function') STATE.chapterEditorCleanup();
 
     const form = document.getElementById('chapter-form');
@@ -1725,8 +1680,11 @@ function setupChapterEditor(novelId, chapterId) {
     const selectionSizeSelect = document.getElementById('chapter-selection-size-select');
     const selectionColorInput = document.getElementById('chapter-selection-color');
     const draftKey = getChapterDraftKey(novelId, chapterId);
+    const imageButton = document.getElementById('chapter-image-insert');
+    const imageInput = document.getElementById('chapter-image-file');
 
     if (!form || !editor || !editorCard || !preview) return;
+    const disposeDesk = setupChapterDesk(form, novel, chapterId);
     setupDescriptionGlossaryLinks(preview, editorCard.dataset.novelReference);
 
     let autosaveTimeout = null;
@@ -1743,6 +1701,12 @@ function setupChapterEditor(novelId, chapterId) {
     let historyIndex = -1;
     let applyingHistory = false;
     let lastDraftSnapshot = JSON.stringify(getChapterEditorState());
+    const liveChapterImages = new Map(
+        Array.from(editor.querySelectorAll('[data-image-id]:not([data-image-id=""])'), node =>
+            [node.dataset.imageId, safeChapterImageSource(node.querySelector('img')?.getAttribute('src'))])
+    );
+    let imageInsertRange = null;
+    let preparingImage = false;
 
     const setDraftStatus = (message, state = '') => {
         if (!draftStatus) return;
@@ -1756,13 +1720,14 @@ function setupChapterEditor(novelId, chapterId) {
 
     const updateStats = () => {
         const state = syncChapterEditorFields();
-        const text = state.content || '';
+        const text = state.content?.trim() ? state.content : '';
+        editor.dataset.empty = String(!text && !editor.querySelector('[data-chapter-image],hr'));
         const richDocument = parseChapterRichDocument(state.content_rich);
         const words = text.trim()
             ? text.trim().split(/\s+/).filter(word => /[A-Za-zА-Яа-яЁё0-9\u3400-\u9FFF]/.test(word)).length
             : 0;
         const paragraphs = richDocument?.blocks.filter(block =>
-            block.type !== 'divider' && (block.runs || []).some(run => (run.text || '').trim())
+            block.type !== 'divider' && (block.runs || []).some(run => run.image || (run.text || '').trim())
         ).length || 0;
         const readingMinutes = words > 0 ? Math.max(1, Math.ceil(words / 200)) : 0;
 
@@ -1776,6 +1741,9 @@ function setupChapterEditor(novelId, chapterId) {
             const element = document.getElementById(id);
             if (element) element.textContent = value;
         });
+        document.getElementById('chapter-stat-words').nextSibling.textContent = getNounEnding(words,' слово',' слова',' слов');
+        document.getElementById('chapter-stat-chars').nextSibling.textContent = getNounEnding(text.length,' знак',' знака',' знаков');
+        document.getElementById('chapter-stat-paragraphs').nextSibling.textContent = getNounEnding(paragraphs,' абзац',' абзаца',' абзацев');
     };
 
     const updatePreview = () => {
@@ -1785,12 +1753,14 @@ function setupChapterEditor(novelId, chapterId) {
         const volume = document.getElementById('volume-name')?.value.trim();
         const heading = number ? `Глава ${escapeHtml(number)}: ${escapeHtml(title)}` : escapeHtml(title);
 
+        const readerSize = loadReaderOptions().fontSize ?? readerAutomaticFontSize(window.innerWidth);
+        preview.style.setProperty('--desk-preview-size', readerSize + 'px');
         preview.innerHTML = `
             ${volume ? `<div class="chapter-editor-preview-volume">${escapeHtml(volume)}</div>` : ''}
             <h2>${heading}</h2>
             <div class="chapter-editor-preview-text">
-                ${state.content.trim()
-                    ? renderChapterRichContent(state.content_rich, state.content)
+                ${state.content.trim() || chapterRichHasImages(state.content_rich)
+                    ? renderChapterRichContent(state.content_rich, state.content, true)
                     : '<p class="text-muted">Текст главы пока пуст.</p>'}
             </div>
         `;
@@ -1843,6 +1813,7 @@ function setupChapterEditor(novelId, chapterId) {
     const applyEditorHistory = html => {
         applyingHistory = true;
         editor.innerHTML = html;
+        form.dispatchEvent(new Event('desk-history'));
         editor.focus();
         const range = document.createRange();
         range.selectNodeContents(editor);
@@ -1879,19 +1850,27 @@ function setupChapterEditor(novelId, chapterId) {
     };
 
     const togglePreview = (force) => {
+        if (fullscreen) toggleFullscreen(false);
+        if (!findPanel.hidden) toggleFindPanel(false);
+        if (editorCard.querySelector('[data-description-terms]:not([hidden])')) editorCard.querySelector('[data-close-picker]').click();
         previewVisible = typeof force === 'boolean' ? force : !previewVisible;
         editorCard.classList.toggle('is-previewing', previewVisible);
         preview.hidden = !previewVisible;
         editorCard.querySelector('[data-description-term]').disabled = previewVisible;
+        if (imageButton) imageButton.disabled = previewVisible || preparingImage;
         updatePreview();
         const button = document.getElementById('chapter-preview-toggle');
         if (button) {
             button.setAttribute('aria-pressed', String(previewVisible));
-            button.title = previewVisible ? 'Вернуться к редактору (Ctrl+Shift+P)' : 'Предпросмотр (Ctrl+Shift+P)';
+            const label = previewVisible ? 'К правкам' : 'Как у читателя';
+            button.querySelector('span').textContent = label;
+            button.setAttribute('aria-label',label);
+            button.dataset.description = label + ' (Ctrl+Shift+P)';
         }
     };
 
     const toggleFullscreen = (force) => {
+        if (previewVisible) togglePreview(false);
         fullscreen = typeof force === 'boolean' ? force : !fullscreen;
         editorCard.classList.toggle('is-fullscreen', fullscreen);
         document.body.classList.toggle('chapter-editor-fullscreen-open', fullscreen);
@@ -1912,21 +1891,36 @@ function setupChapterEditor(novelId, chapterId) {
     };
 
     const normalizeEditorFontTags = (forcedSize = null, forcedColor = '') => {
-        editor.querySelectorAll('font').forEach(font => {
+        const fonts = editor.querySelectorAll('font');
+        if (!fonts.length) return;
+        // Moving the text out of a <font> resets live ranges to the parent.
+        // Keep the caret inside the styled text for subsequent keystrokes.
+        const selection = window.getSelection();
+        const ends = selectionBelongsToEditor() && editor.contains(selection.focusNode)
+            ? [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset] : null;
+        fonts.forEach(font => {
             const span = document.createElement('span');
             const sizeMap = { 1: 10, 2: 12, 3: 16, 4: 18, 5: 24, 6: 32, 7: 40 };
             const size = forcedSize || sizeMap[font.getAttribute('size')] || null;
             const color = normalizeChapterRichColor(forcedColor || font.getAttribute('color'));
-            if (size) span.style.fontSize = `${normalizeChapterRichSize(size, 18)}px`;
+            if (size) span.style.fontSize = `${normalizeChapterRichSize(size)}px`;
             if (color) span.style.color = color;
+            if (ends?.[0] === font) ends[0] = span;
+            if (ends?.[2] === font) ends[2] = span;
             while (font.firstChild) span.appendChild(font.firstChild);
             font.replaceWith(span);
         });
+        if (ends) {
+            selection.setBaseAndExtent(...ends);
+            savedEditorRange = selection.getRangeAt(0).cloneRange();
+        }
     };
 
-    const runCommand = (command, value = null) => {
+    const runCommand = (command, value = '') => {
         editor.focus();
         restoreEditorRange();
+        // A divider belongs after the selection. Never replace the selected passage.
+        if (command === 'insertHorizontalRule' && selectionBelongsToEditor()) window.getSelection().collapseToEnd();
         document.execCommand(command, false, value);
         normalizeEditorFontTags();
         dispatchEditorInput();
@@ -1991,7 +1985,10 @@ function setupChapterEditor(novelId, chapterId) {
         document.execCommand('removeFormat', false, null);
         delete editor.dataset.pendingFontSize;
         delete editor.dataset.pendingFontColor;
-        if (selectionSizeSelect) selectionSizeSelect.value = '';
+        if (selectionSizeSelect) {
+            selectionSizeSelect.value = String(CHAPTER_BASE_PX);
+            selectionSizeSelect.querySelector('span').textContent = CHAPTER_BASE_PX;
+        }
         dispatchEditorInput();
         updateToolbarState();
     };
@@ -2011,6 +2008,11 @@ function setupChapterEditor(novelId, chapterId) {
             ? selection.anchorNode
             : selection?.anchorNode?.parentElement;
         const inQuote = !!anchor?.closest?.('blockquote') && editor.contains(anchor);
+        if (selectionSizeSelect && anchor && editor.contains(anchor)) {
+            const size = editor.dataset.pendingFontSize || normalizeChapterRichSize(parseFloat(getComputedStyle(anchor).fontSize));
+            selectionSizeSelect.value = String(size);
+            selectionSizeSelect.querySelector('span').textContent = size;
+        }
         document.querySelector('[data-editor-action="quote"]')?.setAttribute('aria-pressed', String(inQuote));
     };
 
@@ -2116,6 +2118,7 @@ function setupChapterEditor(novelId, chapterId) {
     };
 
     const toggleFindPanel = force => {
+        if (previewVisible) togglePreview(false);
         if (!findPanel) return;
         const shouldOpen = typeof force === 'boolean' ? force : findPanel.hidden;
         findPanel.hidden = !shouldOpen;
@@ -2146,6 +2149,7 @@ function setupChapterEditor(novelId, chapterId) {
     };
 
     form.addEventListener('input', event => {
+        if (event.target.closest('.chapter-find-panel,[data-description-terms]')) return;
         if (event.target === editor || editor.contains(event.target)) handleEditorInput();
         else {
             updateStats();
@@ -2154,19 +2158,87 @@ function setupChapterEditor(novelId, chapterId) {
         }
     });
 
+    imageButton?.addEventListener('mousedown', event => event.preventDefault());
+    imageButton?.addEventListener('click', () => {
+        if (previewVisible || preparingImage || !imageInput) return;
+        const unsubmitted = editor.querySelectorAll('[data-chapter-image][data-image-id=""]').length;
+        if (unsubmitted >= CHAPTER_NEW_IMAGE_LIMIT) {
+            showToast('За одно сохранение можно добавить до четырёх новых иллюстраций.', 'error');
+            return;
+        }
+        imageInsertRange = selectionBelongsToEditor()
+            ? window.getSelection().getRangeAt(0).cloneRange()
+            : savedEditorRange?.cloneRange();
+        imageInput.value = '';
+        imageInput.click();
+    });
+    imageInput?.addEventListener('input', event => event.stopPropagation());
+    imageInput?.addEventListener('change', async () => {
+        const file = imageInput.files?.[0];
+        if (!file || preparingImage) return;
+        preparingImage = true;
+        form.dataset.preparingChapterImage = 'true';
+        imageButton.disabled = true;
+        imageButton.setAttribute('aria-busy', 'true');
+        const range = imageInsertRange || document.createRange();
+        imageInsertRange = null;
+        try {
+            const image = await prepareChapterImage(file);
+            if (!form.isConnected) return;
+            if (!editor.contains(range.endContainer)) {
+                range.selectNodeContents(editor);
+            }
+            // A selection specifies where to insert, not text to delete.
+            range.collapse(false);
+            // If an image control itself had focus, place the next image after it.
+            const anchor = range.endContainer.nodeType === Node.ELEMENT_NODE
+                ? range.endContainer : range.endContainer.parentElement;
+            const existing = anchor?.closest?.('[data-chapter-image]');
+            if (existing) range.setStartAfter(existing);
+            const fragment = range.createContextualFragment(renderChapterImage(image, true));
+            const inserted = fragment.firstElementChild;
+            if (!inserted) throw new Error('Не удалось прочитать иллюстрацию.');
+            pushEditorHistory();
+            range.insertNode(fragment);
+            editor.focus({ preventScroll: true });
+            range.setStartAfter(inserted);
+            range.collapse(true);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            savedEditorRange = range.cloneRange();
+            dispatchEditorInput();
+            pushEditorHistory();
+            inserted.scrollIntoView?.({ block: 'nearest' });
+        } catch (error) {
+            if (form.isConnected) showToast(error.message || 'Не удалось добавить иллюстрацию.', 'error');
+        } finally {
+            delete form.dataset.preparingChapterImage;
+            imageButton.removeAttribute('aria-busy');
+            imageButton.disabled = previewVisible;
+            preparingImage = false;
+        }
+    });
+    editor.addEventListener('mousedown', event => {
+        if (event.target.closest?.('.chapter-inline-image-remove')) event.preventDefault();
+    });
+    editor.addEventListener('click', event => {
+        const image = event.target.closest?.('.chapter-inline-image-remove')?.closest('[data-chapter-image]');
+        if (!image) return;
+        pushEditorHistory();
+        image.remove();
+        editor.focus({ preventScroll: true });
+        dispatchEditorInput();
+        pushEditorHistory();
+    });
+
     document.querySelectorAll('[data-editor-action]').forEach(button => {
         button.addEventListener('mousedown', event => event.preventDefault());
         button.addEventListener('click', () => applyEditorAction(button.dataset.editorAction));
     });
 
-    document.querySelectorAll('.chapter-volume-chip').forEach(button => {
-        button.addEventListener('click', () => {
-            const volumeInput = document.getElementById('volume-name');
-            if (!volumeInput) return;
-            volumeInput.value = button.dataset.volumeName || '';
-            volumeInput.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-    });
+    document.getElementById('desk-undo').onclick = undoEditor;
+    document.getElementById('desk-redo').onclick = redoEditor;
 
     selectionSizeSelect?.addEventListener('change', () => applySelectionSize(selectionSizeSelect.value));
     selectionColorInput?.addEventListener('input', () => applySelectionColor(selectionColorInput.value));
@@ -2183,6 +2255,12 @@ function setupChapterEditor(novelId, chapterId) {
     document.getElementById('chapter-replace-btn')?.addEventListener('click', replaceCurrent);
     document.getElementById('chapter-replace-all-btn')?.addEventListener('click', replaceAll);
     findInput?.addEventListener('input', () => updateSearch(false));
+    replaceInput?.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            replaceCurrent();
+        }
+    });
     findInput?.addEventListener('keydown', event => {
         if (event.key === 'Enter') {
             event.preventDefault();
@@ -2193,7 +2271,10 @@ function setupChapterEditor(novelId, chapterId) {
     document.getElementById('chapter-draft-restore-btn')?.addEventListener('click', () => {
         if (!pendingDraft) return;
         stopDraftSave();
-        applyChapterEditorState(pendingDraft.data);
+        applyChapterEditorState(pendingDraft.data, liveChapterImages);
+        resetEditorHistory();
+        document.getElementById('chapter-number').dispatchEvent(new Event('input'));
+        form.dispatchEvent(new Event('desk-restored'));
         lastDraftSnapshot = JSON.stringify(pendingDraft.data);
         if (draftBanner) draftBanner.hidden = true;
         updateStats();
@@ -2241,10 +2322,14 @@ function setupChapterEditor(novelId, chapterId) {
             event.preventDefault();
             toggleFullscreen();
         } else if (event.key === 'Escape') {
-            if (fullscreen) toggleFullscreen(false);
-            else if (findPanel && !findPanel.hidden) toggleFindPanel(false);
+            if (findPanel && !findPanel.hidden) toggleFindPanel(false);
+            else if (fullscreen) toggleFullscreen(false);
+            else if (previewVisible) togglePreview(false);
         }
     };
+    form.addEventListener('invalid', event => {
+        if (previewVisible && event.target.closest('.chapter-editor-input-pane')) togglePreview(false);
+    }, true);
 
     setupPhrasePicker(editorCard, editorCard.dataset.novelReference, mark => {
         const range = mark ? document.createRange() :
@@ -2286,6 +2371,8 @@ function setupChapterEditor(novelId, chapterId) {
     resetEditorHistory();
 
     STATE.chapterEditorCleanup = () => {
+        disposeDesk();
+        clearTimeout(chapterNumberCheckTimeout);
         form.removeEventListener('chapter-saved', stopDraftSave);
         clearTimeout(autosaveTimeout);
         clearTimeout(historyTimeout);
@@ -2302,6 +2389,10 @@ async function handleChapterSubmit(e) {
 
     const form = e.target;
     if (form.dataset.submitting === 'true') return;
+    if (form.dataset.preparingChapterImage === 'true') {
+        showToast('Подождите, пока иллюстрация подготовится.', 'info');
+        return;
+    }
     form.dataset.submitting = 'true';
     const submitButton = document.querySelector(`button[type="submit"][form="${form.id}"]`);
     if (submitButton) submitButton.disabled = true;
@@ -2319,6 +2410,8 @@ async function handleChapterSubmit(e) {
         if (value || key === 'publish_at' || key === 'volume_name') chapterData[key] = value;
     });
     
+    chapterData.content_rich = serializeChapterImageReferences(chapterData.content_rich);
+
     if (formData.has('publication_hold') && !formData.has('release_held') && !chapterData.publish_at) {
         chapterData.publish_at = '9999-12-31T00:00:00.000Z';
     }
@@ -2369,8 +2462,8 @@ async function handleChapterSubmit(e) {
 // ==========================================
 
 function normalizeChapterNumber(number) {
-    const num = parseFloat(number);
-    return isNaN(num) ? 0 : num;
+    const raw = String(number ?? '').trim();
+    return /^\d+(?:[.,]\d+)?$/.test(raw) ? Number(raw.replace(',', '.')) : NaN;
 }
 
 async function checkChapterNumberExists(novelId, chapterNumber, excludeId = null) {

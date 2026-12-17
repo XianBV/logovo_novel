@@ -127,6 +127,24 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
 }
 
 .novel-editor-panel .author-autocomplete { margin-top: .15rem; }
+.novel-editor-panel .author-autocomplete .author-result-item {
+    padding: .48rem .65rem;
+    border-bottom-color: color-mix(in srgb, var(--editor-line) 60%, transparent);
+}
+.novel-editor-panel .author-result-name {
+    font-size: .88rem;
+    line-height: 1.25;
+}
+.novel-editor-panel .author-result-aliases {
+    margin-top: .12rem;
+    font-size: .75rem;
+    line-height: 1.2;
+}
+.novel-editor-panel .author-result-content strong {
+    padding: 0;
+    background: transparent;
+    color: var(--accent-primary);
+}
 .author-autocomplete .author-autocomplete-state.is-empty {
     padding: .4rem .65rem;
     color: var(--text-secondary);

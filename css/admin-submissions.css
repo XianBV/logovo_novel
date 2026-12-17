@@ -313,6 +313,12 @@
 }
 .admin-submission-byline a:hover { text-decoration: underline; text-underline-offset: .18em; }
 .admin-submission-field { margin: .5rem 0 0; }
+.admin-submission-field .admin-submission-copy-value {
+  -webkit-user-select: text;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .admin-submission-field span { margin-inline-end: .45rem; }
 .admin-submission-body, .admin-submission-message { white-space: pre-wrap; line-height: 1.55; }
 .admin-submission-body { margin: .9rem 0 0; color: var(--admin-muted); font-size: .92rem; }

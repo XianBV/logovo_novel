@@ -378,3 +378,57 @@ body:has(.chapter-read-page) .description-glossary-popup {
     .chapter-read-page :is(button:not(.novel-description-term),a) { min-width:44px; min-height:44px; }
 }
 @media (prefers-reduced-motion:reduce) { .rd-controls,.rd-back-header { transition:none; } }
+
+/* Chapter illustrations follow their position in the text, in both views. */
+.chapter-inline-image {
+    position: relative;
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: .9em auto;
+    text-indent: 0;
+}
+.chapter-inline-image img {
+    display: block;
+    max-width: 100%;
+    max-height: min(75vh, 55rem);
+    width: auto;
+    height: auto;
+    margin-inline: auto;
+    object-fit: contain;
+    border-radius: .35rem;
+}
+.chapter-inline-image-unavailable {
+    display: block;
+    font-size: .875rem;
+    opacity: .75;
+}
+.chapter-inline-image-remove {
+    position: absolute;
+    inset: .35rem .35rem auto auto;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid #ffffff70;
+    border-radius: 50%;
+    color: #fff;
+    background: #182139e6;
+    cursor: pointer;
+    font: 1.2rem/1 system-ui, sans-serif;
+}
+.chapter-inline-image-remove:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+.chapter-editor-toolbar #chapter-image-insert .ui-icon {
+    width: 1.1rem;
+    height: 1.1rem;
+}
+@media (pointer: coarse) {
+    .chapter-inline-image-remove {
+        width: 2.75rem;
+        height: 2.75rem;
+    }
+}

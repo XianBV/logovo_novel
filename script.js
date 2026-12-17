@@ -200,6 +200,8 @@ async function initializeApp() {
                     showNovelGlossaryLoading(pageContainer, 'Загрузка галереи');
                 } else if (page === 'novel-details') {
                     showNovelDetailsSkeleton(pageContainer, params.id);
+                } else if (page === 'add-chapter' || page === 'edit-chapter') {
+                    showChapterDeskLoading(pageContainer);
                 } else if (page === 'manage-chapters') {
                     showChapterManagerSkeleton(pageContainer);
                 } else if (page === 'home') {
