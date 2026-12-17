@@ -545,7 +545,7 @@ function setupAdminSubmissions(root, pending, users, updateOverview) {
                 <span class="admin-submission-empty-icon" aria-hidden="true">${renderUiIcon('search')}</span>
                 <strong>${empty}</strong><span>Измени запрос или выбери другую категорию.</span>
                 <button type="button" class="admin-submission-action" data-submission-action="reset-filters">Сбросить фильтры</button>
-            </li>` : `<li class="admin-submission-empty">${empty}</li>`;
+            </li>` : `<li class="admin-submission-empty admin-submission-empty-centered">${empty}</li>`;
             updateSubmissionContents(list, markup);
             return;
         }
