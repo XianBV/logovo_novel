@@ -401,7 +401,9 @@ function setupAdminSubmissions(root, pending, users, updateOverview) {
                 ${renderUiIcon('chevron-down')}
             </button>
                 <div class="admin-submission-names">
-                    <div class="admin-submission-title-line"><h3 id="admin-submission-title" tabindex="-1">${escapeHtml(row.title || 'Заявка')}</h3>${row.submission_id == null ? '' : `<span class="admin-submission-number"><span class="visually-hidden">Номер заявки </span>№${escapeHtml(String(row.publication_id ?? rowId(row)))}</span>`}</div>
+                    <div class="admin-submission-title-line"><h3 id="admin-submission-title" tabindex="-1">${isPublication && row.publication_novel_id
+                        ? projectLink('novel-details', { id: row.publication_novel_id }, escapeHtml(row.title || 'Заявка'), 'submission-novel-link')
+                        : escapeHtml(row.title || 'Заявка')}</h3>${row.submission_id == null ? '' : `<span class="admin-submission-number"><span class="visually-hidden">Номер заявки </span>№${escapeHtml(String(row.publication_id ?? rowId(row)))}</span>`}</div>
                     ${aliases.length ? `<p class="admin-submission-aliases"><span>Другие имена</span> <bdi>${escapeHtml(aliases.join(' · '))}</bdi></p>` : ''}
                 </div>
                 <div class="admin-submission-context">
@@ -661,7 +663,8 @@ function setupAdminSubmissions(root, pending, users, updateOverview) {
                 // The history request also returns any entity created by approval.
                 historyRows = null;
                 if (action === 'approved') {
-                    clearCache();
+                    if (type === 'author') announceAuthorDirectoryChange();
+                    else clearCache();
                     if (STATE.initialDataScope === 'full') STATE.initialDataScope = 'session';
                 }
             }

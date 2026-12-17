@@ -195,10 +195,6 @@ function renderNovelEditorDetails(novel) {
             <input type="text" id="novel-author-search" class="form-input" required value="${catalogAttribute(novel.author)}"
                 autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true">
             <input type="hidden" id="novel-author-value" name="author" value="${catalogAttribute(novel.author)}">
-            <div class="novel-editor-author-actions">
-                ${hasUserPermission('submit_author', Boolean(STATE.currentUser)) ? `<button type="button" class="btn btn-ghost" data-propose-novel-author>Предложить автора</button>` : ''}
-                ${hasUserPermission('create_author', false) ? `<button type="button" class="btn btn-ghost" data-create-novel-author>Добавить автора</button>` : ''}
-            </div>
         </div>
         <div class="form-group">
             <label for="alt-title-input">Альтернативные названия</label>

@@ -127,7 +127,9 @@ function requestThreadMarkup(row, drafts, remaining) {
     </header>
     <div class="inbox-title">
         <button class="inbox-back" type="button" data-back aria-label="К списку заявок">${renderUiIcon('arrow-left')}</button>
-        <h2 tabindex="-1">${escapeHtml(row.title)}</h2>
+        <h2 tabindex="-1">${row.category === 'novel_publication' && row.publication_novel_id
+            ? projectLink('novel-details', { id: row.publication_novel_id }, escapeHtml(row.title), 'submission-novel-link')
+            : escapeHtml(row.title)}</h2>
     </div>
     ${row.aliases.length ? `<p class="inbox-meta">Другие имена · ${escapeHtml(row.aliases.join(' · '))}</p>` : ''}
     ${row.language ? `<p class="inbox-meta">Язык оригинала · ${escapeHtml(row.language)}</p>` : ''}

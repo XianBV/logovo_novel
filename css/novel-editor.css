@@ -126,16 +126,39 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
     box-shadow: none;
 }
 
-.novel-editor-author-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem; margin-block-start: .25rem; }
-.novel-editor-author-actions:not(:has(button)) { display: none; }
-.novel-editor-author-actions .btn { min-height: 2.5rem; padding-inline: .35rem; font-size: .79rem; white-space: nowrap; }
-.novel-editor-author-actions .btn:first-child { margin-inline-start: -.35rem; }
-
-@media (max-width: 360px) {
-    .novel-editor-author-actions { flex-wrap: nowrap; align-items: stretch; }
-    .novel-editor-author-actions .btn { padding-inline: .2rem; white-space: normal; text-align: start; }
-    .novel-editor-author-actions .btn:first-child { margin-inline-start: -.2rem; }
+.novel-editor-panel .author-autocomplete { margin-top: .15rem; }
+.author-autocomplete .author-autocomplete-state.is-empty {
+    padding: .4rem .65rem;
+    color: var(--text-secondary);
+    font-size: .75rem;
+    line-height: 1.25;
 }
+.novel-editor-author-result-actions {
+    display: flex;
+    background: color-mix(in srgb, var(--accent-primary) 22%, var(--bg-card));
+    border-top: 1px solid color-mix(in srgb, var(--accent-primary) 34%, var(--editor-line));
+}
+.author-autocomplete .novel-editor-author-result-actions .author-autocomplete-add {
+    display: flex;
+    align-items: center;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 2.65rem;
+    padding: .4rem .6rem;
+    gap: .4rem;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: .84rem;
+    line-height: 1.2;
+}
+.author-autocomplete .novel-editor-author-result-actions .author-autocomplete-add + .author-autocomplete-add {
+    border-inline-start: 1px solid color-mix(in srgb, var(--accent-primary) 28%, var(--editor-line));
+}
+.author-autocomplete .novel-editor-author-result-actions .author-autocomplete-add:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+}
+.author-autocomplete .novel-editor-author-result-actions .author-autocomplete-add:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.author-autocomplete .novel-editor-author-result-actions .ui-icon { width: .95rem; height: .95rem; flex: none; color: var(--accent-primary); }
 
 .novel-editor-select { position: relative; display: block; min-width: 0; }
 .novel-editor-select > .form-select { appearance: none; padding-inline-end: 2.25rem; background-image: none; }

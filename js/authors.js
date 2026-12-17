@@ -167,6 +167,31 @@ function renderAuthorSeriesCover(novel) {
     return `<span class="author-series-book-cover" aria-hidden="true">${renderNovelCover(novel, cover)}</span>`;
 }
 
+function refreshAuthorDirectory() {
+    clearCache();
+    const panel = document.getElementById('admin-tab-authors');
+    if (panel?.hasChildNodes()) {
+        if (panel.hidden) panel.dataset.authorDirectoryDirty = 'true';
+        else panel.dispatchEvent(new Event('refresh-active-authors'));
+    }
+    document.getElementById('novel-author-search')?.dispatchEvent(new Event('refresh-novel-authors'));
+}
+
+function announceAuthorDirectoryChange() {
+    refreshAuthorDirectory();
+    try { localStorage.setItem('novel-lair-author-directory-change', String(Date.now())); } catch {}
+}
+
+globalThis.window?.addEventListener?.('storage', event => {
+    if (event.key === 'novel-lair-author-directory-change') refreshAuthorDirectory();
+});
+
+globalThis.window?.addEventListener?.('focus', () => {
+    if (document.activeElement?.id === 'novel-author-search') {
+        document.activeElement.dispatchEvent(new Event('refresh-novel-authors'));
+    }
+});
+
 function setupAuthorAutocomplete() {
     const authorInput = document.getElementById('novel-author-search');
     const authorValueInput = document.getElementById('novel-author-value');
@@ -178,6 +203,7 @@ function setupAuthorAutocomplete() {
     let autocompleteList = null;
     let debounceTimer = null;
     let requestNumber = 0;
+    let lastEmptyQuery = null;
 
     function removeAutocompleteList() {
         if (autocompleteList) {
@@ -211,26 +237,56 @@ function setupAuthorAutocomplete() {
         state.textContent = message;
 
         list.appendChild(state);
+        return list;
     }
 
     function selectAuthor(author) {
         authorInput.value = author.name;
         authorValueInput.value = author.name;
         authorInput.dataset.authorId = author.id;
+        lastEmptyQuery = null;
         clearTimeout(debounceTimer);
         requestNumber += 1;
         removeAutocompleteList();
         authorValueInput.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
-    authorInput.parentElement.querySelector('[data-propose-novel-author]')?.addEventListener('click', event => {
-        removeAutocompleteList();
-        openAuthorSubmissionModal(authorInput.value, { trigger: event.currentTarget });
+    function showAuthorActions(query) {
+        const list = showAutocompleteState('Автор не найден', 'is-empty');
+        list.setAttribute('role', 'group');
+        list.setAttribute('aria-label', 'Результаты поиска автора');
+        const actions = [
+            [hasUserPermission('submit_author', Boolean(STATE.currentUser)), 'Предложить автора', false],
+            [hasUserPermission('create_author', false), 'Добавить автора', true]
+        ].filter(([allowed]) => allowed);
+        if (!actions.length) return;
+
+        const row = document.createElement('div');
+        row.className = 'novel-editor-author-result-actions';
+        for (const [, label, direct] of actions) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'autocomplete-item author-autocomplete-add';
+            button.setAttribute(direct ? 'data-create-novel-author' : 'data-propose-novel-author', '');
+            button.innerHTML = renderUiIcon('plus') + '<strong>' + label + '</strong>';
+            button.addEventListener('click', () => {
+                removeAutocompleteList();
+                openAuthorSubmissionModal(query, { direct, trigger: authorInput, onCreated: direct ? selectAuthor : undefined });
+            });
+            row.appendChild(button);
+        }
+        list.appendChild(row);
+    }
+
+    const refreshSearch = () => {
+        if (lastEmptyQuery && lastEmptyQuery === authorInput.value.trim()) {
+            authorInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    };
+    authorInput.addEventListener('click', () => {
+        if (!autocompleteList) refreshSearch();
     });
-    authorInput.parentElement.querySelector('[data-create-novel-author]')?.addEventListener('click', event => {
-        removeAutocompleteList();
-        openAuthorSubmissionModal(authorInput.value, { direct: true, trigger: event.currentTarget, onCreated: selectAuthor });
-    });
+    authorInput.addEventListener('refresh-novel-authors', refreshSearch);
 
     function renderAuthors(authors, query) {
         const list = createAutocompleteList();
@@ -275,6 +331,7 @@ function setupAuthorAutocomplete() {
         const query = this.value.trim();
 
         authorValueInput.value = query;
+        lastEmptyQuery = null;
 
         /*
          * Пользователь изменил текст после выбора автора —
@@ -338,7 +395,8 @@ function setupAuthorAutocomplete() {
                     : [];
 
                 if (authors.length === 0) {
-                    showAutocompleteState('Автор не найден. Выберите «Предложить автора» или «Добавить автора», если эта кнопка доступна.');
+                    lastEmptyQuery = query;
+                    showAuthorActions(query);
                     return;
                 }
 
@@ -376,9 +434,18 @@ function setupAuthorAutocomplete() {
         }
     });
 
-    authorInput.addEventListener('keydown', event => {
-        if (event.key === 'Escape') {
+    authorInput.parentElement.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && autocompleteList) {
+            event.preventDefault();
+            requestNumber += 1;
             removeAutocompleteList();
+            authorInput.focus({ preventScroll: true });
+        }
+        if (event.key === 'ArrowDown' && event.target === authorInput) {
+            const first = autocompleteList?.querySelector('button');
+            if (!first) return;
+            event.preventDefault();
+            first.focus();
         }
     });
 }
@@ -503,7 +570,10 @@ async function handleAuthorSubmission(event) {
             );
         }
 
-        if (direct && response.author) modal.authorCreated?.(response.author);
+        if (direct) {
+            if (response.author) modal.authorCreated?.(response.author);
+            announceAuthorDirectoryChange();
+        }
         delete modal.authorDraftKey;
         hideModal('author-submission-modal');
 

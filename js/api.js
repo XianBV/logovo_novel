@@ -26,7 +26,9 @@ function novelPublicationRequests(publications) {
             publication_novel_id: row.novel_id,
             publication_access_type: row.access_type,
             created_by: row.creator_id, title: snapshot.title || 'Новелла',
-            body: snapshot.description || '', aliases, messages: [], can_reply: false,
+            body: window.NovelDescription?.novelDescriptionText(snapshot.description)
+                ?? (String(snapshot.description || '').startsWith('novel-description:v1') ? '' : String(snapshot.description || '')),
+            aliases, messages: [], can_reply: false,
             status: row.status === 'withdrawn' ? 'cancelled' : row.status,
             review_comment: row.reason,
             created_at: row.created_at, reviewed_at: row.decided_at, updated_at: row.decided_at || row.created_at,

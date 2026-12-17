@@ -11521,3 +11521,6 @@ html[data-novel-details-layout="fixed"] .fixed-mobile-info-panel .info-table > d
 }
 #header-control-hint { z-index: 1050; }
 #header-control-hint::before, #profile-control-hint::before { content: none; }
+
+.submission-novel-link { color: inherit; text-decoration: underline; text-decoration-thickness: .07em; text-underline-offset: .13em; }
+.submission-novel-link:hover { color: var(--accent-primary); }
