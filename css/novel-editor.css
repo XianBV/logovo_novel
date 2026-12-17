@@ -126,6 +126,17 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
     box-shadow: none;
 }
 
+.novel-editor-author-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem; margin-block-start: .25rem; }
+.novel-editor-author-actions:not(:has(button)) { display: none; }
+.novel-editor-author-actions .btn { min-height: 2.5rem; padding-inline: .35rem; font-size: .79rem; white-space: nowrap; }
+.novel-editor-author-actions .btn:first-child { margin-inline-start: -.35rem; }
+
+@media (max-width: 360px) {
+    .novel-editor-author-actions { flex-wrap: nowrap; align-items: stretch; }
+    .novel-editor-author-actions .btn { padding-inline: .2rem; white-space: normal; text-align: start; }
+    .novel-editor-author-actions .btn:first-child { margin-inline-start: -.2rem; }
+}
+
 .novel-editor-select { position: relative; display: block; min-width: 0; }
 .novel-editor-select > .form-select { appearance: none; padding-inline-end: 2.25rem; background-image: none; }
 .novel-editor-select > .ui-icon {

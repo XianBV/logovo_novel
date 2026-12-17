@@ -455,7 +455,7 @@ function setupAdminSubmissions(root, pending, users, updateOverview) {
                 ${relatedLink}
                 ${canDecide ? `
                     <button type="button" class="admin-submission-action is-danger" data-submission-action="reject" aria-controls="admin-submission-reject" aria-expanded="${isRejecting}"${disabled}>Отклонить</button>
-                    <button type="button" class="admin-submission-action is-primary" data-submission-action="approved"${disabled}>${renderUiIcon('check')} ${isPublication ? 'Одобрить и опубликовать' : 'Одобрить'}</button>` : ''}
+                    <button type="button" class="admin-submission-action is-primary" data-submission-action="approved"${disabled}>${renderUiIcon('check')} ${isPublication && row.payload?.access_type !== 'private' ? 'Одобрить и опубликовать' : 'Одобрить'}</button>` : ''}
                 </div>` : ''}
             ${canAsk || canDecide || relatedLink || problem ? '</div>' : ''}
         </article>`;

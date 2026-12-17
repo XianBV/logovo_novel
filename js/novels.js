@@ -1938,6 +1938,7 @@ async function handleNovelSubmit(e) {
     if (formData.get('novel_id')) formData.delete('access_type');
     formData.forEach((value, key) => { novelData[key] = value; });
 
+    if (!novelData.novel_id) novelData.access_type = form.elements.namedItem('access_type')?.value || 'private';
     const adultContent = form.querySelector('input[name=adult_content]');
     if (adultContent) novelData.adult_content = adultContent.checked;
     novelData.is_personal = form.querySelector('#is-personal-novel')?.checked || false;
@@ -1974,8 +1975,8 @@ async function handleNovelSubmit(e) {
         form.clearNovelDraft?.();
         clearCache();
         const url = new URL(window.location.pathname, window.location.origin);
-        if (response.publication_required && !novelData.novel_id) {
-            url.search = new URLSearchParams({page:'edit-novel', id: response.novel_id, publication: response.desired_access_type || novelData.access_type || 'public'});
+        if ((response.publication_required || response.publication_status === 'pending') && !novelData.novel_id) {
+            url.search = new URLSearchParams({page:'edit-novel', id: response.novel_id, publication: response.desired_access_type || novelData.access_type || 'private'});
             window.location.assign(url.href);
             return;
         }

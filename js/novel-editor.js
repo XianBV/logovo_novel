@@ -120,7 +120,7 @@ async function renderNovelFormPage(novelId = null) {
     ] : [];
     if (canChangeVisibility || hasTeamSettings) {
         sections.push(['access', 'Доступы', 'lock', renderNovelEditorAccess(novel, {
-            canChangeVisibility, canChoosePersonal, isEdit, team: hasTeamSettings ? team : null
+            canChangeVisibility, canChoosePersonal, isEdit, directPublish, team: hasTeamSettings ? team : null
         })]);
     }
 
@@ -149,7 +149,7 @@ async function renderNovelFormPage(novelId = null) {
                     </button>` : ''}
                     ${canEdit ? '<span class="novel-editor-draft-status" role="status" data-novel-draft-status></span>' : ''}
                     <button type="button" class="btn btn-ghost novel-editor-cancel" onclick="goBackInHistory()">${canEdit || canDelete ? 'Отмена' : 'Назад'}</button>
-                    ${canEdit ? `<button type="submit" class="btn btn-primary">${isEdit ? 'Сохранить' : directPublish ? 'Создать новеллу' : 'Сохранить черновик'}</button>` : ''}
+                    ${canEdit ? `<button type="submit" class="btn btn-primary">${isEdit ? 'Сохранить' : directPublish ? 'Создать новеллу' : 'Сохранить и отправить'}</button>` : ''}
                 </div>
             </footer>
         </div>`;
@@ -195,6 +195,10 @@ function renderNovelEditorDetails(novel) {
             <input type="text" id="novel-author-search" class="form-input" required value="${catalogAttribute(novel.author)}"
                 autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true">
             <input type="hidden" id="novel-author-value" name="author" value="${catalogAttribute(novel.author)}">
+            <div class="novel-editor-author-actions">
+                ${hasUserPermission('submit_author', Boolean(STATE.currentUser)) ? `<button type="button" class="btn btn-ghost" data-propose-novel-author>Предложить автора</button>` : ''}
+                ${hasUserPermission('create_author', false) ? `<button type="button" class="btn btn-ghost" data-create-novel-author>Добавить автора</button>` : ''}
+            </div>
         </div>
         <div class="form-group">
             <label for="alt-title-input">Альтернативные названия</label>
@@ -1113,7 +1117,7 @@ function renderNovelAccessOptions(name, choices, selected) {
     </div>`;
 }
 
-function renderNovelEditorAccess(novel, { canChangeVisibility, canChoosePersonal, isEdit, team }) {
+function renderNovelEditorAccess(novel, { canChangeVisibility, canChoosePersonal, isEdit, team, directPublish }) {
     const choices = [
         { value: 'public', label: 'Публичная', description: 'Видна в каталоге и доступна читателям.', icon: 'globe' },
         { value: 'link_only', label: 'По ссылке', description: 'Открывается по прямой ссылке.', icon: 'link' },
@@ -1125,7 +1129,7 @@ function renderNovelEditorAccess(novel, { canChangeVisibility, canChoosePersonal
             ${renderNovelAccessOptions('access_type', choices, novel.access_type || 'public')}
         </fieldset>
         ${isEdit ? '<p class="novel-visibility-status" data-visibility-status role="status">Выбор сохраняется сразу.</p><div class="novel-publication-state" data-publication-state hidden></div>'
-            : '<p class="form-help">Если для первой публикации нужна проверка, новелла сначала сохранится как закрытый черновик.</p>'}
+            : directPublish ? '' : '<p class="form-help">После сохранения карточка уйдёт на проверку. До одобрения новеллу не увидят читатели. Приватный доступ сохранится и после проверки.</p>'}
         ${canChoosePersonal ? `<label class="novel-editor-personal">
             <input type="checkbox" id="is-personal-novel" name="is_personal" aria-labelledby="personal-novel-label"
                 aria-describedby="personal-novel-description">
@@ -1143,7 +1147,7 @@ function setupNovelEditorVisibility(container, novel) {
     let saved = choices.value;
     const box = container.querySelector('[data-publication-state]');
     const intent = new URLSearchParams(location.search).get('publication');
-    let desired = intent === 'link_only' ? 'link_only' : 'public';
+    let desired = ['public', 'link_only', 'private'].includes(intent) ? intent : (saved || 'private');
     let pub = null, canBypass = false, needsReview = false, busy = false, loaded = false, checking = false;
     const labels = { draft: 'Черновик', pending: 'На проверке', revise: 'На доработке', rejected: 'Отклонено', withdrawn: 'Отозвано', approved: 'Одобрено' };
     function drawPublication() {
@@ -1151,14 +1155,14 @@ function setupNovelEditorVisibility(container, novel) {
         const selected = pub?.status === 'pending' ? pub.access_type : desired;
         box.hidden = !needsReview && !pub;
         if (box.hidden) return;
-        box.innerHTML = `<p><strong>Первая публикация · ${labels[pub?.status] || 'Черновик'}</strong></p>
+        box.innerHTML = `<p><strong>Проверка новеллы · ${labels[pub?.status] || 'Черновик'}</strong></p>
             ${pub?.reason ? `<p class="form-help">${escapeHtml(pub.reason)}</p>` : ''}
             ${needsReview ? `<p class="form-help">${pub?.status === 'pending'
                 ? 'Отправленная версия не меняется. Чтобы передать новые правки, сначала отзови заявку.'
                 : 'На проверку отправится последняя сохранённая карточка. Не забудь сначала сохранить правки.'}</p>
-                <p class="form-help">Видимость после публикации: ${escapeHtml(getAccessLabel(selected))}.</p>
+                <p class="form-help">Видимость после одобрения: ${escapeHtml(getAccessLabel(selected))}.</p>
                 <button type="button" class="btn btn-secondary" data-publication-action${busy ? ' disabled' : ''}>${pub?.status === 'pending'
-                    ? 'Отозвать заявку' : canBypass ? 'Опубликовать сохранённую версию' : 'Отправить на проверку'}</button>` : ''}`;
+                    ? 'Отозвать заявку' : canBypass ? (desired === 'private' ? 'Оставить приватной' : 'Опубликовать сохранённую версию') : 'Отправить на проверку'}</button>` : ''}`;
     }
     async function loadPublication() {
         if (loaded || checking || novel.access_type !== 'private') return;
@@ -1173,7 +1177,7 @@ function setupNovelEditorVisibility(container, novel) {
             pub = result.publication;
             canBypass = result.can_bypass;
             needsReview = result.needs_review;
-            if (!intent && ['public', 'link_only'].includes(pub?.access_type)) desired = pub.access_type;
+            if (!intent && ['public', 'link_only', 'private'].includes(pub?.access_type)) desired = pub.access_type;
             if (needsReview) {
                 choices.value = pub?.status === 'pending' ? pub.access_type : desired;
                 status.textContent = 'Читателям пока недоступна. Здесь можно выбрать будущую видимость.';
@@ -1203,7 +1207,7 @@ function setupNovelEditorVisibility(container, novel) {
                 needsReview = false;
             }
             status.dataset.state = 'saved';
-            status.textContent = withdrawing ? 'Заявка отозвана.' : pub?.status === 'approved' ? 'Новелла опубликована.' : 'Заявка отправлена. Новелла пока скрыта от читателей.';
+            status.textContent = withdrawing ? 'Заявка отозвана.' : pub?.status === 'approved' ? (saved === 'private' ? 'Новелла остаётся приватной.' : 'Новелла опубликована.') : 'Заявка отправлена. Новелла пока скрыта от читателей.';
             clearCache();
             if (STATE.initialDataScope === 'full') STATE.initialDataScope = 'session';
         } catch (error) {
@@ -1221,7 +1225,6 @@ function setupNovelEditorVisibility(container, novel) {
         if (fieldset.disabled || busy) return;
         if (needsReview) {
             if (pub?.status === 'pending') choices.value = pub.access_type;
-            else if (value === 'private') { status.textContent = 'Читателям недоступна. Для отправки выбери будущую видимость.'; box.hidden = true; return; }
             else desired = value;
             status.textContent = 'Фактический доступ не изменился: новелла пока скрыта.';
             drawPublication();

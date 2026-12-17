@@ -213,35 +213,24 @@ function setupAuthorAutocomplete() {
         list.appendChild(state);
     }
 
-    function showAddAuthorOption(query) {
-        const list = createAutocompleteList();
-
-        const emptyState = document.createElement('div');
-        emptyState.className =
-            'autocomplete-item author-autocomplete-state';
-        emptyState.textContent = 'Авторы не найдены';
-        list.appendChild(emptyState);
-
-        const addButton = document.createElement('button');
-        addButton.type = 'button';
-        addButton.className =
-            'autocomplete-item author-autocomplete-add';
-
-        addButton.innerHTML = `
-            <span class="author-add-icon">＋</span>
-            <span>
-                <strong>Предложить нового автора</strong>
-                <small>${escapeHtml(query)}</small>
-            </span>
-        `;
-
-        addButton.addEventListener('click', () => {
-            removeAutocompleteList();
-            openAuthorSubmissionModal(query);
-        });
-
-        list.appendChild(addButton);
+    function selectAuthor(author) {
+        authorInput.value = author.name;
+        authorValueInput.value = author.name;
+        authorInput.dataset.authorId = author.id;
+        clearTimeout(debounceTimer);
+        requestNumber += 1;
+        removeAutocompleteList();
+        authorValueInput.dispatchEvent(new Event('input', { bubbles: true }));
     }
+
+    authorInput.parentElement.querySelector('[data-propose-novel-author]')?.addEventListener('click', event => {
+        removeAutocompleteList();
+        openAuthorSubmissionModal(authorInput.value, { trigger: event.currentTarget });
+    });
+    authorInput.parentElement.querySelector('[data-create-novel-author]')?.addEventListener('click', event => {
+        removeAutocompleteList();
+        openAuthorSubmissionModal(authorInput.value, { direct: true, trigger: event.currentTarget, onCreated: selectAuthor });
+    });
 
     function renderAuthors(authors, query) {
         const list = createAutocompleteList();
@@ -276,14 +265,7 @@ function setupAuthorAutocomplete() {
                 </span>
             `;
 
-            item.addEventListener('click', () => {
-                authorInput.value = author.name;
-                authorValueInput.value = author.name;
-                authorInput.dataset.authorId = author.id;
-
-                removeAutocompleteList();
-                authorValueInput.dispatchEvent(new Event('input', { bubbles: true }));
-            });
+            item.addEventListener('click', () => selectAuthor(author));
 
             list.appendChild(item);
         });
@@ -292,11 +274,6 @@ function setupAuthorAutocomplete() {
     authorInput.addEventListener('input', function() {
         const query = this.value.trim();
 
-        /*
-         * Пока сохраняем обычное поведение формы.
-         * После реализации заявок новый автор больше
-         * не будет создаваться простым вводом.
-         */
         authorValueInput.value = query;
 
         /*
@@ -361,7 +338,7 @@ function setupAuthorAutocomplete() {
                     : [];
 
                 if (authors.length === 0) {
-                    showAddAuthorOption(query);
+                    showAutocompleteState('Автор не найден. Выберите «Предложить автора» или «Добавить автора», если эта кнопка доступна.');
                     return;
                 }
 
@@ -406,7 +383,7 @@ function setupAuthorAutocomplete() {
     });
 }
 
-function openAuthorSubmissionModal(suggestedName = '') {
+function openAuthorSubmissionModal(suggestedName = '', { direct = false, trigger, onCreated } = {}) {
     if (!STATE.currentUser) {
         showToast(
             'Для отправки заявки необходимо войти',
@@ -438,14 +415,25 @@ function openAuthorSubmissionModal(suggestedName = '') {
     }
 
     const modal = document.getElementById('author-submission-modal');
-    const draftKey = JSON.stringify([STATE.currentUser.user_id, suggestedName.trim()]);
+    if (!hasUserPermission(direct ? 'create_author' : 'submit_author', !direct)) {
+        showToast('У этого аккаунта нет права на это действие', 'warning');
+        return;
+    }
+    modal.authorCreateDirect = direct;
+    modal.authorCreated = onCreated;
+    modal.querySelector('#author-submission-title').textContent = direct ? 'Добавить автора' : 'Предложить нового автора';
+    modal.querySelector('.author-submission-description').textContent = direct
+        ? 'Автор сразу появится в общем списке. Профиль можно заполнить позже.'
+        : 'Заявка появится у администрации. Автор будет добавлен в общий список только после проверки.';
+    modal.querySelector('#author-submission-submit').textContent = direct ? 'Добавить автора' : 'Отправить заявку';
+    const draftKey = JSON.stringify([STATE.currentUser.user_id, direct, suggestedName.trim()]);
     if (modal.authorDraftKey !== draftKey) {
         nameInput.value = suggestedName.trim();
         aliasesInput.value = '';
         bioInput.value = '';
         modal.authorDraftKey = draftKey;
     }
-    modal.authorReturnFocus = document.getElementById('novel-author-search') || document.activeElement;
+    modal.authorReturnFocus = trigger || document.getElementById('novel-author-search') || document.activeElement;
     modal.onclick = event => {
         if (event.target === modal) hideModal(modal.id);
     };
@@ -493,12 +481,14 @@ async function handleAuthorSubmission(event) {
         return;
     }
 
+    const modal = nameInput.closest('.modal');
+    const direct = modal.authorCreateDirect === true;
     submitButton.disabled = true;
-    submitButton.textContent = 'Отправка…';
+    submitButton.textContent = direct ? 'Добавляем…' : 'Отправка…';
 
     try {
         const response = await apiPostRequest(
-            'createAuthorSubmission',
+            direct ? 'createAuthor' : 'createAuthorSubmission',
             {
                 name,
                 aliases,
@@ -509,15 +499,16 @@ async function handleAuthorSubmission(event) {
         if (!response.success) {
             throw new Error(
                 response.error ||
-                'Не удалось отправить заявку'
+                (direct ? 'Не удалось добавить автора' : 'Не удалось отправить заявку')
             );
         }
 
-        delete nameInput.closest('.modal').authorDraftKey;
+        if (direct && response.author) modal.authorCreated?.(response.author);
+        delete modal.authorDraftKey;
         hideModal('author-submission-modal');
 
         showToast(
-            'Заявка на автора отправлена на модерацию',
+            direct ? 'Автор добавлен' : 'Заявка на автора отправлена на модерацию',
             'success'
         );
 
@@ -531,6 +522,6 @@ async function handleAuthorSubmission(event) {
 
     } finally {
         submitButton.disabled = false;
-        submitButton.textContent = 'Отправить заявку';
+        submitButton.textContent = direct ? 'Добавить автора' : 'Отправить заявку';
     }
 }
