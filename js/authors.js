@@ -67,7 +67,7 @@ async function renderAuthorPage(params) {
         }
     }
     setPageTitle(author.pinyin ? `${author.name} (${author.pinyin})` : author.name);
-    const authorNovels = STATE.novels.filter(novel => !novel.is_deleted &&
+    const authorNovels = STATE.novels.filter(novel => !novel.deleted_at && !novel.is_deleted &&
         (novel.authors?.some(item => author.id != null ? String(item.id) === String(author.id) : item.name === author.name) ||
             (!novel.authors?.length && novel.author === author.name)));
 

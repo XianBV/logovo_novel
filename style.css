@@ -1283,19 +1283,31 @@ html.is-admin .admin-btn,
    ========================================== */
 
 .breadcrumbs {
-    /* Теперь нам нужен только отступ снизу, т.к. выравнивание даёт родитель .page-content */
-    font-size: 0.9em;
+    --crumb-link: var(--accent-primary);
+    --crumb-current: var(--text-primary);
+    min-width: 0;
+    font-size: .9em;
+    line-height: 1.45;
     color: var(--text-secondary);
+    overflow-wrap: anywhere;
 }
 
-.breadcrumbs a {
-  color: var(--text-primary);
-  text-decoration: none;
+[data-mode="light"] .breadcrumbs {
+    --crumb-link: color-mix(in srgb, var(--accent-primary) 85%, var(--text-primary));
+    --crumb-current: #212529;
 }
 
-.breadcrumbs a:hover {
-  color: var(--accent-primary);
+[data-mode="dark"] .breadcrumbs { --crumb-current: #f4f5f5; }
+
+.breadcrumbs > a {
+    color: var(--crumb-link);
+    font-weight: 400;
+    text-decoration: none;
 }
+
+.breadcrumbs > a:is(:hover, :focus-visible) { color: var(--text-primary); }
+.breadcrumbs > a:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.breadcrumbs > [aria-current="page"] { color: var(--crumb-current); font-weight: 400; }
 
 /* ==========================================
    БЛОК 9: ПОИСК И ФИЛЬТРЫ
@@ -7249,9 +7261,6 @@ body.shelf-menu-open {
     border-bottom: 1px solid var(--border-color);
     padding-bottom: 1.5rem;
 }
-.chapter-read-page .breadcrumbs a {
-    color: var(--text-primary);
-}
 
 /* Адаптивность для планшетов и ПК */
 @media (min-width: 768px) {
@@ -7531,7 +7540,7 @@ body.shelf-menu-open {
 .main:has(#page-content-container > .author-page) { padding-top: .3rem; }
 .page-content.author-page { --author-content-inset: 1rem; padding-top: 0; padding-inline: var(--author-content-inset); }
 .author-topline { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2rem; margin-inline: calc(-1 * var(--author-content-inset)); }
-.author-topline .breadcrumbs { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.author-topline .breadcrumbs { margin: 0; padding-block: .2rem; }
 .author-avatar-wrap { position: relative; }
 .author-avatar-wrap #author-settings-button { position: absolute; inset-inline-end: -.3rem; inset-block-end: .3rem; width: 1.5rem; height: 1.5rem; border-radius: .4rem; background: var(--bg-card); border-color: var(--library-line); }
 .author-avatar-wrap #author-settings-button .ui-icon { width: .78rem; height: .78rem; }
@@ -9469,10 +9478,7 @@ html {
   border-block-end: 1px solid var(--library-line);
 }
 .novel-glossary-crumbs { min-width: 0; padding-block: .4rem; overflow-wrap: anywhere; }
-.novel-glossary-crumbs h1 { display: inline; margin: 0; color: var(--text-secondary); font: inherit; }
-[data-mode="dark"] .novel-glossary-crumbs { color: var(--neutral-caption); }
-[data-mode="dark"] .novel-glossary-crumbs h1 { color: color-mix(in srgb, var(--neutral-caption) 88%, var(--bg-primary)); }
-[data-mode="dark"] .novel-glossary-crumbs a:hover { color: var(--neutral-caption); }
+.novel-glossary-crumbs h1 { display: inline; margin: 0; font: inherit; }
 .novel-glossary-common {
   display: inline-flex;
   align-items: center;
@@ -9665,10 +9671,7 @@ html {
   gap: .15rem .42rem;
   overflow-wrap: anywhere;
 }
-.common-glossary-crumbs a { color: var(--text-secondary); }
-.common-glossary-crumbs a:hover { color: var(--accent-primary); }
 [data-mode="dark"] .common-glossary-page :is(
-  .common-glossary-crumbs span[aria-current="page"],
   .glossary-feature .glossary-definition,
   [data-glossary-list] > .common-glossary-status
 ) { color: var(--neutral-caption); }
@@ -11275,13 +11278,7 @@ body.profile-page-open #page-content-container { display: flex !important; flex:
     min-width: 0;
     overflow-wrap: anywhere;
 }
-.novel-details-page .page-header .breadcrumbs > a {
-    color: var(--novel-link-light-accent, var(--accent-primary));
-    align-self: start;
-}
-.novel-details-page .page-header .breadcrumbs > a:hover {
-    color: var(--text-primary);
-}
+.novel-details-page .page-header .breadcrumbs > a { align-self: start; }
 @media (max-width: 600px) {
     .novel-details-page .page-header .breadcrumbs { font-size: .82rem; line-height: 1.4; }
     .novel-page-actions .action-btn { width: 2.05rem; height: 2.1rem; }
@@ -11302,15 +11299,6 @@ body.profile-page-open #page-content-container { display: flex !important; flex:
     text-decoration: none;
 }
 .novel-details-page .novel-facet-link:is(:hover, :focus-visible) { color: var(--text-primary); text-decoration: underline; }
-:is(.author-page, .novel-details-page) .breadcrumbs a {
-    color: var(--text-secondary);
-    font-weight: 400;
-}
-:is(.author-page, .novel-details-page) .breadcrumbs [aria-current="page"] {
-    color: #212529;
-    font-weight: 400;
-}
-[data-mode="dark"] :is(.author-page, .novel-details-page) .breadcrumbs [aria-current="page"] { color: #f4f5f5; }
 [data-mode="light"] .novel-details-page {
     --novel-link-light-accent: color-mix(in srgb, var(--palette-dark-novel-accent, var(--palette-accent-primary)) 36%, var(--text-primary));
 }

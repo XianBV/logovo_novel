@@ -64,6 +64,11 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
 }
 .novel-editor-tabs::-webkit-scrollbar { display: none !important; }
 
+:is(.novel-editor-tabs, .novel-editor-bottom-nav) button {
+    -webkit-user-select: none;
+    user-select: none;
+}
+
 .novel-editor-tabs button {
     display: flex;
     flex: 0 0 auto;
@@ -190,6 +195,46 @@ body:has(.novel-editor-page):not(:has(dialog:modal)) {
     pointer-events: none;
 }
 .novel-editor-select:has(select:open) > .ui-icon { transform: translateY(-50%) rotate(180deg); }
+
+
+.novel-editor-number { position: relative; min-width: 0; }
+.novel-editor-panel .novel-editor-number > .form-input {
+    appearance: textfield;
+    padding-inline-end: 2.4rem;
+}
+.novel-editor-number input::-webkit-inner-spin-button,
+.novel-editor-number input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.novel-editor-number-steps {
+    position: absolute;
+    inset: .18rem .22rem auto auto;
+    width: 1.8rem;
+    height: 2.19rem;
+    display: grid;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 1px;
+}
+.novel-editor-number-steps button {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    border: 0;
+    border-radius: .25rem;
+    padding: 0;
+    color: var(--text-secondary);
+    background: transparent;
+    cursor: pointer;
+}
+.novel-editor-number-steps button:is(:hover, :focus-visible) {
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+.novel-editor-number-steps button:active { background: color-mix(in srgb, var(--accent-primary) 20%, transparent); }
+.novel-editor-number-steps .ui-icon { width: .87rem; height: .87rem; pointer-events: none; }
+.novel-editor-number-steps [data-number-step="1"] .ui-icon { transform: rotate(180deg); }
+@media (pointer: coarse) {
+    .novel-editor-panel .novel-editor-number > .form-input { min-height: 2.95rem; }
+    .novel-editor-number-steps { height: 2.59rem; }
+}
 
 .novel-editor-panel .form-textarea:not(:where(.editor-glossary-panel *)) { resize: vertical; min-height: 5rem; }
 .novel-editor-description-header {

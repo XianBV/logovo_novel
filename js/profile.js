@@ -5,18 +5,48 @@
 
 console.log('📦 profile.js загружен');
 
-const PROFILE_SHELF_SORT_LABELS = Object.freeze({
-    added_desc: 'По добавлению',
-    title_asc: 'Название А–Я',
-    title_desc: 'Название Я–А'
+const PROFILE_SHELF_SORT_FIELDS = Object.freeze({
+    added: { label: 'Добавлено на полку', short: 'Добавление', order: 'desc' },
+    chapters: { label: 'Обновление', short: 'Обновление', order: 'desc' },
+    read: { label: 'Последнее чтение', short: 'Чтение', order: 'desc' },
+    title: { label: 'Название', short: 'Название', order: 'asc' }
 });
-const PROFILE_SHELF_SORTS = new Set(Object.keys(PROFILE_SHELF_SORT_LABELS));
+const PROFILE_SHELF_DEFAULT_SORT = 'added_desc';
+
+function readProfileShelfSort(value) {
+    const [field, order, extra] = String(value ?? '').split('_');
+    return extra === undefined && Object.hasOwn(PROFILE_SHELF_SORT_FIELDS, field) && ['asc', 'desc'].includes(order)
+        ? { field, order } : { field: 'added', order: 'desc' };
+}
+
+function getNextProfileShelfSort(value, field) {
+    const config = Object.hasOwn(PROFILE_SHELF_SORT_FIELDS, field) && PROFILE_SHELF_SORT_FIELDS[field];
+    if (!config) return null;
+    const active = readProfileShelfSort(value);
+    const order = active.field === field ? (active.order === 'asc' ? 'desc' : 'asc') : config.order;
+    return field + '_' + order;
+}
+
+function profileShelfSortDirection(field, order) {
+    if (field === 'title') return order === 'asc' ? 'А → Я' : 'Я → А';
+    return order === 'desc' ? 'Сначала новые' : 'Сначала старые';
+}
+
+function loadProfileShelfSort() {
+    try {
+        const { field, order } = readProfileShelfSort(localStorage.getItem(getProfileStorageKey('shelf_sort')));
+        return field + '_' + order;
+    } catch {
+        return PROFILE_SHELF_DEFAULT_SORT;
+    }
+}
+
 const PROFILE_SHELF_VIEWS = new Set(['grid', 'list']);
 const PROFILE_SHELF_WIDTH_DEFAULT = 180;
 const PROFILE_SHELF_WIDTH_MIN = 64;
 const PROFILE_SHELF_WIDTH_MAX = 320;
 let activeProfileShelfType = 'all';
-let activeProfileShelfSort = 'added_desc';
+let activeProfileShelfSort = PROFILE_SHELF_DEFAULT_SORT;
 let activeProfileShelfView = 'grid';
 let profileShelfLists = {};
 let profileHeroInteractionCleanup = null;
@@ -455,7 +485,7 @@ async function renderCreatorPage(creatorId) {
         if (!response.success) throw new Error(response.error);
 
         const { user, novels } = response;
-        const visibleNovels = novels.filter(novel => !novel.is_deleted);
+        const visibleNovels = novels.filter(novel => !novel.deleted_at && !novel.is_deleted);
         const username = String(user.username || '').trim() || 'Пользователь';
         const name = escapeHtml(username);
         const initials = escapeHtml(Array.from(username)[0].toUpperCase());
@@ -595,8 +625,7 @@ async function renderProfilePage(tab) {
     profileShelfSearch = '';
     activeProfileShelfType = 'all';
     const breadcrumbs = getBreadcrumbs('profile');
-    const savedSort = localStorage.getItem(getProfileStorageKey('shelf_sort'));
-    activeProfileShelfSort = PROFILE_SHELF_SORTS.has(savedSort) ? savedSort : 'added_desc';
+    activeProfileShelfSort = loadProfileShelfSort();
     const savedView = localStorage.getItem(getProfileStorageKey('shelf_view'));
     activeProfileShelfView = PROFILE_SHELF_VIEWS.has(savedView) ? savedView : 'grid';
 
@@ -1079,23 +1108,30 @@ function getProfileShelfItems(shelfType) {
     return [...unique.values()];
 }
 
+function sortProfileShelfEntries(items, choice) {
+    const { field, order } = readProfileShelfSort(choice);
+    const direction = order === 'asc' ? 1 : -1;
+    return items.map(({ item, novel }) => {
+        const date = field === 'chapters' ? novel.last_published_at
+            : field === 'read' ? novel.last_read_at : item.added_at;
+        const timestamp = field === 'title' ? null : Date.parse(date);
+        const value = field === 'title' ? (String(novel.title ?? '').trim() || null)
+            : Number.isFinite(timestamp) ? timestamp : null;
+        return { novel, value };
+    }).sort((left, right) => {
+        if ((left.value === null) !== (right.value === null)) return left.value === null ? 1 : -1;
+        const cmp = left.value === null ? 0 : field === 'title'
+            ? left.value.localeCompare(right.value, 'ru', { sensitivity: 'base' }) : left.value - right.value;
+        return cmp * direction || (Number(right.novel.novel_id) || 0) - (Number(left.novel.novel_id) || 0);
+    }).map(({ novel }) => novel);
+}
+
 function getSortedProfileShelfNovels(shelfType) {
     const items = getProfileShelfItems(shelfType).map(item => ({
         item,
         novel: item.novel || STATE.novels.find(novel => String(novel.novel_id) === String(item.novel_id))
     })).filter(entry => entry.novel);
-
-    return items.sort((left, right) => {
-        if (activeProfileShelfSort === 'title_asc') {
-            return left.novel.title.localeCompare(right.novel.title, 'ru', { sensitivity: 'base' });
-        }
-        if (activeProfileShelfSort === 'title_desc') {
-            return right.novel.title.localeCompare(left.novel.title, 'ru', { sensitivity: 'base' });
-        }
-        const leftDate = Date.parse(left.item.added_at || '') || 0;
-        const rightDate = Date.parse(right.item.added_at || '') || 0;
-        return rightDate - leftDate;
-    }).map(entry => entry.novel);
+    return sortProfileShelfEntries(items, activeProfileShelfSort);
 }
 
 function renderActiveProfileShelf() {
@@ -1142,63 +1178,127 @@ function switchShelfView(shelfType) {
 function renderProfileShelfControls() {
     const nextView = activeProfileShelfView === 'grid' ? 'list' : 'grid';
     const label = nextView === 'grid' ? 'Показать сеткой' : 'Показать списком';
+    const { field, order } = readProfileShelfSort(activeProfileShelfSort);
+    const config = PROFILE_SHELF_SORT_FIELDS[field];
     return `<div class="profile-library-controls" aria-label="Настройки отображения полок">
-        <details class="profile-shelf-sort" id="profile-shelf-sort-control">
-            <summary class="profile-library-control" aria-label="Сортировка новелл" ${adminHint(`Сортировка: ${PROFILE_SHELF_SORT_LABELS[activeProfileShelfSort]}`)}>
-                ${renderUiIcon('sort')}
-            </summary>
-            <div class="profile-sort-options" role="group" aria-label="Порядок сортировки">
-                <span class="profile-sort-heading" aria-hidden="true">Сортировка</span>
-                ${Object.entries(PROFILE_SHELF_SORT_LABELS).map(([key, text]) => `<button type="button" data-shelf-sort="${key}" aria-pressed="${key === activeProfileShelfSort}">
-                    <span>${text}</span> ${renderUiIcon('check')}
+        <div class="profile-shelf-sort" id="profile-shelf-sort-control">
+            <button type="button" class="profile-library-control profile-shelf-sort-trigger" aria-expanded="false" aria-controls="profile-shelf-sort-popup"
+                aria-label="Сортировка: ${config.label}. ${profileShelfSortDirection(field, order)}" data-direction="${order}">
+                ${renderUiIcon('sort')}<span class="profile-shelf-sort-label">${config.short}</span><span class="profile-shelf-sort-arrow">${renderUiIcon('arrow-left')}</span>
+            </button>
+            <div class="sort-popup profile-shelf-sort-popup" id="profile-shelf-sort-popup" role="group" aria-labelledby="profile-shelf-sort-heading" hidden>
+                <h4 id="profile-shelf-sort-heading">Сортировка</h4>
+                <div class="sort-options">
+                ${Object.entries(PROFILE_SHELF_SORT_FIELDS).map(([key, option]) => `<button type="button" class="sort-option${key === field ? ' active' : ''}" data-shelf-sort="${key}" aria-pressed="${key === field}">
+                    <span>${option.label}</span><span class="sort-option-direction">${key === field ? profileShelfSortDirection(field, order) : ''}</span>
                 </button>`).join('')}
+                </div>
             </div>
-        </details>
+        </div>
         <button class="profile-library-control" id="profile-shelf-view-toggle" type="button" onclick="toggleProfileShelfView()" aria-label="${label}" ${adminHint(label)}>${renderUiIcon(nextView)}</button>
     </div>`;
 }
 
 let profileSortDismissBound = false;
+let profileShelfSortLabelAnimation;
+function closeProfileShelfSortMenu(control, restoreFocus = false) {
+    if (!control) return;
+    control.querySelector('.sort-popup').hidden = true;
+    const trigger = control.querySelector('.profile-shelf-sort-trigger');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+}
+
+function positionProfileShelfSortMenu(control) {
+    const popup = control?.querySelector('.sort-popup');
+    if (!popup || popup.hidden) return;
+    const rect = control.querySelector('.profile-shelf-sort-trigger').getBoundingClientRect();
+    const { clientWidth, clientHeight } = document.documentElement;
+    if (!rect.width || rect.bottom < 0 || rect.top > clientHeight) return closeProfileShelfSortMenu(control);
+    const gap = 8;
+    const below = clientHeight - rect.bottom - 2 * gap;
+    const above = rect.top - 2 * gap;
+    popup.style.maxHeight = '';
+    const useAbove = popup.offsetHeight > below && above > below;
+    popup.style.maxHeight = Math.max(0, useAbove ? above : below) + 'px';
+    popup.style.top = (useAbove ? rect.top - popup.offsetHeight - gap : rect.bottom + gap) + 'px';
+    popup.style.left = Math.max(gap, Math.min(rect.right - popup.offsetWidth, clientWidth - popup.offsetWidth - gap)) + 'px';
+}
+
 function setupProfileShelfSortMenu(control) {
     if (!control) return;
+    const trigger = control.querySelector('.profile-shelf-sort-trigger');
+    const popup = control.querySelector('.sort-popup');
+    const rows = [...control.querySelectorAll('[data-shelf-sort]')];
+    const open = (row = control.querySelector('.sort-option.active')) => {
+        popup.hidden = false;
+        trigger.setAttribute('aria-expanded', 'true');
+        positionProfileShelfSortMenu(control);
+        if (!popup.hidden) (row || rows[0])?.focus({ preventScroll: true });
+    };
     if (!profileSortDismissBound) {
         profileSortDismissBound = true;
+        const current = () => document.getElementById('profile-shelf-sort-control');
         document.addEventListener('pointerdown', event => {
-            const sort = document.querySelector('.profile-shelf-sort[open]');
-            if (sort && !sort.contains(event.target)) sort.open = false;
+            const sort = current();
+            if (sort && !sort.contains(event.target)) closeProfileShelfSortMenu(sort);
         });
+        window.addEventListener('resize', () => positionProfileShelfSortMenu(current()), { passive: true });
+        window.addEventListener('scroll', () => positionProfileShelfSortMenu(current()), { passive: true, capture: true });
     }
-    const summary = control.querySelector('summary');
-    const buttons = [...control.querySelectorAll('[data-shelf-sort]')];
-    buttons.forEach(button => button.addEventListener('click', () => changeProfileShelfSort(button.dataset.shelfSort)));
+    trigger.addEventListener('click', () => popup.hidden ? open() : closeProfileShelfSortMenu(control));
+    rows.forEach(row => row.addEventListener('click', () => changeProfileShelfSort(row.dataset.shelfSort)));
     control.addEventListener('focusout', event => {
-        if (event.relatedTarget && !control.contains(event.relatedTarget)) control.open = false;
+        if (event.relatedTarget && !control.contains(event.relatedTarget)) closeProfileShelfSortMenu(control);
     });
     control.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && control.open) {
+        if (event.key === 'Escape' && !popup.hidden) {
             event.preventDefault(); event.stopPropagation();
-            control.open = false; summary.focus();
+            closeProfileShelfSortMenu(control, true);
         } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault(); control.open = true;
-            const index = buttons.indexOf(document.activeElement);
+            event.preventDefault();
             const delta = event.key === 'ArrowDown' ? 1 : -1;
-            buttons[index < 0 ? (delta > 0 ? 0 : buttons.length - 1) : (index + delta + buttons.length) % buttons.length]?.focus();
+            if (popup.hidden) return open(delta > 0 ? rows[0] : rows.at(-1));
+            const index = rows.indexOf(document.activeElement);
+            rows[index < 0 ? (delta > 0 ? 0 : rows.length - 1) : (index + delta + rows.length) % rows.length]?.focus();
+        } else if (!popup.hidden && (event.key === 'Home' || event.key === 'End')) {
+            event.preventDefault();
+            (event.key === 'Home' ? rows[0] : rows.at(-1))?.focus();
         }
     });
 }
 
-function changeProfileShelfSort(sortType) {
-    if (!PROFILE_SHELF_SORTS.has(sortType)) return;
+function changeProfileShelfSort(field) {
+    const sortType = getNextProfileShelfSort(activeProfileShelfSort, field);
+    if (!sortType) return;
     activeProfileShelfSort = sortType;
-    localStorage.setItem(getProfileStorageKey('shelf_sort'), sortType);
+    const { order } = readProfileShelfSort(sortType);
+    try { localStorage.setItem(getProfileStorageKey('shelf_sort'), sortType); } catch { /* Local ordering still works. */ }
     const control = document.getElementById('profile-shelf-sort-control');
     if (control) {
-        control.querySelector('summary').dataset.overviewHint = adminHintValue(`Сортировка: ${PROFILE_SHELF_SORT_LABELS[sortType]}`);
+        const config = PROFILE_SHELF_SORT_FIELDS[field];
+        const trigger = control.querySelector('.profile-shelf-sort-trigger');
+        const label = trigger.querySelector('.profile-shelf-sort-label');
+        const changed = label.textContent !== config.short;
+        label.textContent = config.short;
+        trigger.dataset.direction = order;
+        trigger.setAttribute('aria-label', 'Сортировка: ' + config.label + '. ' + profileShelfSortDirection(field, order));
+        if (changed) {
+            profileShelfSortLabelAnimation?.cancel();
+            if (label.getClientRects().length && label.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                profileShelfSortLabelAnimation = label.animate(
+                    [{ opacity: .2, transform: 'translateY(.45em)' }, { opacity: 1, transform: 'translateY(0)' }],
+                    { duration: 210, easing: 'cubic-bezier(.19,.85,.31,1)' }
+                );
+            }
+        }
         control.querySelectorAll('[data-shelf-sort]').forEach(button => {
-            button.setAttribute('aria-pressed', String(button.dataset.shelfSort === sortType));
+            const active = button.dataset.shelfSort === field;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+            button.querySelector('.sort-option-direction').textContent = active ? profileShelfSortDirection(field, order) : '';
         });
-        control.open = false;
-        control.querySelector('summary').focus({ preventScroll: true });
+        closeProfileShelfSortMenu(control, true);
     }
     renderActiveProfileShelf();
 }
@@ -1455,8 +1555,7 @@ async function loadAndRenderReadingLists() {
         const { lists } = response;
         window.userShelves = lists;
         profileShelfLists = lists;
-        const savedSort = localStorage.getItem(getProfileStorageKey('shelf_sort'));
-        activeProfileShelfSort = PROFILE_SHELF_SORTS.has(savedSort) ? savedSort : 'added_desc';
+        activeProfileShelfSort = loadProfileShelfSort();
 
         const navHtml = Object.entries(READING_SHELF_TYPES).map(([type, shelf], index) => {
             const count = getProfileShelfItems(type).length;

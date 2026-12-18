@@ -205,7 +205,7 @@ function renderHomePage() {
     const container = document.getElementById('page-content-container');
     if (!container) return;
     const page = container.querySelector('.home-page') || showHomeSkeleton(container);
-    const novels = STATE.novels.filter(novel => !novel.is_deleted);
+    const novels = STATE.novels.filter(novel => !novel.deleted_at && !novel.is_deleted);
     const publicNovels = novels.filter(novel => novel.access_type === 'public');
     const byId = new Map(novels.map(novel => [String(novel.novel_id), novel]));
     const publicById = new Map(publicNovels.map(novel => [String(novel.novel_id), novel]));

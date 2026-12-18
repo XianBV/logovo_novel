@@ -138,7 +138,7 @@ function getSiteSearchHits(data, query) {
         return matched;
     };
     for (const novel of data.novels || []) {
-        if (novel.is_deleted) continue;
+        if (novel.deleted_at || novel.is_deleted) continue;
         const hit = getCatalogSearchMatch(novel, query);
         const authorHit = (novel.authors || []).map(addAuthor).some(Boolean);
         if (hit) books.push({ novel, rank: (hit.field === 'title' ? 0 : 3) + priority(hit.value) });

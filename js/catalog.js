@@ -351,7 +351,7 @@ function renderNovelCard(novel, view = STATE.viewMode, extraClass = '') {
     let action = 'handleLinkClick(event)';
     let state = '';
     let overlay = '';
-    if (novel.is_deleted) {
+    if (novel.deleted_at || novel.is_deleted) {
         state = 'deleted';
         href = '#';
         action = 'event.preventDefault(); handleRestoreNovel(this.dataset.novelId, event)';

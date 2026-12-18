@@ -6,7 +6,7 @@
 console.log('📦 novels.js загружен');
 
 function renderUiIcon(name) {
-    const sprite = { play:"20261217-covers", pause:"20261217-covers", 'shelf-reading':'20261213-shelves', 'shelf-planned':'20261213-shelves', 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors', 'error-bug':'20261210-error-bug-mark', 'glossary-az':'20261210-admin-icon-set', 'library-trend':'20261210-admin-icon-set', 'author-writing':'20261210-author-writing', 'novel-spines':'20261210-novel-spines', 'door-open':'20261211-registry-door', 'tag-mark':'20261211-tag-label' }[name] || '20261124rich-editor';
+    const sprite = { 'novel-card':'20261218-novel-card', play:"20261217-covers", pause:"20261217-covers", 'shelf-reading':'20261213-shelves', 'shelf-planned':'20261213-shelves', 'brand-monogram':'20261205brand-mark', 'chart-bars':'20261206chart', refresh:'20261208runtime-errors', 'error-bug':'20261210-error-bug-mark', 'glossary-az':'20261210-admin-icon-set', 'library-trend':'20261210-admin-icon-set', 'author-writing':'20261210-author-writing', 'novel-spines':'20261210-novel-spines', 'door-open':'20261211-registry-door', 'tag-mark':'20261211-tag-label' }[name] || '20261124rich-editor';
     return `<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=${sprite}#icon-${name}"></use></svg>`;
 }
 

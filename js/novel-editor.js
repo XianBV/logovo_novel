@@ -115,7 +115,7 @@ async function renderNovelFormPage(novelId = null) {
     };
     const hasTeamSettings = team && (team.canView || team.canGrant || team.canRevoke);
     const sections = canEdit ? [
-        ['details', 'Карточка', 'id-card', renderNovelEditorDetails(novel)],
+        ['details', 'Карточка', 'novel-card', renderNovelEditorDetails(novel)],
         ['properties', 'Параметры', 'sliders', renderNovelEditorProperties(novel, isEdit)]
     ] : [];
     if (canChangeVisibility || hasTeamSettings) {
@@ -168,6 +168,7 @@ async function renderNovelFormPage(novelId = null) {
     if (canEdit) {
         const form = container.querySelector('#novel-form');
         setupNovelEditorDraft(form, user?.user_id, isEdit, novel);
+        setupNovelEditorNumbers(form);
         setupNovelForm();
         void setupNovelEditorDescription(container);
         setupNovelEditorTags(container);
@@ -853,6 +854,61 @@ function renderNovelEditorTag(tag, checked = false) {
     </label>`;
 }
 
+function setupNovelEditorNumbers(form) {
+    const year = form.elements.namedItem('year');
+    const notify = input => input.dispatchEvent(new Event('input', { bubbles: true }));
+    let firstPointerClick = false;
+
+    function step(input, direction) {
+        const previous = input.value;
+        if (input === year) {
+            const current = Number(input.value) || Number(input.defaultValue) || new Date().getFullYear();
+            input.value = String(Math.min(9999, Math.max(1, current + direction)));
+        } else if (direction > 0) input.stepUp();
+        else input.stepDown();
+        if (input.value !== previous) notify(input);
+    }
+
+    year.addEventListener('pointerdown', event => {
+        firstPointerClick = event.button === 0 && document.activeElement !== year;
+    });
+    year.addEventListener('pointercancel', () => { firstPointerClick = false; });
+    year.addEventListener('focus', () => year.select());
+    year.addEventListener('click', () => {
+        if (firstPointerClick) year.select();
+        firstPointerClick = false;
+    });
+    year.addEventListener('input', () => {
+        const position = year.selectionStart;
+        const clean = year.value.replace(/[^0-9]/g, '').slice(0, 4);
+        if (clean !== year.value) {
+            const nextPosition = year.value.slice(0, position).replace(/[^0-9]/g, '').length;
+            year.value = clean;
+            year.setSelectionRange(nextPosition, nextPosition);
+        }
+    });
+    year.addEventListener('blur', () => {
+        firstPointerClick = false;
+        if (!year.value && year.hasAttribute('data-default-year')) {
+            year.value = year.defaultValue;
+            notify(year);
+        }
+    });
+    year.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        step(year, event.key === 'ArrowUp' ? 1 : -1);
+    });
+
+    for (const button of form.querySelectorAll('[data-number-step]')) {
+        // Keep the caret in the field when stepping with the mouse.
+        button.addEventListener('mousedown', event => event.preventDefault());
+        button.addEventListener('click', () => step(button.closest('.novel-editor-number').querySelector('input'),
+            Number(button.dataset.numberStep)));
+    }
+}
+
 function renderNovelEditorProperties(novel, isEdit) {
     const config = STATE.config;
     const languages = config.languages || config.LANGUAGES;
@@ -864,9 +920,16 @@ function renderNovelEditorProperties(novel, isEdit) {
             ${renderUiIcon('chevron-down')}
         </span>
     </div>`;
-    const number = (id, name, label, value, min = 0) => `<div class="form-group">
+    const number = (id, name, label, value, isYear = false) => `<div class="form-group">
         <label for="${id}">${label}</label>
-        <input type="number" id="${id}" name="${name}" value="${catalogAttribute(value)}" min="${min}" step="1" inputmode="numeric" class="form-input">
+        <div class="novel-editor-number">
+            <input id="${id}" name="${name}" value="${catalogAttribute(value ?? '')}" inputmode="numeric" class="form-input"
+                ${isYear ? `type="text" maxlength="4" pattern="[1-9][0-9]{0,3}"${isEdit ? '' : ' data-default-year'}` : 'type="number" min="0" step="1"'}>
+            <span class="novel-editor-number-steps">
+                <button type="button" tabindex="-1" data-number-step="1" aria-label="${label}: увеличить" aria-controls="${id}">${renderUiIcon('chevron-down')}</button>
+                <button type="button" tabindex="-1" data-number-step="-1" aria-label="${label}: уменьшить" aria-controls="${id}">${renderUiIcon('chevron-down')}</button>
+            </span>
+        </div>
     </div>`;
     const selectedTags = new Set((novel.tags || []).map(tag => tag.name));
     const tags = new Map(STATE.tags.map(tag => [tag.name, tag]));
@@ -879,7 +942,7 @@ function renderNovelEditorProperties(novel, isEdit) {
         <legend>Оригинал и перевод</legend>
         <div class="novel-editor-field-grid">
             ${select('original-language', 'language', 'Язык оригинала', languages)}
-            ${number('novel-year', 'year', 'Год', isEdit ? novel.year : new Date().getFullYear(), 1)}
+            ${number('novel-year', 'year', 'Год', isEdit ? novel.year : new Date().getFullYear(), true)}
             ${select('original-status', 'original_status', 'Статус оригинала', statuses)}
             ${select('translation-status', 'translation_status', 'Статус перевода', statuses)}
             ${number('original-chapter-count', 'original_chapter_count', 'Глав в оригинале', novel.original_chapter_count)}

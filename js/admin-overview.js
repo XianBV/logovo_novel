@@ -652,10 +652,9 @@ function setupAdminBookHologram(canvas) {
 
 function renderTranslationCalendarPage() {
     const container = document.getElementById('page-content-container');
-    container.innerHTML = `<section class="admin-page translation-calendar-page">
+    container.innerHTML = `<section class="admin-page translation-calendar-page" aria-label="Календарь перевода">
         <div class="translation-calendar-page-heading">
             <a href="?page=profile&amp;tab=created" onclick="handleLinkClick(event)">${renderUiIcon('arrow-left')} Профиль</a>
-            <h1>Календарь перевода</h1>
         </div>
         <section class="admin-calendar admin-overview-card" data-admin-calendar></section>
     </section>`;
