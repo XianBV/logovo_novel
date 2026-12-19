@@ -416,8 +416,8 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     } else if (isOwner) {
         // ОБЫЧНЫЙ РЕЖИМ: Показываем "Docs" для владельца
         actionsHtml = `
-            <a href="https://docs.google.com/document/d/${chapter.file_id}/edit" 
-               target="_blank" 
+            <a href="https://docs.google.com/document/d/${encodeURIComponent(chapter.file_id)}/edit"
+               target="_blank" rel="noopener"
                class="btn btn-sm btn-ghost chapter-docs-link"
                title="Открыть в Google Docs"
                onclick="event.stopPropagation()">
@@ -435,12 +435,12 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
                             class="chapter-read-toggle-btn${isRead ? ' is-read' : ' is-unread'}"
                             data-tooltip="${isRead ? 'Отметить непрочитанной' : 'Отметить прочитанной'}"
                             aria-label="${isRead ? 'Отметить главу непрочитанной' : 'Отметить главу прочитанной'}"
-                            onclick="event.stopPropagation(); toggleChapterReadStatus(this, '${chapter.chapter_id}', '${chapter.novel_id}', ${isRead})">
+                            onclick="event.stopPropagation(); toggleChapterReadStatus(this, ${inlineStringArgument(chapter.chapter_id)}, ${inlineStringArgument(chapter.novel_id)}, ${isRead})">
                         ${renderUiIcon(isRead ? 'eye-off' : 'eye')}
                     </button>
                 </div>
             ` : ''}
-            <div class="ch-num">${chapter.chapter_number}</div>
+            <div class="ch-num">${escapeHtml(String(chapter.chapter_number))}</div>
             <div class="ch-title">
                 <a href="?page=chapter-read&novel=${encodeURIComponent(chapterNovelReference)}&chapter=${encodeURIComponent(chapter.chapter_number)}" onclick="handleLinkClick(event)">
                     ${chapterName || 'Без названия'}

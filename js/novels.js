@@ -1147,10 +1147,10 @@ function renderNovelDetailsContent(novel, chapters, breadcrumbs) {
                     <div class="novel-chapter-edit-controls">
                         <span class="novel-chapter-stats-placeholder">Статистика <small>в разработке</small></span>
                         <div class="chapters-secondary-controls">
-                            ${canAddChapters ? `<button class="btn btn-primary btn-sm" onclick="navigateTo('add-chapter', {novelId: '${novel.novel_id}'})">
+                            ${canAddChapters ? `<button class="btn btn-primary btn-sm" onclick="navigateTo('add-chapter', {novelId: ${inlineStringArgument(novel.novel_id)}})">
                                 + Добавить
                             </button>` : ''}
-                            ${canManageChapters ? `<button class="btn btn-secondary btn-sm" onclick="navigateTo('manage-chapters', {id: '${novelReference}'})" title="Управлять главами" aria-label="Управлять главами">
+                            ${canManageChapters ? `<button class="btn btn-secondary btn-sm" onclick="navigateTo('manage-chapters', {id: ${inlineStringArgument(novelReference)}})" title="Управлять главами" aria-label="Управлять главами">
                                 ${renderUiIcon('edit')}
                             </button>` : ''}
                         </div>
