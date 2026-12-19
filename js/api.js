@@ -43,10 +43,10 @@ const pendingBrowserIncidents = new Map();
 const sentBrowserIncidents = new Set();
 let sendingBrowserIncidents = false;
 
-function reportBrowserIncident(code) {
+function reportBrowserIncident(code, knownPage) {
     if (typeof navigator === 'undefined') return;
     const route = new URLSearchParams(window.location.search).get('page');
-    const page = typeof PAGE_TITLES !== 'undefined' && PAGE_TITLES.has(route) ? route : 'other';
+    const page = knownPage || (typeof PAGE_TITLES !== 'undefined' && PAGE_TITLES.has(route) ? route : 'other');
     const key = `${page}/${code}`;
     if (sentBrowserIncidents.has(key) || pendingBrowserIncidents.size >= 12) return;
     pendingBrowserIncidents.set(key, { page, code });
@@ -104,6 +104,7 @@ const AUTHORIZED_READS = new Set([
 
 
 
+const NOTIFICATION_BADGE_READS = new Set(['getCatalogPage', 'getHomeReading', 'getNovel', 'getChapter', 'getReadingLists', 'getDashboardData']);
 let apiReadId = 0;
 let apiCacheVersion = 0;
 
@@ -228,6 +229,7 @@ function apiRequest(action, data = {}, forceFresh = false) {
         data.session_token = sessionToken;
     }
 
+    const includesBadge = Boolean(sessionToken) && NOTIFICATION_BADGE_READS.has(action);
     const cacheKey = `${action}_${JSON.stringify(data)}`;
     const cacheResponse = action !== 'getChapter' && (!sessionToken || !AUTHORIZED_READS.has(action));
     
@@ -244,9 +246,13 @@ function apiRequest(action, data = {}, forceFresh = false) {
         if (!forceFresh && pendingApiReads.has(cacheKey)) return pendingApiReads.get(cacheKey);
         const { session_token: token, ...query } = data;
         const params = new URLSearchParams({ action, ...query });
+        if (action === 'getInitialData') params.set('brand_schedule', '1');
+        if (includesBadge || (token && action === 'getInitialData')) params.set('notification_badge', '1');
         const headers = token ? { 'X-Session-Token': token } : {};
         const url = `${getNormalApiBase()}/query?${params}`;
         const cacheVersion = apiCacheVersion;
+        const deliverBadge = includesBadge && typeof captureNotificationBadgeReceiver === 'function'
+            ? captureNotificationBadgeReceiver(sessionToken) : null;
         const readId = ++apiReadId;
         latestApiReads.set(cacheKey, readId);
         const controller = new AbortController();
@@ -255,14 +261,18 @@ function apiRequest(action, data = {}, forceFresh = false) {
             .then(async response => {
                 const result = await response.json();
                 if (!response.ok) throw createApiError(response, result);
+                if (result?.success) deliverBadge?.(result);
                 void flushBrowserIncidents();
                 if (cacheResponse && result?.success !== false && cacheVersion === apiCacheVersion && latestApiReads.get(cacheKey) === readId && localStorage.getItem('session_token') === sessionToken) {
-                    STATE.cache.data[cacheKey] = { data: result, timestamp: Date.now() };
+                    const cachedResult = result && typeof result === 'object' && ('notification_unread_count' in result || 'drive_renewal_at' in result)
+                        ? Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'notification_unread_count' && key !== 'drive_renewal_at'))
+                        : result;
+                    STATE.cache.data[cacheKey] = { data: cachedResult, timestamp: Date.now() };
                 }
                 return result;
             })
             .catch(error => {
-                noteApiFailure(error, controller.signal.aborted);
+                if (action !== 'getHomeReading') noteApiFailure(error, controller.signal.aborted);
                 if (controller.signal.aborted) throw Object.assign(new Error('Сервер не ответил вовремя. Повторите загрузку.'), { apiRequest: true, code: 'REQUEST_TIMED_OUT' });
                 error.apiRequest = true;
                 throw error;

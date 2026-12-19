@@ -835,7 +835,8 @@ function adminRuntimeIncidentTitle(code) {
         CHAPTER_FILE_MISSING: 'У главы отсутствует файл', DATABASE_REQUEST_FAILED: 'Сбой запроса к базе данных',
         DATABASE_UNAVAILABLE: 'База данных не отвечает', RENDER_FAILED: 'Ошибка в интерфейсе',
         NETWORK_FAILED: 'Браузер потерял связь с сервером', REQUEST_TIMED_OUT: 'Истекло время ожидания ответа',
-        INVALID_RESPONSE: 'Браузер получил некорректный ответ'
+        INVALID_RESPONSE: 'Браузер получил некорректный ответ',
+        HOME_REFRESH_FAILED: 'Главная не загрузилась после трёх повторов'
     };
     return Object.hasOwn(names, code) ? names[code] : 'Ошибка при выполнении запроса';
 }

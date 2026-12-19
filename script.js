@@ -41,6 +41,8 @@ async function loadInitialDataForPage(page) {
     }
 
     const requestedSession = localStorage.getItem('session_token');
+    const deliverBadge = typeof captureNotificationBadgeReceiver === 'function'
+        ? captureNotificationBadgeReceiver(requestedSession) : null;
     const response = await requestInitialData(requiredScope);
 
     if (!response.success) throw new Error(response.error);
@@ -66,6 +68,8 @@ async function loadInitialDataForPage(page) {
         STATE.tags = Array.isArray(response.tags) ? response.tags : [];
     }
 
+    deliverBadge?.(response);
+    if (typeof applyHeaderBrandSchedule === "function") applyHeaderBrandSchedule(response.header_brand_schedule);
     STATE.currentRoleTheme = response.roleTheme || STATE.currentRoleTheme || 'default';
     STATE.loginTheme = response.loginTheme === 'quiet' ? 'quiet' : 'river';
 
@@ -384,7 +388,7 @@ function setupEventListeners() {
                 if (overview) showAdminTab('stats', overview);
             } else navigateTo('catalog');
         });
-        if (typeof refreshHeaderBranding === 'function') refreshHeaderBranding();
+        if (typeof restoreHeaderBrandSchedule === 'function') restoreHeaderBrandSchedule();
     }
 
     // Горячие клавиши

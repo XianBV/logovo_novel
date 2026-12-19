@@ -206,3 +206,13 @@
 @media (prefers-reduced-motion: reduce) {
     .home-page .skeleton { animation: none; }
 }
+
+.home-page .home-load-failure:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .5rem 1rem;
+    border-inline-start-color: var(--danger-color, #be5151);
+    color: var(--text-primary);
+}

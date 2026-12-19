@@ -34,7 +34,10 @@ const NOTIFICATION_SHELVES = Object.freeze({
 });
 
 let notificationCenterReady = false;
-let notificationLastLoadedAt = 0;
+let notificationBadgeRequest = 0;
+let notificationBadgeApplied = 0;
+let notificationBadgeRevision = 0;
+let notificationDriveApplied = 0;
 let notificationItems = [];
 let notificationSessionKey = null;
 let notificationSummaryRequest = 0;
@@ -73,7 +76,6 @@ function syncNotificationSession() {
     if (sessionKey !== notificationSessionKey) {
         notificationSessionKey = sessionKey;
         notificationSummaryRequest += 1;
-        notificationLastLoadedAt = 0;
         notificationItems = [];
         notificationCategory = 'all';
         notificationLoadError = null;
@@ -131,13 +133,13 @@ function setupNotificationCenter() {
         notificationLoadError = null;
         list.setAttribute('aria-busy', 'true');
         list.innerHTML = '<p class="notification-empty" role="status">Загружаем уведомления…</p>';
-        void refreshNotificationSummary(true);
+        void refreshNotificationSummary();
     });
     list?.addEventListener('click', event => {
         const action = event.target.closest('[data-notification-action]');
         if (!action) return;
         const id = action.closest('[data-notification-id]')?.dataset.notificationId;
-        if (action.dataset.notificationAction === 'retry') refreshNotificationSummary(true);
+        if (action.dataset.notificationAction === 'retry') refreshNotificationSummary();
         if (action.dataset.notificationAction === 'more') void loadOlderNotifications();
         if (!id) return;
         if (action.dataset.notificationAction === 'delete') void deleteNotificationItem(id);
@@ -145,12 +147,7 @@ function setupNotificationCenter() {
         if (action.dataset.notificationAction === 'open') openNotification(id);
     });
     if (list) setupNotificationSwipes(list);
-    const checkDriveReminder = () => {
-        if (!document.hidden && typeof hasUserPermission === 'function' && hasUserPermission('view_admin_overview') &&
-            hasUserPermission('view_admin_errors')) void refreshNotificationSummary();
-    };
-    document.addEventListener('visibilitychange', checkDriveReminder);
-    setInterval(checkDriveReminder, 60000);
+
 }
 
 function syncNotificationHeaderForUser() {
@@ -161,25 +158,21 @@ function syncNotificationHeaderForUser() {
     center.style.display = isSignedIn ? 'flex' : 'none';
     if (!isSignedIn) {
         notificationItems = [];
-        notificationLastLoadedAt = 0;
         setNotificationUnreadCount(0);
         closeNotificationMenu();
         return;
     }
-    refreshNotificationSummary();
 }
 
-async function refreshNotificationSummary(force = false) {
+async function refreshNotificationSummary() {
     const sessionKey = syncNotificationSession();
     if (sessionKey === null) return;
-    const now = Date.now();
-    if (!force && now - notificationLastLoadedAt < 60000) return;
-    notificationLastLoadedAt = now;
+    const deliverBadge = captureNotificationBadgeReceiver(localStorage.getItem('session_token'));
     const requestId = ++notificationSummaryRequest;
     const isCurrentRequest = () => requestId === notificationSummaryRequest && getNotificationSessionKey() === sessionKey;
 
     try {
-        const response = await apiRequest('getNotifications', { limit: 50, category: notificationCategory }, true);
+        const response = await apiRequest('getNotifications', { limit: 50, category: notificationCategory, drive_reminder: '0' }, true);
         if (!isCurrentRequest()) return;
         if (!response.success) throw new Error(response.error);
         const recent = Array.isArray(response.notifications) ? response.notifications : [];
@@ -195,12 +188,10 @@ async function refreshNotificationSummary(force = false) {
         }
         notificationLoadError = null;
         notificationCategoryLoading = false;
-        updateDriveRenewalReminder(response.drive_renewal_at);
-        setNotificationUnreadCount((Number(response.unread_count) || 0) + Number(notificationDriveReminder?.is_read === false));
+        deliverBadge({ notification_unread_count: response.unread_count });
         renderNotificationList(notificationItems);
     } catch (error) {
         if (!isCurrentRequest()) return;
-        notificationLastLoadedAt = 0;
         notificationLoadError = error;
         notificationCategoryLoading = false;
         renderNotificationError(error);
@@ -253,6 +244,27 @@ async function loadOlderNotifications() {
     }
 }
 
+function captureNotificationBadgeReceiver(token) {
+    const request = ++notificationBadgeRequest;
+    const revision = notificationBadgeRevision;
+    return response => {
+        if (!token || localStorage.getItem('session_token') !== token || !getNotificationSessionKey()) return;
+        syncNotificationSession();
+        if (request >= notificationDriveApplied && Object.hasOwn(response, 'drive_renewal_at')) {
+            notificationDriveApplied = request;
+            const wasUnread = Number(notificationDriveReminder?.is_read === false);
+            updateDriveRenewalReminder(response.drive_renewal_at);
+            setNotificationUnreadCount(notificationUnreadCount - wasUnread + Number(notificationDriveReminder?.is_read === false));
+            const menu = document.getElementById('notification-menu');
+            if (menu && !menu.hidden && !notificationCategoryLoading && !notificationLoadError) renderNotificationList(notificationItems);
+        }
+        const count = response.notification_unread_count;
+        if (revision !== notificationBadgeRevision || request < notificationBadgeApplied || notificationWrites.size || !Number.isSafeInteger(count) || count < 0) return;
+        notificationBadgeApplied = request;
+        setNotificationUnreadCount(count + Number(notificationDriveReminder?.is_read === false));
+    };
+}
+
 function setNotificationUnreadCount(count) {
     notificationUnreadCount = Math.max(0, Number(count) || 0);
     updateNotificationBadge(notificationUnreadCount);
@@ -302,7 +314,12 @@ function toggleNotificationMenu() {
     button.setAttribute('aria-expanded', String(willOpen));
     if (willOpen) {
         positionNotificationMenu(menu);
-        refreshNotificationSummary(true);
+        const list = document.getElementById('notification-list');
+        if (list && !notificationItems.length) {
+            list.setAttribute('aria-busy', 'true');
+            list.innerHTML = '<p class="notification-empty" role="status">Загружаем уведомления…</p>';
+        }
+        void refreshNotificationSummary();
     }
 }
 
@@ -444,6 +461,7 @@ async function changeNotifications(action, id) {
     if (sessionKey === null || notificationWrites.has('all') || notificationWrites.has(key) ||
         (all ? !notificationUnreadCount || notificationWrites.size : !item || (action === 'markNotificationRead' && item.is_read))) return;
     notificationWrites.add(key);
+    notificationBadgeRevision += 1;
     const category = notificationCategory;
     const activeButton = document.activeElement;
     const activeAction = activeButton?.dataset.notificationAction;
@@ -461,9 +479,12 @@ async function changeNotifications(action, id) {
         if (getNotificationSessionKey() !== sessionKey) return;
         if (localReminder || (all && reminder?.is_read === false)) dismissDriveRenewalReminder(reminder, action === 'deleteNotification');
         if (category !== notificationCategory || notificationCategoryLoading) {
-            await refreshNotificationSummary(true);
+            notificationBadgeRevision += 1;
+            notificationWrites.delete(key);
+            await refreshNotificationSummary();
             return;
         }
+        notificationBadgeRevision += 1;
         notificationSummaryRequest += 1;
         if (all) {
             notificationItems = notificationItems.map(row => ({ ...row, is_read: true }));

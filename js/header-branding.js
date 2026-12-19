@@ -1,7 +1,8 @@
 const HEADER_BRAND_SLOTS = { lair:'Логово', novels:'новелл', admin:'Админ-панель' };
 let brandRefreshTimer;
 let brandRequestSequence = 0;
-let brandNextRefreshAt = 0;
+let brandSchedule;
+const HEADER_BRAND_CACHE = "logovo:header-schedule:v1";
 function brandSvgUrl(value) {
     return 'url("data:image/svg+xml;charset=utf-8,' + encodeURIComponent(value).replaceAll("'", '%27') + '")';
 }
@@ -25,43 +26,43 @@ function setBrandWord(element, url) {
     if (url) element.style.setProperty('--brand-override', url);
     else element.style.removeProperty('--brand-override');
 }
-async function refreshHeaderBranding() {
+function drawScheduledHeaderBrand() {
     clearTimeout(brandRefreshTimer);
+    if (!brandSchedule) return;
     const seq = ++brandRequestSequence;
-    brandNextRefreshAt = Date.now() + 5000;
-    let wait = 120000;
-    try {
-        const resp = await fetch(getNormalApiBase() + '/query?action=getHeaderBranding', { cache:'no-store', signal:AbortSignal.timeout(5000) });
-        const result = await resp.json();
-        if (!resp.ok || !result.success) throw Error('Недоступно');
-        if (seq !== brandRequestSequence) return;
-        for (const word of document.querySelectorAll('#main-header [data-brand-word], #main-header [data-admin-brand-label]')) {
-            const svg = word.hasAttribute('data-admin-brand-label') ? result.adminWord : result.words?.[word.dataset.brandWord];
-            const url = typeof svg === 'string' && svg ? brandSvgUrl(svg) : null;
-            const previous = word.style.getPropertyValue('--brand-override');
-            if (!url) setBrandWord(word, null);
-            else if (previous !== url) {
-                const check = new Image();
-                check.onload = () => { if (seq === brandRequestSequence) setBrandWord(word, url); };
-                check.onerror = () => { if (seq === brandRequestSequence) setBrandWord(word, null); };
-                check.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-            }
-        }
-        if (typeof result.refreshInMs === 'number') wait = Math.min(wait, Math.max(250, result.refreshInMs + 250));
-    } catch {
-        if (seq === brandRequestSequence) document.querySelectorAll('#main-header [data-brand-word], #main-header [data-admin-brand-label]').forEach(el => setBrandWord(el, null));
-    } finally {
-        if (seq === brandRequestSequence) {
-            brandNextRefreshAt = Date.now() + wait;
-            brandRefreshTimer = setTimeout(() => {
-                if (!document.hidden) refreshHeaderBranding();
-            }, wait);
+    const now = Date.now();
+    const { entries, images } = brandSchedule;
+    const current = entries.findLast(entry => entry[0] <= now) || entries[0];
+    for (const word of document.querySelectorAll('#main-header [data-brand-word], #main-header [data-admin-brand-label]')) {
+        const slot = word.hasAttribute('data-admin-brand-label') ? 3 : word.dataset.brandWord === 'lair' ? 1 : 2;
+        const index = current[slot];
+        const svg = Number.isSafeInteger(index) && typeof images[index] === "string" ? images[index] : null;
+        const url = svg ? brandSvgUrl(svg) : null;
+        if (!url) setBrandWord(word, null);
+        else if (word.style.getPropertyValue('--brand-override') !== url) {
+            const check = new Image();
+            check.onload = () => { if (seq === brandRequestSequence) setBrandWord(word, url); };
+            check.onerror = () => { if (seq === brandRequestSequence) setBrandWord(word, null); };
+            check.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
         }
     }
+    const next = entries.find(entry => entry[0] > now);
+    if (next) brandRefreshTimer = setTimeout(drawScheduledHeaderBrand, Math.min(2147483647, Math.max(25, next[0] - now + 5)));
 }
-document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && Date.now() >= brandNextRefreshAt) refreshHeaderBranding();
-});
+
+function applyHeaderBrandSchedule(schedule, persist = true) {
+    if (!schedule || !Array.isArray(schedule.entries) || !schedule.entries.length || !Array.isArray(schedule.images) ||
+        !schedule.entries.every(entry => Array.isArray(entry) && entry.length === 4 && Number.isFinite(entry[0]))) return;
+    brandSchedule = schedule;
+    if (persist) { try { localStorage.setItem(HEADER_BRAND_CACHE, JSON.stringify(schedule)); } catch {} }
+    drawScheduledHeaderBrand();
+}
+
+function restoreHeaderBrandSchedule() {
+    try { applyHeaderBrandSchedule(JSON.parse(localStorage.getItem(HEADER_BRAND_CACHE)), false); } catch {}
+}
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) drawScheduledHeaderBrand(); });
 
 function brandLocalDate(value) {
     if (!value) return '';
@@ -557,13 +558,13 @@ async function setupAdminBranding(content) {
         paintFitting();
         pairFeedback.textContent = '';
         try {
-            const response = await apiPostRequest('updateHeaderBranding',{command:cmd,...fields,...dates});
+            const response = await apiPostRequest('updateHeaderBranding',{command:cmd,...fields,...dates,brand_schedule:"1"});
             if (!response?.success) throw Error(response?.error || 'Не удалось сохранить.');
             Object.assign(states,response.states);
             slots.forEach(key=>delete chosen[key]);
             for (const redraw of slotRenders) redraw();
             closeSchedule();
-            refreshHeaderBranding();
+            applyHeaderBrandSchedule(response.header_brand_schedule);
             showToast(kind === 'schedule' ? 'Расписание сохранено.' : combined ? 'Обе строки включены.' : 'Вариант включён.', 'success');
         } catch (error) {
             (scheduleDialog.matches(':popover-open') && kind === 'schedule' ? scheduleError : pairFeedback).textContent = error.message || 'Не удалось сохранить.';
@@ -957,7 +958,7 @@ async function setupAdminBranding(content) {
             formMessage.textContent = '';
             render();
             try {
-                const response = await apiPostRequest('updateHeaderBranding', { slot, command, id, ...fields });
+                const response = await apiPostRequest('updateHeaderBranding', { slot, command, id, ...fields, brand_schedule:"1" });
                 if (!response.success) throw Error(response.error || 'Не удалось сохранить.');
                 state = states[slot] = response.state;
                 if (chosen[slot]?.id) {
@@ -979,7 +980,7 @@ async function setupAdminBranding(content) {
                     default:'Базовый вариант возвращён. Расписание на паузе.', auto:'Расписание возобновлено.',
                     delete:'Вариант удалён.'})[command];
                 drawWords();
-                refreshHeaderBranding();
+                applyHeaderBrandSchedule(response.header_brand_schedule);
             } catch (error) {
                 (editing ? formMessage : message).textContent = error.message || 'Не удалось сохранить.';
             } finally {

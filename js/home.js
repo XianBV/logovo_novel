@@ -173,6 +173,7 @@ function showHomeSkeleton(container) {
             </form>
         </div>
         <p class="home-notice" hidden></p>
+        <div class="home-notice home-load-failure" role="alert" hidden><strong>Главная загрузилась не полностью.</strong> <button class="btn btn-ghost btn-sm" type="button">Повторить</button></div>
         <section class="home-daily" aria-busy="true" aria-label="Рекомендации">
             <ul class="home-shelf" tabindex="0" aria-label="Рекомендации" inert>
                 ${renderHomeShelfSkeleton(HOME_SHELF_LIMIT)}
@@ -274,6 +275,13 @@ function renderHomePage() {
     };
 
     let timer;
+    let busy = false;
+    const failure = page.querySelector('.home-load-failure');
+    const retryDelays = [5000, 15000, 45000];
+    failure.querySelector('button').addEventListener('click', () => {
+        failure.hidden = true;
+        void refresh(!daily.hasAttribute("data-home-loaded"));
+    });
     const lifetime = new ResizeObserver(() => {
         if (page.isConnected) return;
         clearTimeout(timer);
@@ -281,20 +289,31 @@ function renderHomePage() {
         observer.disconnect();
     });
     lifetime.observe(page);
-    async function refresh(initial) {
-        if (!page.isConnected || STATE.currentUser?.user_id !== userId) return;
+    async function refresh(initial, attempt = 0) {
+        const active = () => page.isConnected && STATE.currentUser?.user_id === userId;
+        if (busy || !active()) return;
+        clearTimeout(timer);
+        busy = true;
         try {
             const response = await apiRequest('getHomeReading', {}, true);
-            if (!response.success) throw new Error();
+            if (!response.success) throw Error();
+            if (!active()) return;
             render(response);
+            daily.setAttribute("data-home-loaded", "");
+            failure.hidden = true;
         } catch {
-            if (initial) render({}, false);
-            else if (page.isConnected) timer = setTimeout(() => refresh(false), 60000);
+            if (!active()) return;
+            if (attempt < retryDelays.length) {
+                timer = setTimeout(() => refresh(initial, attempt + 1), retryDelays[attempt]);
+            } else {
+                if (initial) render({}, false);
+                failure.hidden = false;
+                if (typeof reportBrowserIncident === 'function') reportBrowserIncident('HOME_REFRESH_FAILED', 'home');
+            }
             return;
-        }
-        // Шымкент, UTC+5. Вкладку можно оставить открытой на ночь.
+        } finally { busy = false; }
         const untilMidnight = 86400000 - ((Date.now() + 5 * 3600000) % 86400000);
-        if (page.isConnected) timer = setTimeout(() => refresh(false), untilMidnight + 1000);
+        if (active()) timer = setTimeout(() => refresh(false), untilMidnight + 1000);
     }
     void refresh(true);
 }
