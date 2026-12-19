@@ -95,6 +95,7 @@ function noteApiFailure(error, aborted = false) {
     else if (error instanceof TypeError && !error.apiRequest) reportBrowserIncident('NETWORK_FAILED');
 }
 const AUTHORIZED_READS = new Set([
+    'getReadingDiary', 'getReadingProgress',
     'getNovelPublication', 'getNovelPublicationQueue', 'getProfileProjects',
     'getNovel', 'getNovelGlossary', 'getNovelGallery', 'getReaderArtwork', 'getChapter', 'getChapterForEdit', 'getHomeReading', 'getNovelPermissions', 'getAuthor', 'searchUserForPermission',
     'getAdminContentList', 'getAdminTagDirectory', 'getAdminTagWorks', 'getAdminErrors', 'getAdminDriveConnection', 'getAdminResources', 'getAdminLibraryStatistics', 'getAdminLibraryStatDetails', 'getAdminSupabaseUsage', 'getDashboardData', 'getAllUsers', 'searchUsers',
@@ -145,6 +146,7 @@ const NORMAL_GET_ACTIONS = new Set([
     'getHeaderBrandingForEdit',
     'getProfilePreferences',
     'getReadingProgress',
+    'getReadingDiary',
     'getNotifications',
     'getNotificationShelfSettings',
     'getMyCreatedNovels',
@@ -295,14 +297,13 @@ async function apiPostRequest(action, data = {}, requestOptions = {}) {
     console.log(`📤 POST через серверную функцию: ${action}`);
     
     const sessionToken = localStorage.getItem('session_token');
-    if (sessionToken) { 
-        data.session_token = sessionToken; 
-    }
+    // Keep transport credentials out of callers' drafts and preference caches.
+    if (sessionToken) data = { ...data, session_token: sessionToken };
     
     try {
-        const mutationId = window.crypto?.randomUUID
+        const mutationId = requestOptions.mutationId || (window.crypto?.randomUUID
             ? window.crypto.randomUUID()
-            : `mutation_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+            : `mutation_${Date.now()}_${Math.random().toString(36).slice(2)}`);
         const response = await fetch(`${getNormalApiBase()}/action`, {
             method: 'POST',
             headers: {

@@ -668,3 +668,11 @@ body:has(#admin-tab-branding:not([hidden]) [data-brand-workbench]:not([hidden]))
 [data-mode="dark"] #main-header :is(#theme-toggle, #notification-btn, #admin-btn, #login-btn, #site-search-toggle):is(:hover, :focus-visible, [aria-expanded="true"]) .ui-icon {
     color: var(--header-dark-icon-ink-hot);
 }
+
+#main-header :is(.brand-word, [data-admin-brand-label]):not([data-brand-custom]):has(> .header-brand-inline) {
+    background-color: transparent;
+    -webkit-mask: none;
+    mask: none;
+}
+.header-brand-inline { block-size: 100%; inline-size: 100%; display: block; fill: currentColor; }
+#main-header [data-brand-custom] > .header-brand-inline { display: none; }

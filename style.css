@@ -410,7 +410,8 @@ button, input, select, textarea {
   transition: all 0.3s ease !important;
 }
 
-.header.is-hidden {
+.header.is-hidden,
+html[data-fullbleed-boot] #main-header {
     display: none; /* Используем !important здесь для надежности */
 }
 
@@ -1308,6 +1309,12 @@ html.is-admin .admin-btn,
 .breadcrumbs > a:is(:hover, :focus-visible) { color: var(--text-primary); }
 .breadcrumbs > a:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 .breadcrumbs > [aria-current="page"] { color: var(--crumb-current); font-weight: 400; }
+.breadcrumbs > .person-crumb-skeleton {
+    display: inline-block;
+    inline-size: clamp(3rem, 14vw, 5.5rem);
+    block-size: .72em;
+    vertical-align: baseline;
+}
 
 /* ==========================================
    БЛОК 9: ПОИСК И ФИЛЬТРЫ
@@ -7568,6 +7575,14 @@ body.shelf-menu-open {
 :is(.author-avatar, .author-avatar-picker) img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .author-avatar { inline-size: clamp(5.75rem, 18vw, 7.25rem); margin-bottom: .65rem; border: 1px solid var(--library-line); }
 .author-avatar .ui-icon { width: 2rem; height: 2rem; }
+.author-avatar-skeleton { position: absolute; inset: 0; border-radius: inherit; }
+.author-name-skeleton {
+    inline-size: min(46%, 10rem);
+    block-size: .64em;
+    font-size: clamp(1.6rem, 4vw, 2rem);
+    margin-block: .305em;
+}
+.author-book-count-skeleton { inline-size: 4.5rem; block-size: .6rem; }
 .author-official-link { color: var(--text-primary); font-size: .85rem; margin-top: .4rem; text-underline-offset: .18em; }
 .author-books-heading { display: flex; align-items: center; justify-content: space-between; min-height: 2.25rem; margin-block: .2rem .15rem; }
 .author-book-count { color: var(--text-secondary); font-size: .82rem; margin: 0; }
@@ -7735,12 +7750,9 @@ button.author-series-cover-add:is(:hover, :focus-visible) { border-color: var(--
 .public-profile-nav {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: .5rem;
     margin-bottom: clamp(.9rem, 2vw, 1.6rem);
 }
-.public-profile-nav .breadcrumbs { margin: 0; }
-.public-profile-nav .profile-icon-action { flex: none; }
+.public-profile-nav .breadcrumbs { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .public-profile-identity {
     display: grid;
     grid-template-columns: clamp(4rem, 12vw, 7rem) minmax(0, 1fr);
@@ -7761,6 +7773,10 @@ button.author-series-cover-add:is(:hover, :focus-visible) { border-color: var(--
 .public-profile-identity:has(.public-profile-bio) .public-profile-avatar { grid-row: span 2; }
 .public-profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .public-profile-avatar [hidden] { display: none; }
+.public-profile-avatar span:not([hidden]), .novel-permission-avatar > span { display: grid; place-items: center; }
+.public-profile-avatar .ui-icon { width: 1.65em; height: 1.65em; }
+.novel-permission-avatar > span .ui-icon { width: 1.25em; height: 1.25em; }
+.profile-avatar-fallback-setting[hidden] { display: none; }
 .public-profile-description h1 {
     color: var(--text-primary);
     font: 650 clamp(1.5rem, 3.8vw, 2.5rem)/1.14 var(--font-display);

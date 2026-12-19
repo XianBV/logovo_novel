@@ -132,6 +132,9 @@ function setupAdminNovelRegistry(root) {
     let hasMore = false;
     let searchTimer;
     let composing = false;
+    const restoreRoute = readPageRoute(new URLSearchParams(window.location.search));
+    let returnPosition = restoreRoute.page === 'admin' && restoreRoute.params.section === 'novels'
+        ? window.history.state?.adminNovelsPosition : null;
     search.value = query;
     clear.hidden = !search.value;
 
@@ -196,6 +199,17 @@ function setupAdminNovelRegistry(root) {
             previous.disabled = !offset;
             next.disabled = !hasMore;
             if (restorePageFocus && !root.hidden) results.focus({ preventScroll: true });
+            if (returnPosition && !root.hidden) {
+                const position = returnPosition;
+                returnPosition = null;
+                const row = [...results.querySelectorAll('[data-novel-item]')]
+                    .find(item => item.dataset.novelItem === position.rowId);
+                const scroller = position.bodyScroll ? document.body : window;
+                const currentY = position.bodyScroll ? document.body.scrollTop : window.scrollY;
+                const y = row && Number.isFinite(position.top)
+                    ? currentY + row.getBoundingClientRect().top - position.top : position.y;
+                if (Number.isFinite(y)) scroller.scrollTo({ top: Math.max(0, y), behavior: 'instant' });
+            }
         } catch {
             if (request !== requestNumber || !root.isConnected) return;
             status.textContent = '—';

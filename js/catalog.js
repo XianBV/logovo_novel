@@ -83,6 +83,7 @@ function setCatalogLoadingMode(mode) {
     if (mode !== 'pages' && mode !== 'infinite') return;
     try {
         localStorage.setItem('catalog-loading-mode', mode);
+        globalThis.personalDisplay?.remember('catalog_loading', mode);
     } catch {
         document.getElementById('catalog-loading-mode').value = getCatalogLoadingMode();
         showToast('Не удалось сохранить режим загрузки', 'error');
@@ -893,6 +894,7 @@ function handleSortOptionClick(field) {
     STATE.sortOrder = order;
     try {
         localStorage.setItem(CATALOG_SORT_KEY, field + '_' + order);
+        globalThis.personalDisplay?.remember('catalog_sort', field + '_' + order);
     } catch { /* Сортировка работает и без хранилища. */ }
     updateSortButtonText(true);
     closeCatalogSortPopup(true);
@@ -1513,6 +1515,7 @@ function toggleViewMode(mode) {
 
     STATE.viewMode = mode;
     localStorage.setItem('novel-view-mode', mode);
+    globalThis.personalDisplay?.remember('catalog_view', mode);
 
     const gridBtn = document.getElementById('grid-view');
     const listBtn = document.getElementById('list-view');

@@ -654,7 +654,7 @@ function renderTranslationCalendarPage() {
     const container = document.getElementById('page-content-container');
     container.innerHTML = `<section class="admin-page translation-calendar-page" aria-label="Календарь перевода">
         <div class="translation-calendar-page-heading">
-            <a href="?page=profile&amp;tab=created" onclick="handleLinkClick(event)">${renderUiIcon('arrow-left')} Профиль</a>
+            <a ${profileReturnLink('translation-calendar', 'created')}>${renderUiIcon('arrow-left')} Профиль</a>
         </div>
         <section class="admin-calendar admin-overview-card" data-admin-calendar></section>
     </section>`;

@@ -111,7 +111,7 @@ window.loginPresentation = (() => {
         } catch { /* Хранилище вкладки может быть отключено. */ }
     }
     // Маркер одноразовый. В него не попадают имя, пароль или токен.
-    function resume() {
+    function resume(profileHeader) {
         let saved;
         try {
             const raw = sessionStorage.getItem(marker);
@@ -119,11 +119,12 @@ window.loginPresentation = (() => {
             sessionStorage.removeItem(marker);
             saved = JSON.parse(raw);
         } catch { return; }
-        if (!STATE.currentUser || !Number.isFinite(saved?.at) || Math.abs(Date.now() - saved.at) > 15000) return;
+        if (!(STATE.currentUser || profileHeader) || !Number.isFinite(saved?.at) || Math.abs(Date.now() - saved.at) > 15000) return;
         const timer = setTimeout(() => {
-            if (modal.classList.contains('show') || !STATE.currentUser) return;
+            const displayUser = STATE.currentUser || profileHeader;
+            if (modal.classList.contains('show') || !displayUser) return;
             box.dataset.theme = saved.theme === 'quiet' ? 'quiet' : 'river';
-            loginWelcome(box, STATE.currentUser);
+            loginWelcome(box, displayUser);
             showModal('auth-modal', { loadTelegram: false });
         }, 130);
         return () => {

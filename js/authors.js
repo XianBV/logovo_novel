@@ -5,6 +5,28 @@
 
 console.log('📦 authors.js загружен');
 
+function renderAuthorPageNavigation(name, loading = false) {
+    return `<div class="author-topline">${getBreadcrumbs('author', { name, loading })}</div>`;
+}
+
+function showAuthorPageStartup(container) {
+    container.innerHTML = `
+        <div class="page-content author-page author-startup">
+            <span class="visually-hidden" role="status">Загрузка страницы автора</span>
+            ${renderAuthorPageNavigation(null, true)}
+            <header class="author-header" aria-hidden="true">
+                <div class="author-avatar"><div class="skeleton author-avatar-skeleton"></div></div>
+                <div class="author-name-skeleton skeleton"></div>
+            </header>
+            <div class="author-books-heading" aria-hidden="true">
+                <div class="author-book-count-skeleton skeleton"></div>
+            </div>
+            <div class="novels-grid" aria-hidden="true">
+                ${Array.from({ length: 4 }, () => renderShelfSkeletonCard()).join('')}
+            </div>
+        </div>`;
+}
+
 async function renderAuthorPage(params) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
@@ -84,9 +106,7 @@ async function renderAuthorPage(params) {
 
     container.innerHTML = `
         <div class="page-content author-page">
-            <div class="author-topline">
-                ${getBreadcrumbs('author', { from: window.history.state?.from })}
-            </div>
+            ${renderAuthorPageNavigation(author.name)}
             <header class="author-header">
                 <div class="author-avatar-wrap"><div class="author-avatar" aria-hidden="true">
                     ${renderUiIcon('login')}

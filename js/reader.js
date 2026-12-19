@@ -23,7 +23,7 @@ function readerAutomaticFontSize(width) {
 
 function readerChapterUrl(chapter, number) {
     return '?page=chapter-read&amp;novel=' + encodeURIComponent(getChapterNovelReference(chapter)) +
-        '&amp;chapter=' + encodeURIComponent(number);
+        '&amp;chapter=' + encodeURIComponent(number) + (chapter.managerPreview ? '&amp;preview=1' : '');
 }
 
 function readerContents(chapter) {
@@ -146,6 +146,7 @@ function setupChapterReader(root, chapter, { back, description, content }) {
         if (save) {
             try { localStorage.setItem('reading-settings', JSON.stringify(options)); }
             catch { /* Настройки применены до закрытия главы. */ }
+            globalThis.personalDisplay?.reading(options);
         }
     }
     function renderToc() {

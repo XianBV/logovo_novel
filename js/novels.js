@@ -13,7 +13,7 @@ function renderUiIcon(name) {
 function renderNovelProgress(novel, chapters, canEdit) {
     const translated = Math.max(Number(novel.chapter_count) || 0, chapters.length);
     const original = Math.max(0, Number(novel.original_chapter_count) || 0);
-    const available = chapters.length;
+    const available = chapters.filter(chapter => !chapter.is_future).length;
     const translatedPercent = original ? Math.round(100 * Math.min(translated, original) / original) : null;
     return `
         <div class="novel-progress">
@@ -2526,9 +2526,9 @@ function setupUserSearchAutocomplete(searchInput, novelId) {
 }
 
 function renderNovelPermissionAvatar(username, avatarUrl) {
-    const initial = Array.from(username.trim().toUpperCase())[0] || '·';
+    const symbol = renderUserAvatarSymbol(username, avatarUrl);
     let image = '';
-    if (avatarUrl) {
+    if (hasAvatarPhoto(avatarUrl)) {
         try {
             const url = new URL(avatarUrl);
             if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
@@ -2539,7 +2539,7 @@ function renderNovelPermissionAvatar(username, avatarUrl) {
             // Некорректная ссылка оставляет буквенную заглушку.
         }
     }
-    return `<span class="novel-permission-avatar" aria-hidden="true">${image}<span>${escapeHtml(initial)}</span></span>`;
+    return `<span class="novel-permission-avatar" aria-hidden="true">${image}<span>${symbol}</span></span>`;
 }
 
 async function grantUserPermission(novelId) {

@@ -137,7 +137,7 @@ async function prepareTelegramLogin() {
             proof: response.proof, until: requestedAt + Math.min(600, Number(response.expires_in) || 600) * 1000 - 5000 };
         button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m21 3-7 18-4-7-7-4L21 3ZM10 14 21 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Продолжить с Telegram</span>';
         button.disabled = false;
-        status.textContent = 'Без почты и отдельного пароля';
+        status.textContent = '';
     } catch (error) {
         if (generation !== telegramLoginGeneration) return;
         button.textContent = 'Повторить подготовку Telegram';

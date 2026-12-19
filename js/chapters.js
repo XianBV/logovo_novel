@@ -177,10 +177,12 @@ async function toggleChapterReadStatus(button, chapterId, novelId, isRead) {
     try {
         const response = isRead
             ? await apiPostRequest('markChapterUnread', {
+                reference: window.currentNovelReferenceV2,
                 chapter_id: chapterId,
                 novel_id: novelId
             })
             : await apiPostRequest('markChapterRead', {
+                reference: window.currentNovelReferenceV2,
                 chapter_id: chapterId,
                 novel_id: novelId,
                 // Ручная отметка из оглавления не означает, что читатель
@@ -191,7 +193,7 @@ async function toggleChapterReadStatus(button, chapterId, novelId, isRead) {
             throw new Error(response.error || 'Не удалось изменить статус главы');
         }
 
-        const readIds = new Set((window.readChapterIds || []).map(id => String(id)));
+        const readIds = new Set((response.read_chapters || window.readChapterIds || []).map(id => String(id)));
         if (isRead) {
             readIds.delete(String(chapterId));
         } else {
@@ -384,7 +386,7 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
     const canTrackReading = Boolean(
         STATE.currentUser &&
         STATE.currentUser.user_id !== null &&
-        STATE.currentUser.user_id !== undefined
+        STATE.currentUser.user_id !== undefined && !chapter.is_future
     );
     const readClass = isRead ? 'read' : 'unread'; // Класс для подсветки
     const chapterNovelReference = novelReference || chapter.novel_slug || chapter.novel_id;
@@ -431,7 +433,7 @@ function renderChapterItemV2(chapter, canEdit, isRead, novelReference = null) {
                 <div class="ch-read-toggle">
                     <button type="button"
                             class="chapter-read-toggle-btn${isRead ? ' is-read' : ' is-unread'}"
-                            title="${isRead ? 'Отметить непрочитанной' : 'Отметить прочитанной'}"
+                            data-tooltip="${isRead ? 'Отметить непрочитанной' : 'Отметить прочитанной'}"
                             aria-label="${isRead ? 'Отметить главу непрочитанной' : 'Отметить главу прочитанной'}"
                             onclick="event.stopPropagation(); toggleChapterReadStatus(this, '${chapter.chapter_id}', '${chapter.novel_id}', ${isRead})">
                         ${renderUiIcon(isRead ? 'eye-off' : 'eye')}
@@ -606,23 +608,6 @@ function startReading() {
     }
 }
 
-async function trackOpenedChapter(chapter, entryId) {
-    if (!STATE.currentUser) return;
-    try {
-        const response = await apiPostRequest('updateReadingProgress', {
-            chapter_id: chapter.chapter_id,
-            novel_id: chapter.novel_id
-        });
-        if (!response.success) throw new Error(response.error || 'Не удалось сохранить прогресс');
-        if (history.state?.readerEntryId === entryId) {
-            chapter.isRead = true;
-            if (!(window.readChapterIds ||= []).includes(chapter.chapter_id)) window.readChapterIds.push(chapter.chapter_id);
-            updateMarkReadUnreadButtons(chapter.chapter_id);
-        }
-    } catch (error) {
-        console.warn('Не удалось сохранить последнюю открытую главу:', error);
-    }
-}
 
 // ==========================================
 // ФОРМАТИРОВАНИЕ ТЕКСТА ГЛАВЫ
@@ -696,11 +681,11 @@ function updateStartReadingButton(progress = window.currentReadingProgress) {
 
     const meter = document.querySelector('[data-reading-progress]');
     if (meter) {
-        const chapters = new Set((window.currentNovelChapters || []).map(chapter => String(chapter.chapter_id)));
+        const chapters = new Set((window.currentNovelChapters || []).filter(chapter => !chapter.is_future).map(chapter => String(chapter.chapter_id)));
         const read = new Set((progress?.read_chapters || []).map(String));
         const completed = [...read].filter(id => chapters.has(id)).length;
         meter.value = completed;
-        const percent = Math.round(100 * completed / meter.max);
+        const percent = completed === meter.max ? 100 : Math.min(99, Math.round(100 * completed / meter.max));
         document.querySelector('[data-reading-progress-count]').textContent = `${completed} / ${meter.max} · ${percent}%`;
     }
 }
@@ -1104,7 +1089,7 @@ function getChapterPlainText(text) {
 async function renderChapterReadPage(
     chapterReference,
     chapterNumber = null,
-    { previousReaderEntryId = null, restoreFromHistory = false } = {}
+    { previousReaderEntryId = null, restoreFromHistory = false, managerPreview = false } = {}
 ) {
     const container = document.getElementById('page-content-container');
     if (!container) return;
@@ -1124,6 +1109,7 @@ async function renderChapterReadPage(
                     id: chapterReference
                 };
 
+        if (managerPreview) requestParams.preview = '1';
         const response = await apiRequest(
             'getChapter',
             requestParams
@@ -1131,7 +1117,7 @@ async function renderChapterReadPage(
         
         if (response.success && response.chapter) {
             if (pendingPageRender) return;
-            const chapter = response.chapter;
+            const chapter = managerPreview ? { ...response.chapter, managerPreview: true } : response.chapter;
             const chapterId = chapter.chapter_id;
 
             window.currentChapterData = chapter;
@@ -1155,6 +1141,7 @@ async function renderChapterReadPage(
             window.history.replaceState(
                 {
                     readerEntryId: entryId,
+                    ...(managerPreview && { managerPreview, crumbOrigin: history.state?.crumbOrigin }),
                     page: 'chapter-read',
                     params: {
                         novel: String(novelReference),
@@ -1169,7 +1156,7 @@ async function renderChapterReadPage(
             renderChapterContentV2(chapter);
 
             await setupChapterHistoryScroll(entryId, restoreFromHistory);
-            if (!pendingPageRender && !restoreFromHistory) void trackOpenedChapter(chapter, entryId);
+            if (!pendingPageRender && !managerPreview) trackOpenedChapter(chapter, entryId, restoreFromHistory);
         } else {
             const error = new Error(response.error || 'Глава не найдена');
             error.code = response.code;
@@ -1196,7 +1183,10 @@ function renderChapterContentV2(chapter) {
     const container = document.querySelector('.chapter-read-page');
     const ref = getChapterNovelReference(chapter);
     const novel = encodeURIComponent(ref);
-    const back = `<a href="?page=novel-details&amp;id=${novel}" onclick="handleLinkClick(event)" class="btn-reader-back">
+    const back = chapter.managerPreview
+        ? `<a href="?page=manage-chapters&amp;id=${novel}" data-breadcrumb-origin="manage-chapters" onclick="handleLinkClick(event)" class="btn-reader-back">
+            ${renderUiIcon('arrow-left')}<span>К управлению главами</span></a>`
+        : `<a href="?page=novel-details&amp;id=${novel}" onclick="handleLinkClick(event)" class="btn-reader-back">
         ${renderUiIcon('arrow-left')}<span>${escapeHtml(chapter.novel_title || 'К новелле')}</span></a>`;
     const description = `<a href="?page=novel-details&id=${novel}" onclick="handleLinkClick(event)" class="btn btn-nav-toc">Описание</a>`;
     const content = chapter.content || chapter.content_rich

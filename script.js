@@ -46,6 +46,7 @@ async function loadInitialDataForPage(page) {
     const response = await requestInitialData(requiredScope);
 
     if (!response.success) throw new Error(response.error);
+    if (localStorage.getItem('session_token') !== requestedSession) return;
 
     STATE.currentUser = (
         response.user &&
@@ -56,8 +57,11 @@ async function loadInitialDataForPage(page) {
     // A confirmed expired session must not keep restoring an old header on reload.
     // Preserve a newer login if it happened while this request was in flight.
     if (!STATE.currentUser && requestedSession && localStorage.getItem('session_token') === requestedSession) {
-        ['session_token', 'currentUser', 'userRole', 'userFeatures'].forEach(key => localStorage.removeItem(key));
+        localStorage.removeItem('session_token');
+        clearProfileHeaderPreview();
     }
+
+    if (STATE.currentUser && requestedSession) saveProfileHeaderPreview(STATE.currentUser);
 
     if (requiredScope === 'full') {
         STATE.novels = Array.isArray(response.novels)
@@ -70,6 +74,7 @@ async function loadInitialDataForPage(page) {
 
     deliverBadge?.(response);
     if (typeof applyHeaderBrandSchedule === "function") applyHeaderBrandSchedule(response.header_brand_schedule);
+    globalThis.personalDisplay?.restore(STATE.currentUser);
     STATE.currentRoleTheme = response.roleTheme || STATE.currentRoleTheme || 'default';
     STATE.loginTheme = response.loginTheme === 'quiet' ? 'quiet' : 'river';
 
@@ -132,25 +137,8 @@ async function initializeApp() {
 
     console.log('🚀 Инициализация приложения...');
 
-    // СРАЗУ восстанавливаем состояние из localStorage
-    const savedUser = localStorage.getItem('currentUser');
-    const savedRole = localStorage.getItem('userRole');
-    
-    if (savedUser) {
-        try {
-            STATE.currentUser = JSON.parse(savedUser);
-            
-            // Немедленно показываем UI элементы без ожидания
-            if (savedRole === 'admin' || savedRole === 'owner') {
-                const adminBtn = document.getElementById('admin-btn');
-                if (adminBtn) adminBtn.style.display = 'inline-flex';
-            }
-            
-            updateUserDisplay();
-        } catch (e) {
-            console.error('Ошибка восстановления пользователя:', e);
-        }
-    }
+    const profileHeader = readProfileHeaderPreview();
+    if (profileHeader) renderProfileHeaderPreview(profileHeader);
 
     // --- ЭТАП 1: МГНОВЕННАЯ ОТРИСОВКА ---
     applyTheme(currentThemePalette, currentThemeMode);
@@ -222,7 +210,7 @@ async function initializeApp() {
         }
 
     // --- ЭТАП 2: ЕДИНЫЙ ЗАПРОС ДАННЫХ ---
-    const finishWelcome = window.loginPresentation?.resume();
+    const finishWelcome = window.loginPresentation?.resume(profileHeader);
     try {
         // Загружаем только те общие данные, которые нужны текущей странице.
         await loadInitialDataForPage(page);

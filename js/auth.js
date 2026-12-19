@@ -103,9 +103,7 @@ async function authenticateUser(action, credentials) {
         }
         const { user } = response;
         localStorage.setItem('session_token', response.session_token);
-        localStorage.setItem('currentUser', JSON.stringify(user));
-        localStorage.setItem('userRole', user.role);
-        localStorage.setItem('userFeatures', JSON.stringify(user.features || []));
+        saveProfileHeaderPreview(user);
         STATE.currentUser = user;
         signedIn = true;
         // Обновляем весь сеанс, включая разрешения и персональные данные каталога.
@@ -201,9 +199,7 @@ async function handleLogout() {
 
     // ✅ Немедленно очищаем все локальные данные о пользователе
     localStorage.removeItem('session_token');
-    localStorage.removeItem('currentUser');
-    localStorage.removeItem('userRole'); // Также чистим роль
-    localStorage.removeItem('userFeatures'); // и права
+    clearProfileHeaderPreview();
     STATE.currentUser = null;
     clearCache(); // Очищаем кэш данных
     

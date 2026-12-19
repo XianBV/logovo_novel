@@ -11,6 +11,7 @@ const PAGE_TITLES = new Map([
     ['home', 'Подборки'], ['catalog', 'Каталог'], ['novel-details', 'Новелла'],
     ['glossary', 'Общий глоссарий'], ['glossary-request', 'Заявки на термины'], ['submission','Заявка'], ['novel-glossary', 'Глоссарий'], ['novel-gallery', 'Галерея'], ['chapter-read', 'Чтение главы'], ['author', 'Автор'],
     ['creator', 'Профиль пользователя'], ['profile', 'Профиль'], ['profile-settings', 'Настройки профиля'],
+    ['collection', 'Коллекция'],
     ['add-novel', 'Добавление новеллы'], ['edit-novel', 'Редактирование новеллы'],
     ['add-chapter', 'Добавление главы'], ['edit-chapter', 'Редактирование главы'],
     ['manage-chapters', 'Управление главами'], ['admin', 'Панель администратора'],
@@ -65,13 +66,48 @@ function renderIncompleteReadingLink(page, container) {
 const PROFILE_BREADCRUMB_PAGES = new Set(['novel-details', 'add-novel', 'edit-novel']);
 const PROFILE_BREADCRUMB_TABS = new Set(['created', 'requests']);
 
+const PERSON_BREADCRUMB_PAGES = new Set(['creator', 'author']);
+const PROFILE_RETURN_PAGES = new Set([...PROFILE_BREADCRUMB_PAGES, 'profile-settings', 'translation-calendar', 'collection']);
+
+function profileReturnLink(page, fallbackTab = '') {
+    const origin = window.history.state?.page === page ? window.history.state.crumbOrigin : null;
+    const fromProfile = origin?.page === 'profile';
+    const tab = fromProfile ? origin.tab : fallbackTab;
+    const suffix = PROFILE_BREADCRUMB_TABS.has(tab) ? '&amp;tab=' + tab : '';
+    return `href="?page=profile${suffix}"${fromProfile ? ' data-breadcrumb-origin="profile"' : ''} onclick="handleLinkClick(event)"`;
+}
+
 function getBreadcrumbOrigin(source, destination, currentOrigin, replace = false) {
-    if (!PROFILE_BREADCRUMB_PAGES.has(destination)) return null;
+    if (destination === 'chapter-read') {
+        if (source.page === 'manage-chapters') return {page: 'manage-chapters', distance: 1};
+        if (source.page === 'chapter-read' && currentOrigin?.page === 'manage-chapters') {
+            return {page: 'manage-chapters', distance: currentOrigin.distance + 1};
+        }
+    }
+    if (PERSON_BREADCRUMB_PAGES.has(destination)) {
+        const distance = replace ? 0 : 1;
+        if (source.page === 'admin') {
+            const { section, resource, tag } = source.params;
+            return { page: 'admin', section, resource, tag, distance };
+        }
+        if (source.page === 'novel-details' && source.params.id) {
+            const title = document.title.replace(/ — Логово новелл$/, '');
+            return { page: source.page, id: source.params.id, title, distance };
+        }
+        return null;
+    }
+    if (source.page === 'admin' && source.params.section === 'novels' && destination === 'novel-details') {
+        return { page: 'admin', section: 'novels', distance: replace ? 0 : 1 };
+    }
+    if (source.page === 'collection' && destination === 'novel-details') {
+        return {page:'collection',distance:replace ? 0 : 1};
+    }
+    if (!PROFILE_RETURN_PAGES.has(destination)) return null;
     if (source.page === 'profile') {
         return { page: 'profile', tab: PROFILE_BREADCRUMB_TABS.has(source.params.tab) ? source.params.tab : '',
             distance: replace ? 0 : 1 };
     }
-    if (currentOrigin?.page === 'profile' &&
+    if ((currentOrigin?.page === 'profile' || currentOrigin?.section === 'novels' && currentOrigin.page === 'admin') &&
         ((source.page === 'novel-details' && destination === 'edit-novel') ||
          (source.page === 'edit-novel' && destination === 'novel-details'))) {
         return { ...currentOrigin, distance: currentOrigin.distance ? currentOrigin.distance + (replace ? 0 : 1) : 0 };
@@ -82,6 +118,9 @@ function getBreadcrumbOrigin(source, destination, currentOrigin, replace = false
 function navigateTo(page, params = {}, options = {}) {
     const source = readPageRoute(new URLSearchParams(window.location.search));
     const fromProjects = source.page === 'profile' && source.params.tab === 'created';
+    if (source.page === 'profile' && page === 'collection') {
+        history.replaceState({...history.state,returnFromCollection:true}, '');
+    }
     if (fromProjects) STATE.rememberProject?.();
     if (source.page === 'profile' && source.params.tab === 'requests') STATE.rememberRequests?.();
     const fromCatalog = isCatalogRoute(source.page);
@@ -120,25 +159,24 @@ function navigateTo(page, params = {}, options = {}) {
     }
 
     // Обновляем адресную строку и рендерим страницу
-    const from = page === 'author' ? getAuthorNavigationSource() : null;
     const replace = (options.replaceSiteSearch && window.history.state?.siteSearchOpen) ||
         (source.page === 'novel-term-editor' && page === 'novel-glossary' && params.id === source.params.id);
     const crumbOrigin = getBreadcrumbOrigin(source, page, window.history.state?.crumbOrigin, replace);
-    window.history[replace ? 'replaceState' : 'pushState']({ page, params, ...(crumbOrigin ? { crumbOrigin } : {}), ...(from ? { from } : {}), ...(fromGlossary ? { fromGlossary: true } : {}),
+    if (!replace && source.page === 'admin' && source.params.section === 'novels' && page !== 'admin') {
+        const row = options.adminNovelRow;
+        const bodyScroll = document.body.scrollTop > 0 && !window.scrollY;
+        window.history.replaceState({ ...window.history.state, ...source, adminNovelsPosition: {
+            ...(bodyScroll ? { bodyScroll: true } : {}),
+            y: bodyScroll ? document.body.scrollTop : window.scrollY,
+            rowId: row?.dataset.novelItem,
+            top: row?.getBoundingClientRect().top
+        } }, '');
+    }
+    window.history[replace ? 'replaceState' : 'pushState']({ page, params, ...(crumbOrigin ? { crumbOrigin } : {}), ...(fromGlossary ? { fromGlossary: true } : {}),
         ...(fromProjects ? { fromProjects: true } : {}),
         ...(source.page === 'manage-chapters' && params.returnTo === 'manage-chapters' ? { fromChapterManager: true } : {}),
         ...(fromCatalog && page === 'novel-details' ? { fromCatalog: true } : {}) }, '', url);
     renderPage(page, params, { scrollToTop: true });
-}
-
-function getAuthorNavigationSource() {
-    const url = new URL(window.location.href);
-    const { page, params } = readPageRoute(url.searchParams);
-    if (page === 'novel-details' && params.id) {
-        return { page, id: params.id, label: document.title.replace(/ — Логово новелл$/, '') };
-    }
-    if (page === 'admin') return { page, label: 'Авторы' };
-    return null;
 }
 
 let pendingPageRender = null;
@@ -177,7 +215,10 @@ async function renderPageContent(page, params = {}, options = {}) {
     }
     if (typeof closeSiteSearchSurface === 'function') closeSiteSearchSurface();
     const { scrollToTop = false, restoreReaderScroll = false, readerEntryId = null } = options;
-    const readerOptions = { previousReaderEntryId: readerEntryId, restoreFromHistory: restoreReaderScroll };
+    const readerOptions = {
+        previousReaderEntryId: readerEntryId, restoreFromHistory: restoreReaderScroll,
+        managerPreview: params.preview === '1' || (restoreReaderScroll && window.history.state?.managerPreview === true)
+    };
     setPageTitle(PAGE_TITLES.get(page));
     if (typeof setAdminHeader === 'function') setAdminHeader(page === 'admin');
 
@@ -225,6 +266,7 @@ async function renderPageContent(page, params = {}, options = {}) {
     document.body.classList.toggle('chapter-editor-page-open', isChapterEditorPage);
     document.body.classList.toggle('chapter-manager-open', page === 'manage-chapters');
     document.body.classList.toggle('profile-page-open', page === 'profile');
+    document.body.classList.toggle('personal-settings-open', page === 'profile-settings');
     document.body.classList.toggle('common-glossary-page-open', page === 'glossary');
 
     const mainHeader = document.getElementById('main-header');
@@ -259,7 +301,9 @@ async function renderPageContent(page, params = {}, options = {}) {
             else if (page === 'manage-chapters') showChapterManagerSkeleton(pageViewContainer);
             else if (page === 'home') showHomeSkeleton(pageViewContainer);
             else if (page === 'profile') showProfileStartup(pageViewContainer, params.tab);
+            else if (page === 'collection') showCollectionStartup(pageViewContainer);
             else if (page === 'creator') showCreatorProfileStartup(pageViewContainer);
+            else if (page === 'author') showAuthorPageStartup(pageViewContainer);
             else pageViewContainer.innerHTML = renderPageLoadingMarkup();
         }
     }
@@ -314,7 +358,7 @@ async function renderPageContent(page, params = {}, options = {}) {
     // Список страниц, для которых нужны права 'creator' или выше
     const creatorPages = ['add-novel', 'edit-novel', 'add-chapter', 'edit-chapter', 'manage-chapters'];
     // Проверяем, нужна ли для страницы авторизация
-    if ((creatorPages.includes(page) || ['profile', 'translation-calendar'].includes(page)) && !STATE.currentUser) {
+    if ((creatorPages.includes(page) || ['profile', 'translation-calendar','collection'].includes(page)) && !STATE.currentUser) {
         // Сначала базовая проверка: если пользователь вообще не вошел
         showToast('Для доступа к этой странице необходимо войти', 'warning');
         navigateTo('catalog'); // Просто перенаправляем в каталог
@@ -456,6 +500,9 @@ async function renderPageContent(page, params = {}, options = {}) {
             case 'profile':
                 await renderProfilePage(params.tab);
                 break;
+            case 'collection':
+                await renderReadingCollection(pageViewContainer, params);
+                break;
 
             case 'profile-settings': // ✨ NEW CASE ✨
                 await renderProfileSettingsPage();
@@ -516,15 +563,16 @@ function handleLinkClick(event) {
         const { page, params } = readPageRoute(url.searchParams);
         
         const origin = window.history.state?.crumbOrigin;
-        if (link.dataset.breadcrumbOrigin === 'profile' && page === 'profile' &&
-            origin?.page === 'profile' && Number.isSafeInteger(origin.distance) &&
+        if (link.dataset.breadcrumbOrigin === page &&
+            origin?.page === page && Number.isSafeInteger(origin.distance) &&
             origin.distance > 0 && origin.distance < window.history.length) {
             window.history.go(-origin.distance);
             return;
         }
 
         // 6. Вызываем нашу SPA-навигацию
-        navigateTo(page, params, { returnToCatalog: true, novelId: link.dataset.novelId });
+        navigateTo(page, params, { returnToCatalog: true, novelId: link.dataset.novelId,
+            adminNovelRow: link.closest?.('[data-novel-item]') });
         
     } catch (error) {
         console.error('Ошибка SPA-навигации:', error);
@@ -538,13 +586,36 @@ function getBreadcrumbs(page, params = {}) {
         return '';
     }
 
-    const origin = PROFILE_BREADCRUMB_PAGES.has(page) && window.history.state?.page === page
+    const origin = (PROFILE_BREADCRUMB_PAGES.has(page) || PERSON_BREADCRUMB_PAGES.has(page)) &&
+        window.history.state?.page === page
         ? window.history.state.crumbOrigin : null;
-    const profileTab = PROFILE_BREADCRUMB_TABS.has(origin?.tab) ? '&amp;tab=' + origin.tab : '';
     let breadcrumbs = origin?.page === 'profile'
-        ? '<a href="?page=profile' + profileTab + '" data-breadcrumb-origin="profile" onclick="handleLinkClick(event)">Профиль</a>'
+        ? `<a ${profileReturnLink(page)}>Профиль</a>`
         : '<a href="?page=catalog" onclick="handleLinkClick(event)">Каталог</a>';
+    if (origin?.page === 'collection') {
+        breadcrumbs = '<a href="?page=collection" data-breadcrumb-origin="collection" onclick="handleLinkClick(event)">Коллекция</a>';
+    }
     
+    if (PERSON_BREADCRUMB_PAGES.has(page)) {
+        const divider = ' <span aria-hidden="true">›</span> ';
+        if (origin?.page === 'admin') {
+            const query = new URLSearchParams({ page: 'admin' });
+            for (const key of ['section', 'resource', 'tag']) {
+                if (origin[key]) query.set(key, origin[key]);
+            }
+            breadcrumbs = `<a href="?${query.toString().replaceAll('&', '&amp;')}" data-breadcrumb-origin="admin" onclick="handleLinkClick(event)">Админ-панель</a>`;
+        } else if (origin?.page === 'novel-details' && origin.id) {
+            breadcrumbs += `${divider}<a href="?page=novel-details&amp;id=${encodeURIComponent(origin.id)}" data-breadcrumb-origin="novel-details" onclick="handleLinkClick(event)">${escapeHtml(origin.title || 'Новелла')}</a>`;
+        }
+        if (params.name) breadcrumbs += `${divider}<span aria-current="page">${escapeHtml(params.name)}</span>`;
+        else if (params.loading) breadcrumbs += `${divider}<span class="skeleton person-crumb-skeleton" aria-hidden="true"></span>`;
+        return `<nav class="breadcrumbs" aria-label="Хлебные крошки">${breadcrumbs}</nav>`;
+    }
+
+    if (origin?.page === 'admin') {
+        breadcrumbs = '<a href="?page=admin&amp;section=novels" data-breadcrumb-origin="admin" onclick="handleLinkClick(event)">Админ-панель</a>';
+    }
+
     // ✨ Включаем все ваши 'case'
     switch(page) {
         case 'novel-details': {
@@ -576,14 +647,11 @@ function getBreadcrumbs(page, params = {}) {
             breadcrumbs += ` <span aria-hidden="true">›</span> <a href="?page=novel-details&id=${params.novelId}" onclick="handleLinkClick(event)">${escapeHtml(params.novelTitle || 'Новелла')}</a>`;
             breadcrumbs += ` <span aria-hidden="true">›</span> <span aria-current="page">${escapeHtml(params.chapterTitle || 'Глава')}</span>`;
             break;
-        case 'creator':
-            breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Профиль пользователя</span>';
-            break;
         case 'profile':
             breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Мой профиль</span>';
             break;
         case 'profile-settings': // ✨ NEW CASE ✨
-            breadcrumbs += ' <span aria-hidden="true">›</span> <a href="?page=profile" onclick="handleLinkClick(event)">Мой профиль</a>';
+            breadcrumbs += ` <span aria-hidden="true">›</span> <a ${profileReturnLink(page)}>Мой профиль</a>`;
             breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Настройки</span>';
             break;
         case 'add-chapter':
@@ -600,16 +668,6 @@ function getBreadcrumbs(page, params = {}) {
             breadcrumbs += ` <span aria-hidden="true">›</span> <a href="?page=novel-details&id=${encodeURIComponent(params.id || '')}" onclick="handleLinkClick(event)">${escapeHtml(params.title || 'Новелла')}</a>`;
             breadcrumbs += ` <span aria-hidden="true">›</span> <span aria-current="page">Редактирование</span>`;
             break;
-        case 'author': {
-            const source = params.from;
-            if (source?.page === 'novel-details' && source.id) {
-                breadcrumbs += ` <span aria-hidden="true">›</span> <a href="?page=novel-details&amp;id=${encodeURIComponent(source.id)}" onclick="handleLinkClick(event)">${escapeHtml(source.label || 'Новелла')}</a>`;
-            } else if (source?.page === 'admin') {
-                breadcrumbs += ' <span aria-hidden="true">›</span> <a href="?page=admin&amp;section=authors" onclick="handleLinkClick(event)">Авторы</a>';
-            }
-            breadcrumbs += ' <span aria-hidden="true">›</span> <span aria-current="page">Автор</span>';
-            return `<nav class="breadcrumbs" aria-label="Хлебные крошки">${breadcrumbs}</nav>`;
-        }
     }
     
     // Возвращаем готовый HTML в контейнере

@@ -58,7 +58,7 @@ function setAdminHeader(active) {
     }
     if (!button) return;
     button.setAttribute('aria-label', active ? 'На основной сайт' : 'Открыть админ-панель');
-    button.querySelector('use')?.setAttribute('href', active ? 'assets/icons.svg?v=20261210-site-home#icon-site-home' : 'assets/icons.svg?v=20261210-workstation#icon-admin-workstation');
+    button.querySelector('use')?.setAttribute('href', active ? '#header-icon-site-home' : '#header-icon-admin-workstation');
 }
 
 function openAdminPanel() {

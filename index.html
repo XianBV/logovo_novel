@@ -13,6 +13,9 @@
     <script>
     (function() {
         const page = new URLSearchParams(location.search).get('page');
+        if (['chapter-read', 'add-chapter', 'edit-chapter'].includes(page) && !document.querySelector('meta[name="lovo-not-found"]')) {
+            document.documentElement.setAttribute('data-fullbleed-boot', '');
+        }
         if (page === 'admin') {
             document.documentElement.setAttribute('data-admin-boot', '');
         }
@@ -30,27 +33,27 @@
             document.documentElement.setAttribute('data-theme', theme);
             document.documentElement.setAttribute('data-mode', mode);
 
-            // Полная проверка пользователя
+            // Restore only the layout; the API confirms identity and permissions later.
             const token = localStorage.getItem('session_token');
-            const userRole = localStorage.getItem('userRole');
-            const user = localStorage.getItem('currentUser');
-
-            if (token && user) {
+            const raw = localStorage.getItem('lovo-profile-header-v1');
+            const preview = raw ? JSON.parse(raw) : null;
+            const role = preview?.role || localStorage.getItem('userRole');
+            if (token && (preview?.username || localStorage.getItem('currentUser'))) {
                 document.documentElement.classList.add('user-logged-in');
-
-                // Добавляем роль для CSS
-                if (userRole) {
-                    document.documentElement.setAttribute('data-user-role', userRole);
-                }
-
-                // Проверяем права на админку
-                if (userRole === 'admin' || userRole === 'owner') {
-                    document.documentElement.classList.add('is-admin');
-                }
-
-                // Проверяем права на создание
-                if (['creator', 'admin', 'owner'].includes(userRole)) {
-                    document.documentElement.classList.add('can-create');
+                if (role) document.documentElement.setAttribute('data-user-role', role);
+                document.documentElement.classList.toggle('is-admin', preview ? preview.canShowAdmin === true : ['admin','owner'].includes(role));
+                document.documentElement.classList.toggle('can-create', preview ? preview.canShowCreate === true : ['creator','admin','owner'].includes(role));
+                const savedAvatar = preview?.avatar_url || (!preview ? JSON.parse(localStorage.getItem('currentUser'))?.avatar_url : null);
+                if (typeof savedAvatar === 'string' && savedAvatar.length <= 2048 && /^https:\/\//.test(savedAvatar)) {
+                    const avatar = new URL(savedAvatar);
+                    if (!avatar.username && !avatar.password) {
+                        const preload = document.createElement('link');
+                        preload.id = 'header-avatar-preload';
+                        preload.rel = 'preload';
+                        preload.as = 'image';
+                        preload.href = avatar.href;
+                        document.head.appendChild(preload);
+                    }
                 }
             }
         } catch (e) {
@@ -59,8 +62,8 @@
     })();
     </script>
 
-    <link rel="stylesheet" href="style.css?v=20261218-light-crumbs">
-    <link rel="stylesheet" href="css/chapter-manager.css?v=art-manager-20261215">
+    <link rel="stylesheet" href="style.css?v=20261219-release">
+    <link rel="stylesheet" href="css/chapter-manager.css?v=20261219-release">
     <link rel="stylesheet" href="css/reader.css?v=20261217-chapter-illustrations">
     <link rel="stylesheet" href="css/admin-workspace.css?v=20261216-tooltip-thirds">
     <link rel="stylesheet" href="css/admin-users.css?v=20261213-personal">
@@ -74,13 +77,15 @@
     <link rel="stylesheet" href="css/login.css?v=20261216-river">
     <link rel="stylesheet" href="css/home.css?v=20261219-background-calls">
     <link rel="stylesheet" href="css/profile-library.css?v=20261218-shelf-sort">
+    <link rel="stylesheet" href="css/reading-diary.css?v=20261219-release">
+    <link rel="stylesheet" href="css/personal-settings.css?v=20261219-release">
     <link rel="stylesheet" href="css/profile-projects.css?v=20261213-projects">
     <link rel="stylesheet" href="css/profile-requests.css?v=20261215-proposal-types">
     <link rel="stylesheet" href="vendor/quill-2.0.3.css">
     <link rel="stylesheet" href="css/novel-editor.css?v=20261218-editor-tabs">
     <link rel="stylesheet" href="css/chapter-desk.css?v=20261217-chapter-size">
     <link rel="stylesheet" href="css/novel-theme-preview.css?v=20261209-no-novel-rule">
-    <link rel="stylesheet" href="css/header-branding.css?v=20261216-guest-avatar-all">
+    <link rel="stylesheet" href="css/header-branding.css?v=20261219-release">
     <link rel="stylesheet" href="css/site-search.css?v=20261215-search-refine">
     <script type="module">
         import * as description from './js/novel-description.js?v=20261214-phrase-notes';
@@ -106,12 +111,21 @@
 
     <div id="app" class="app">
         <!-- Header -->
-        <header class="header is-hidden" role="banner" id="main-header">
+        <header class="header" role="banner" id="main-header">
+            <!-- Bundled from assets/icons.svg for the first paint. -->
+            <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden">
+                <symbol id="header-icon-header-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.25" fill-opacity=".14"/><path d="M15.7 15.7 21 21" stroke-linecap="round"/></symbol>
+                <symbol id="header-icon-sun-moon" viewBox="0 0 24 24"><path d="M12 2v2"/><path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715"/><path d="M16 12a4 4 0 0 0-4-4"/><path d="m19 5-1.256 1.256"/><path d="M20 12h2"/></symbol>
+                <symbol id="header-icon-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></symbol>
+                <symbol id="header-icon-admin-workstation" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="11" rx="1.5"/><path d="M7.5 7.4h4m-4 3h2.3m4.7 0h2.2m-.6-3h.6M5 18.3h14l2 2.6H3z"/></g></symbol>
+                <symbol id="header-icon-site-home" viewBox="0 0 24 24"><path d="m3.5 10 8.5-7 8.5 7M5.5 8.4v10.3c0 .7.5 1.3 1.2 1.3H10v-5.5h4V20h3.3c.7 0 1.2-.6 1.2-1.3V8.4"/></symbol>
+                <symbol id="header-icon-login" viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.5"/><path d="M5 20v-1.5A4.5 4.5 0 0 1 9.5 14h5a4.5 4.5 0 0 1 4.5 4.5V20"/></symbol>
+            </svg>
             <div class="header-content">
                 <h1 class="logo"><a class="brand-link" href="?page=catalog" aria-label="Логово новелл: в каталог" aria-haspopup="menu" aria-controls="brand-navigation-menu" aria-expanded="false" draggable="false">
-                    <span class="brand-word" data-brand-word="lair" aria-hidden="true"></span>
-                    <span class="brand-word" data-brand-word="novels" aria-hidden="true"></span>
-                    <span data-admin-brand-label data-admin-logo="tech">Админ-панель</span>
+                    <span class="brand-word" data-brand-word="lair" aria-hidden="true"><svg class="header-brand-inline" aria-hidden="true" focusable="false" viewBox="0 0 940 312" preserveAspectRatio="xMinYMid meet"><path fill-rule="evenodd" d="M664.5,204 665.4,200 667.3,196 672.3,189 674.1,186 677,179.3 680.4,170 683.3,162 685.6,156 691.6,142 693.5,138 696,131.5 701.5,121 711.1,103 734.2,54 738.8,38 738,33.3 736.6,32 735,31.4 729,32 724,33.4 719,35.1 699.6,44 677.3,58 678.5,56 685,49.3 696.4,39 705,31.8 747,3.3 750,2.3 755,2.1 762,3.9 771.3,9 774.1,13 775.8,20 775.4,26 774.3,31 772.5,36 770.2,42 756.3,70 745,87 715.7,125 712,132.1 709.6,138 702.7,157 701.2,162 700,166 696.7,184 697.4,185 698.4,185 709,178.3 719,170.5 736.1,156 745,148.6 752,147.4 755,148.1 759,149.6 768,155.5 779,165.4 786,173.1 789.3,178 791.7,186 791.6,191 790.7,195 789.4,199 786,205.3 776.4,218 758.7,237 751,244.5 742,252.4 737,256.4 732.3,260 719.9,271 706,282.4 695,289.7 690,291.2 686,290.5 683,288.7 680.7,286 677.7,278 675.5,259 674.9,234 674.7,223 673.8,220 666.9,212 664.7,206 664.5,204 664.5,204ZM1.9,292 2.4,288 5.2,281 8.5,275 14,266.2 28.3,246 32,241.6 32.4,242 31.8,244 30.9,248 30.1,254 30.1,257 31,258.1 33,257.6 37,255.8 42.4,252 52,243.7 73.5,221 77,217.3 81,214.9 83,212 83.9,210 86.2,207 87.2,204 88.2,202 92,195.9 100.5,185 106,178 126.1,150 152.5,103 158.5,92 171.3,69 180.1,52 182.5,44 182.7,39 181,34.6 175.1,24 176,22.4 178,21.4 185,19.9 205,19.3 215,20.9 222.4,25 225,29.1 225.7,32 226.3,37 225.9,41 224,46.1 220.9,50 215.5,56 211.7,61 202,81.6 199.8,89 194.8,114 193.6,140 194.2,154 198,179.1 199,183.3 202.3,192 208.5,204 213.1,213 217.5,221 226.2,236 229.3,241 232.1,245 235,248.2 239,249.7 244,249.9 253,248.1 257.3,247 257,249 254,253.5 244.6,264 240,267.5 235,270.1 230,271.6 223,272.2 218,271.4 213.9,270 208,266.9 203,263 199,258 192.9,248 188.5,236 182.9,219 173,197.6 171.3,190 169,169.8 168.6,151 168.8,142 169.3,133 168.6,130 167.9,124 169.4,108 171.3,96 172.8,86 172,85.4 160.9,102 153.5,115 150.9,120 147,126.8 144.5,131 132.2,152 129.7,156 121,170.4 115.6,179 108.8,190 101.4,203 97.6,209 92.8,217 90.5,221 86,228.1 80.8,237 76.6,243 65,258.4 57.1,269 50.7,277 44,285.2 30,300.4 21,307.5 19,308.6 16,309.3 13,308.4 10.6,307 4.8,300 2.4,295 1.9,292 1.9,292ZM397.2,153 398,150.4 400,149.3 408,147.6 413,146.6 421.4,144 447,133.3 458,127.5 463,125.2 479.6,115 484,111.9 488,110.6 492,111.2 500,114.1 504.4,117 509.4,122 511.5,127 511.5,131 510,135.1 506.7,139 496,148.1 486,156.7 476,167.1 463.6,182 458,190 449.6,206 437,238 428.5,265 425.5,282 425.3,288 426.1,294 427.2,297 429,298.5 432,299.1 435,298.6 441,296.2 448.1,291 500,244 505.4,239 507,237.7 507.8,238 504.6,242 476.4,273 467.9,282 453,296.6 438,307.4 431,309.4 427,309.3 423,307.6 418,303.7 416,300.7 414.6,297 413.5,288 413.6,275 416,261 418.7,253 420.2,249 423.3,241 426,235.4 433,223.1 435,219.7 443.7,203 446.5,198 462.2,171 464.7,166 470.5,155 475.3,142 475,140.3 472,140.7 468,142.3 463.4,144 460,145.4 456,147.1 449,151.1 429,163.5 420,169.4 412,171.6 409,170.7 405.9,169 404,167 398,157.3 397.3,155 397.2,153 397.2,153ZM528.5,237 529,231.3 532,223.6 537.8,213 543.5,204 559.6,180 570.5,167 576,161.9 584,156.5 587,155.8 589.2,157 589.4,159 574.4,181 560.3,209 557.4,218 555.5,228 555.1,234 555.7,239 557.5,245 559.3,248 562.1,251 566.5,254 570,254.8 576,254.8 582,253.5 591,249.2 600.6,243 614.8,231 625,218.8 631.4,206 634.7,194 636.3,183 636,172.1 632.9,158 630.3,152 625.5,144 617,134.5 613.9,132 607,128.5 599,126.7 593,126.8 588,127.6 581,129.6 563.6,137 564,136.7 566,134.6 573,129.5 582.1,125 587,123.3 593,121.6 609,121 621,124.6 632,131.3 638.3,137 644.9,146 647,150.6 648.8,156 650.2,162 650.8,169 650.3,179 648.9,187 646.9,193 644.5,200 636.6,214 630.6,222 610.4,247 605.2,252 590,266 586,269.3 566,281.5 560,283.3 554,283.5 550,282.5 546,280.6 541.3,277 537.5,272 534.8,267 531.5,257 528.6,241 528.5,237 528.5,237ZM825.1,159 829.8,152 837,144 852,131.5 862,125.7 874,121.7 877.4,122 880,123.3 881,125 880,128 877.7,131 874,133.5 868,137.6 866.1,139 865,141.4 864,142.5 863.8,142 864,139.9 865.6,139 865,138.9 863,135.9 857,137 845,143.2 836.9,149 829,156.4 826,159.3 825.1,159 825.1,159ZM260.5,245 261.1,242 261.8,233 265,224.6 273.2,211 279,203.2 295.3,185 310,171.5 317,166.6 320.1,166 321.2,167 320.2,170 315.6,176 311,182.3 308.9,185 291.6,209 287,218 283,228.4 282.4,232 282.2,239 283.2,244 285,248.1 288.3,252 292,255.2 298,258 304,259 313,258.6 320,256.5 327,253.6 333.6,250 341,244.3 352.1,233 355.4,228 358,223 363.6,210 367.8,189 367.9,181 366.9,172 364.8,163 361,153.6 354,141.5 349,136.5 344,133.6 332,131.6 326,132.8 312,137.3 307,139.6 286.6,150 287.4,149 295.2,142 302,136.8 310,132.7 323,127.6 336,126 342,126.5 350,129.2 353.3,131 360,136.5 367,144.2 370.6,150 377,163.1 378.6,168 381.3,184 381.5,191 381,200 379.3,210 374.6,226 371.9,233 369,239.1 361.4,251 348.7,265 344,269 327,280.3 312,286.7 300,289.2 293,289.1 284.7,287 279,283.8 275,280.3 271.7,276 266.9,267 262.7,254 261,246 260.5,245 260.5,245ZM795.5,242 796.1,237 798,232 801,226.5 822,194.5 828.1,187 857,152.3 857.4,153 856,155.8 853.9,159 845.7,173 839.8,183 834.6,194 830.7,203 826.5,216 824.4,232 825.1,237 829,245.8 833,250.3 838.4,254 842,255.3 847,255.5 852,254.8 856,253.7 861,251.8 875,243.7 886,235.9 892,229.8 900,221.8 902.5,218 908.2,208 912.5,198 914.8,189 915.4,181 914.7,174 913.6,169 910.4,162 907.7,158 900,148.9 895,144.6 888.1,138 888,137 890,136 890,136 894,136.2 901,137.7 913.5,143 921,148 921,148 929,154.9 933.2,160 936.4,166 937.5,173 937,176.4 932,189 928,196.1 922.7,204 917.7,210 914,214.8 908,221.3 875,253 867.9,259 854,270.3 846,275.1 838,278.6 828,280.5 823,279.8 818,278.4 812,275.2 805,269.1 802.6,266 798.9,259 796.5,252 795.5,242 795.5,242ZM691.1,231 691.7,243 693.1,251 697,261.2 699,263.5 701,264.4 703.1,264 710,260.5 722.3,251 728,245.4 740.4,232 750.3,218 759,199.3 759.9,195 760.5,188 759.8,183 757.6,177 756,174.9 752,172.3 750,172 744,172.7 734.6,176 718,185.4 709,192 697,204 694,209.3 692.7,215 691.1,231 691.1,231Z"/></svg></span>
+                    <span class="brand-word" data-brand-word="novels" aria-hidden="true"><svg class="header-brand-inline" aria-hidden="true" focusable="false" viewBox="0 0 844 151" preserveAspectRatio="xMinYMid meet"><path fill-rule="evenodd" d="M716.1,125 716.7,122 725.7,110 729.2,106 731,101.9 743.3,74 745,69.9 755.4,46 758.9,38 759.4,37 761.5,32 765.5,23 773.5,5 776,2.5 779,1.6 782,2.2 786,3.8 788,5 792.6,8 797.3,13 803.1,25 813,52 816.3,60 818.6,66 841.5,123 841,127.6 839,132.3 837,134.2 831,136.4 818,136.5 812.4,136 808,133.4 805.4,130 803,125.6 801.9,123 799.7,116 794.9,98 791.6,86 790,79.9 788.6,75 787,68.9 785.6,64 784,57.9 782,53.5 780,52.6 777.7,53 775.7,55 774,59 768,72.2 748.6,115 742.9,127 741,129.4 738,131.4 733,132 727.7,131 719.4,127 716.1,125 716.1,125ZM572.1,131 572.7,128 581.7,116 585.2,112 587,107.9 599.3,80 601,75.9 611.4,52 614.9,44 615.4,43 617.5,38 621.5,29 629.5,11 632,8.5 635,7.6 638,8.2 642,9.8 644,11 648.6,14 653.3,19 659.1,31 669,58 672.3,66 674.6,72 697.5,129 697,133.6 695,138.3 693,140.2 687,142.4 674,142.5 668.4,142 664,139.4 661.4,136 659,131.6 657.9,129 655.7,122 650.9,104 647.6,92 646,85.9 644.6,81 643,74.9 641.6,70 640,63.9 638,59.5 636,58.6 633.7,59 631.7,61 630,65 624,78.2 604.6,121 598.9,133 597,135.4 594,137.4 589,138 583.7,137 575.4,133 572.1,131 572.1,131ZM291.5,129 292.1,119 294.4,81 295.7,60 298,32.4 300.3,28 302,24.4 303.2,23 309,19.8 328,13.2 336,11.6 349,11 361,11.8 365,12.4 377,13.3 384,14.7 393.8,20 397.3,24 399.7,32 399.7,39 398.9,44 396.4,53 390,62.3 386,64.3 381,65.5 379.8,67 379.8,70 382,72.2 393,75.1 397.2,77 402,80.3 406.3,85 409.6,93 410.3,104 409.4,111 406.5,119 401.7,126 397.7,130 393,133.5 382,138.6 371,141.5 359,142.5 296.6,142 294.8,141 292.8,138 291.6,133 291.5,129 291.5,129ZM145.5,89 146,80.7 150.6,59 153.3,52 155,48.1 156.6,45 167,30.6 174,24.5 186,17.7 206,13 212,12.5 236,13.1 243,15.2 246.8,17 256,25.1 259.6,31 262.5,38 264,45 264.7,49 266.1,71 265.7,84 264.7,92 263,99.9 262.5,102 259.4,110 254.8,118 252.7,121 247,127.4 241,132.4 224,141.4 219.2,143 217,143.6 200,146.7 189,146.7 183,145.9 175,143.5 168,139.6 163,135.6 157.8,130 148.4,112 147.2,108 146.2,101 145.5,91 145.5,89 145.5,89ZM434,90 434.5,80 435.8,73 436.6,70 441.8,56 443,53.7 449.5,43 462,29.4 469,23.6 482,16.4 490,13.6 505,11.6 512,12.2 521,13.6 531,17.5 537,21.5 542.4,27 546.7,34 548.6,38 551.6,48 553.5,66 553,68.4 549.4,73 545,76.6 540,79.6 532,82.6 507,84.9 490,86.5 476,87.7 465.7,89 463.8,91 463.7,94 467.6,105 472.7,112 476.1,115 484,119.2 495,121.4 504,121.3 522,119.1 538,113.4 548,108.7 551,111 552.7,115 553.5,121 553,123.6 549,131 546,134.4 541,138.4 533.9,142 528,144.4 507,148.5 496,147.9 484,146.4 469,142 460,137.6 455,134.4 445.5,125 441.4,119 437.4,110 435.5,104 434,90 434,90ZM1.5,139 2,134.5 3.5,127 4.8,100 5.6,84 9.3,14 10,13.2 40,17.4 41.3,18 38.7,23 36.7,31 35.1,41 34.6,44 33.3,52 31.6,62 32,64.3 34,66.2 37,66.3 54,62.4 61,60.9 81,56.4 87.7,55 90,54.5 92,53.5 93.2,52 93.5,48 94,23.3 99,21.5 103,20.3 110,17.8 121.5,15 121,132.8 118.9,137 116,139.6 111,141.5 100,142.5 96,141.9 92,140.2 89.3,137 88.1,134 87.6,131 87.5,115 87,84.7 85,82.8 82,82.7 71,85.5 65,87 59,88.6 50,90.7 39,93.6 33.7,95 31.8,97 31.5,101 31,135.1 28.6,139 25,142.1 20,143.7 14,143.9 2.8,142 1.5,140 1.5,139 1.5,139ZM325.5,39 326,64.3 328,66.2 331,66.4 342,65.7 352,63.9 359.3,61 365,56.5 367.4,53 369.2,48 369.4,43 368.4,40 366,36.7 362,34.5 357,33.1 353,32.6 343,32.8 327.7,35 325.8,37 325.5,39 325.5,39ZM463.6,62 464,64.3 466,66.2 469,66.4 489,64.2 501,62.7 523.3,60 525.2,58 525.3,55 520.9,44 518,39.7 515,36.9 508,33.7 502,33.5 498,34.3 494,34.6 488,35.6 483.2,37 480.9,38 474.8,42 470.9,46 465.7,55 463.6,62 463.6,62ZM170.2,91 171.4,100 172.6,104 175,108.5 180.3,114 185.2,117 191,119 195,119.7 201,120.4 206,120.1 222,114.3 231.1,107 237.4,98 241.5,86 243.3,75 243.4,66 242.8,59 240.9,51 238.5,46 235,41.8 230,38.8 224,37.6 218,37.9 207,40.6 199,41.5 195,42.5 191,44 185,47.6 180.6,52 177.5,57 175.5,62 170.4,86 170.2,91 170.2,91ZM325.5,93 326,118.3 328,120.2 336,121.3 350,121.9 365,119.8 371,117.5 374.8,115 379.3,110 381.4,104 380.6,100 379.4,97 377,93.9 372,90.6 361,87.6 347,87.2 337,87.7 327.7,89 325.8,91 325.5,93 325.5,93Z"/></svg></span>
+                    <span data-admin-brand-label data-admin-logo="tech">Админ-панель<svg class="header-brand-inline" aria-hidden="true" focusable="false" viewBox="-1091 -1306.1 16283.1 1510.2" preserveAspectRatio="xMinYMid meet"><g transform="scale(1 -1)"><path d="M-1082 103h134v134h-134Z"/><path d="M-1082 402h268v134h-268Z"/><path d="M-1082 700h402v134h-402Z"/><path transform="translate(0 0)" d="M117.6 -43.0999Q84.5748 -43.0999 60.6624 -22.425Q36.7501 -1.75012 36.7501 26.4998Q36.7501 55.2245 43.6751 74.8495L518.65 1283.1H692.049L1167.02 74.8495Q1173.95 55.2245 1173.95 26.4998Q1173.95 -1.75012 1150.04 -22.425Q1126.12 -43.0999 1093.1 -43.0999Q1033.57 -43.0999 1011.17 19.0999L875.499 369.151H335.199L199.524 18.1749Q173.199 -43.0999 117.6 -43.0999ZM400.499 530.849H810.2L603.349 1040.85Z"/><path transform="translate(1233 0)" d="M95.2996 -195.1Q14.4501 -195.1 14.4501 -96.2504V-1.50024Q14.4501 69.1247 48.075 104.312Q81.7 139.499 147.25 141.349Q171.325 191.599 197.9 286.599Q224.475 381.599 250.05 504.549Q275.625 627.499 296.2 763.249Q316.775 899 328.85 1033.25Q340.925 1167.5 340 1283.1H1027.65V139.499Q1087.17 135.799 1117.41 100.962Q1147.65 66.1247 1147.65 -1.50024V-96.2504Q1147.65 -195.1 1066.8 -195.1Q985.949 -195.1 985.949 -96.2504V-11.0999H176.149V-96.2504Q176.149 -195.1 95.2996 -195.1ZM325.274 150.599H865.949V1121.4H514.499Q511.724 1031.2 499.224 923.863Q486.724 816.525 467.611 704.612Q448.499 592.699 424.886 487.774Q401.274 382.849 375.699 295.511Q350.124 208.174 325.274 150.599Z"/><path transform="translate(2475 0)" d="M237.75 -25.0999Q156.9 -25.0999 156.9 68.1997V1201.8Q156.9 1297.1 233.75 1297.1Q281.324 1297.1 317.199 1247.38L687.499 725.624L1059.8 1247.38Q1094.75 1297.1 1141.25 1297.1Q1220.1 1297.1 1220.1 1201.8V68.1997Q1220.1 -25.0999 1139.25 -25.0999Q1058.4 -25.0999 1058.4 73.7496V1015.95L757.649 585.85Q741.174 561.525 725.811 554.213Q710.449 546.9 689.499 546.9Q667.699 546.9 651.8 554.213Q635.9 561.525 619.35 585.85L318.599 1015.95V73.7496Q318.599 -25.0999 237.75 -25.0999Z"/><path transform="translate(3874 0)" d="M235.75 -25.0999Q156.9 -25.0999 156.9 68.1997V1201.8Q156.9 1297.1 237.75 1297.1Q318.599 1297.1 318.599 1196.25V265.124L1017.8 1247.38Q1054.6 1297.1 1101.25 1297.1Q1178.1 1297.1 1178.1 1201.8V68.1997Q1178.1 -25.0999 1097.25 -25.0999Q1016.4 -25.0999 1016.4 62.6498V1005.78L323.249 26.8246Q300.749 -5.15002 283.962 -15.1249Q267.174 -25.0999 235.75 -25.0999Z"/><path transform="translate(5231 0)" d="M237.75 -25.0999Q156.9 -25.0999 156.9 68.1997V1201.8Q156.9 1297.1 233.75 1297.1Q318.599 1297.1 318.599 1201.8V766.849H1016.4V1201.8Q1016.4 1297.1 1097.25 1297.1Q1178.1 1297.1 1178.1 1201.8V68.1997Q1178.1 -25.0999 1097.25 -25.0999Q1016.4 -25.0999 1016.4 68.1997V605.151H318.599V68.1997Q318.599 -25.0999 237.75 -25.0999Z"/><path transform="translate(6588 0)" d="M233.799 472.1Q206.549 472.1 186.225 492.425Q165.9 512.75 165.9 540Q165.9 568.175 186.225 588.037Q206.549 607.9 233.799 607.9H785.799Q813.974 607.9 833.837 588.037Q853.699 568.175 853.699 540Q853.699 512.75 833.837 492.425Q813.974 472.1 785.799 472.1Z"/><path transform="translate(7630 0)" d="M239.6 -25.0999Q158.75 -25.0999 158.75 68.1997V1283.1H1159.95V68.1997Q1159.95 -25.0999 1079.1 -25.0999Q998.249 -25.0999 998.249 68.1997V1121.4H320.449V68.1997Q320.449 -25.0999 239.6 -25.0999Z"/><path transform="translate(8971 0)" d="M117.6 -43.0999Q84.5748 -43.0999 60.6624 -22.425Q36.7501 -1.75012 36.7501 26.4998Q36.7501 55.2245 43.6751 74.8495L518.65 1283.1H692.049L1167.02 74.8495Q1173.95 55.2245 1173.95 26.4998Q1173.95 -1.75012 1150.04 -22.425Q1126.12 -43.0999 1093.1 -43.0999Q1033.57 -43.0999 1011.17 19.0999L875.499 369.151H335.199L199.524 18.1749Q173.199 -43.0999 117.6 -43.0999ZM400.499 530.849H810.2L603.349 1040.85Z"/><path transform="translate(10204 0)" d="M237.75 -25.0999Q156.9 -25.0999 156.9 68.1997V1201.8Q156.9 1297.1 233.75 1297.1Q318.599 1297.1 318.599 1201.8V766.849H1016.4V1201.8Q1016.4 1297.1 1097.25 1297.1Q1178.1 1297.1 1178.1 1201.8V68.1997Q1178.1 -25.0999 1097.25 -25.0999Q1016.4 -25.0999 1016.4 68.1997V605.151H318.599V68.1997Q318.599 -25.0999 237.75 -25.0999Z"/><path transform="translate(11561 0)" d="M233.75 -11.0999Q156.9 -11.0999 156.9 86.0497V1185.95Q156.9 1283.1 233.75 1283.1H1081.25Q1178.1 1283.1 1178.1 1198.25Q1178.1 1121.4 1081.25 1121.4H318.599V796.849H835.999Q944.098 796.849 944.098 712Q944.098 635.151 835.999 635.151H318.599V150.599H1081.25Q1178.1 150.599 1178.1 65.7496Q1178.1 -11.0999 1081.25 -11.0999Z"/><path transform="translate(12846 0)" d="M980.949 -25.0999Q900.099 -25.0999 900.099 70.1997V1121.4H512.949Q445.024 1121.4 421.761 1103.93Q398.499 1086.45 398.499 1035.8V264.65Q398.499 166.275 371.411 105.375Q344.324 44.4749 285.874 16.6875Q227.424 -11.0999 133.45 -11.0999Q32.6001 -11.0999 32.6001 69.7496Q32.6001 150.599 133.6 150.599Q182.875 150.599 198.737 167.112Q214.6 183.624 214.6 234.2V1007.35Q214.6 1112.38 240.85 1172.39Q267.1 1232.4 328.95 1257.75Q390.799 1283.1 498.949 1283.1H1061.8V70.1997Q1061.8 -25.0999 980.949 -25.0999Z"/><path transform="translate(14089 0)" d="M233.75 -25.0999Q156.9 -25.0999 156.9 70.1997V1193.95Q156.9 1283.1 237.75 1283.1Q318.599 1283.1 318.599 1195.8V960.849H613.499Q751.999 960.849 860.299 896.387Q968.599 831.924 1031.35 720.3Q1094.1 608.675 1094.1 466.8Q1094.1 325.85 1031.85 214.763Q969.599 103.675 860.836 39.2876Q752.074 -25.0999 613.499 -25.0999ZM318.599 136.599H613.499Q710.099 136.599 781.787 178.037Q853.474 219.474 892.937 294.025Q932.399 368.575 932.399 466.95Q932.399 566.25 892.937 640.8Q853.474 715.35 781.787 757.25Q710.099 799.151 613.499 799.151H318.599Z"/></g></svg></span>
                 </a></h1>
                 <nav class="brand-menu" id="brand-navigation-menu" aria-label="Разделы сайта" role="menu" hidden>
                     <a href="?page=catalog" role="menuitem" tabindex="-1" onclick="handleLinkClick(event)"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261209-brand-ribbons#icon-grid"></use></svg><span>Каталог</span></a>
@@ -120,11 +134,11 @@
 
                 <div class="header-actions">
                     <button id="site-search-toggle" class="header-icon-btn" type="button" aria-label="Поиск по сайту" aria-haspopup="dialog" aria-expanded="false" aria-controls="site-search-dialog">
-                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261215-header-lens#icon-header-search"></use></svg>
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#header-icon-header-search"></use></svg>
                     </button>
                     <div class="theme-switcher">
                         <button id="theme-toggle" class="theme-btn" aria-label="Переключить тему" aria-controls="theme-menu" aria-expanded="false">
-                            <span class="theme-icon" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="assets/icons.svg?v=20261202theme#icon-sun-moon"></use></svg></span>
+                            <span class="theme-icon" aria-hidden="true"><svg class="ui-icon" focusable="false"><use href="#header-icon-sun-moon"></use></svg></span>
                         </button>
                         <div id="theme-menu" class="theme-menu hidden">
                             <h4>Темы</h4>
@@ -139,7 +153,7 @@
 
                     <div id="notification-center" class="notification-center" style="display: none;">
                         <button id="notification-btn" class="header-icon-btn" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="notification-menu">
-                            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#icon-bell"></use></svg>
+                            <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#header-icon-bell"></use></svg>
                             <span id="notification-badge" class="notification-badge" hidden>0</span>
                         </button>
                         <section id="notification-menu" class="notification-menu" aria-labelledby="notification-title" hidden>
@@ -161,7 +175,7 @@
                     </div>
 
                     <button id="admin-btn" class="btn btn-secondary admin-only" style="display: none;" aria-label="Открыть админ-панель">
-                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261210-workstation#icon-admin-workstation"></use></svg>
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#header-icon-admin-workstation"></use></svg>
                     </button>
 
                     <!-- ИНФОРМАЦИЯ О ПОЛЬЗОВАТЕЛЕ -->
@@ -175,7 +189,7 @@
                     </div>
 
                     <button type="button" id="login-btn" class="header-icon-btn" aria-label="Войти" onclick="showModal('auth-modal')">
-                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261108infoscroll#icon-login"></use></svg>
+                        <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#header-icon-login"></use></svg>
                     </button>
                 </div>
             </div>
@@ -189,13 +203,71 @@
                 const header = document.getElementById('main-header');
                 const overlay = document.getElementById('chapter-load-overlay');
                 const isMissing = document.querySelector('meta[name="lovo-not-found"]');
+                const loggedIn = document.documentElement.classList.contains('user-logged-in');
+                if (loggedIn && header) {
+                    const bell = document.getElementById('notification-center');
+                    const admin = document.getElementById('admin-btn');
+                    const profile = document.getElementById('user-info');
+                    if (bell) { bell.style.display = 'flex'; bell.inert = true; }
+                    if (profile) profile.inert = true;
+                    if (admin && document.documentElement.classList.contains('is-admin')) {
+                        admin.style.display = 'inline-flex';
+                        admin.inert = true;
+                    }
+                    const avatar = document.getElementById('header-avatar-preload');
+                    const button = document.getElementById('profile-btn');
+                    if (avatar && button) {
+                        const fallback = button.firstElementChild;
+                        const image = document.createElement('img');
+                        image.alt = '';
+                        image.className = 'header-avatar-image';
+                        image.addEventListener('error', () => {
+                            if (image.parentNode === button && fallback) button.replaceChildren(fallback);
+                        }, { once: true });
+                        button.replaceChildren(image);
+                        image.src = avatar.href;
+                    }
+                }
+                try {
+                    const schedule = JSON.parse(localStorage.getItem('logovo:header-schedule:v1'));
+                    const now = Date.now();
+                    const frame = schedule?.entries?.findLast(row => Array.isArray(row) && row[0] <= now);
+                    if (frame && Array.isArray(schedule.images)) {
+                        const slots = ['[data-brand-word="lair"]', '[data-brand-word="novels"]', '[data-admin-brand-label]'];
+                        slots.forEach((selector, i) => {
+                            const mark = header?.querySelector(selector);
+                            const index = frame[i + 1];
+                            const svg = Number.isSafeInteger(index) ? schedule.images[index] : null;
+                            if (!mark || typeof svg !== 'string' || !svg.startsWith('<svg')) return;
+                            const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg).replaceAll("'", '%27');
+                            const url = 'url("' + src + '")';
+                            mark.style.setProperty('--brand-override', url);
+                            mark.setAttribute('data-brand-custom', '');
+                            const check = new Image();
+                            check.onerror = () => {
+                                if (mark.style.getPropertyValue('--brand-override') !== url) return;
+                                mark.style.removeProperty('--brand-override');
+                                mark.removeAttribute('data-brand-custom');
+                            };
+                            check.src = src;
+                        });
+                    }
+                } catch { /* Inline default logo remains visible. */ }
+                if (page === 'admin' && !isMissing) {
+                    header?.classList.add('is-admin-workspace');
+                    document.querySelector('#admin-btn use')?.setAttribute('href', '#header-icon-site-home');
+                }
                 document.body.classList.toggle('chapter-manager-open', page === 'manage-chapters' && !isMissing);
+                document.body.classList.toggle('personal-settings-open', page === 'profile-settings' && !isMissing);
                 if ((page === 'add-chapter' || page === 'edit-chapter') && !isMissing) {
                     document.body.classList.add('chapter-editor-page-open');
                     header?.classList.add('is-hidden');
-                } else if (page === 'chapter-read' && !isMissing && overlay) {
-                    overlay.append(document.getElementById('reader-bookmark-loading-template').content.cloneNode(true));
-                    overlay.style.display = 'grid';
+                } else if (page === 'chapter-read' && !isMissing) {
+                    header?.classList.add('is-hidden');
+                    if (overlay) {
+                        overlay.append(document.getElementById('reader-bookmark-loading-template').content.cloneNode(true));
+                        overlay.style.display = 'grid';
+                    }
                 } else {
                     header?.classList.remove('is-hidden');
                 }
@@ -206,6 +278,8 @@
                     const header = document.getElementById('main-header');
                     if (header) header.classList.remove('is-hidden');
                 }
+            } finally {
+                document.documentElement.removeAttribute('data-fullbleed-boot');
             }
         })();
         </script>
@@ -974,42 +1048,46 @@
     <script src="js/core.js?v=20261215-catalog-sort"></script>
 
     <!-- Работа с сервером -->
-    <script src="js/api.js?v=20261219-background-calls"></script>
+    <script src="js/api.js?v=20261219-release"></script>
 
     <!-- Интерфейс и темы -->
-    <script src="js/ui.js?v=20261216-author-close"></script>
-    <script src="js/theme.js?v=20261202theme"></script>
+    <script src="js/ui.js?v=20261219-release"></script>
+    <script src="js/theme.js?v=20261219-release"></script>
+    <script src="js/personal-display.js?v=20261219-release"></script>
 
     <!-- Страницы и предметные области -->
-    <script src="js/navigation.js?v=20261218-common-crumbs"></script>
+    <script src="js/navigation.js?v=20261219-release"></script>
     <script src="js/novel-cover.js?v=20261216-binding"></script>
-    <script src="js/catalog.js?v=20261218-deletion-state"></script>
-    <script src="js/site-search.js?v=20261218-deletion-state"></script>
+    <script src="js/catalog.js?v=20261219-release"></script>
+    <script src="js/site-search.js?v=20261219-release"></script>
     <script src="js/home.js?v=20261219-background-calls"></script>
     <script src="js/glossary-requests.js?v=20261209-catalog-entry"></script>
-    <script src="js/novels.js?v=20261218-novel-card"></script>
+    <script src="js/novels.js?v=20261219-release"></script>
     <script src="js/novel-gallery.js?v=20261214-inline-glossary"></script>
-    <script src="js/reader.js?v=20261216-novel-art"></script>
-    <script src="js/chapters.js?v=20261217-chapter-size"></script>
-    <script src="js/chapter-manager.js?v=20261216-novel-art"></script>
+    <script src="js/reader.js?v=20261219-release"></script>
+    <script src="js/reading-session.js?v=20261219-release"></script>
+    <script src="js/chapters.js?v=20261219-release"></script>
+    <script src="js/chapter-manager.js?v=20261219-release"></script>
     <script src="js/profile-projects.js?v=20261216-binding"></script>
     <script src="js/profile-requests.js?v=20261217-request-title"></script>
-    <script src="js/profile.js?v=20261218-shelf-sort"></script>
+    <script src="js/reading-diary.js?v=20261219-release"></script>
+    <script src="js/profile.js?v=20261219-release"></script>
+    <script src="js/personal-settings.js?v=20261219-release"></script>
     <script src="js/notifications.js?v=20261219-background-calls"></script>
-    <script src="js/login-presentation.js?v=20261216-river"></script>
-    <script src="js/auth.js?v=20261216-river"></script>
-    <script src="js/account-email.js?v=20261028e"></script>
-    <script src="js/account-links.js?v=20261105a"></script>
-    <script src="js/telegram-login.js?v=20261105a"></script>
-    <script src="js/authors.js?v=20261218-deletion-state"></script>
+    <script src="js/login-presentation.js?v=20261219-release"></script>
+    <script src="js/auth.js?v=20261219-release"></script>
+    <script src="js/account-email.js?v=20261219-release"></script>
+    <script src="js/account-links.js?v=20261219-release"></script>
+    <script src="js/telegram-login.js?v=20261219-release"></script>
+    <script src="js/authors.js?v=20261219-release"></script>
     <script src="js/author-editor.js?v=20261211-author-alternative-names"></script>
     <script src="js/translation-calendar-controls.js?v=20261206range"></script>
     <script src="js/admin-translation-plans.js?v=20261216-binding"></script>
-    <script src="js/admin-overview.js?v=20261219-background-calls"></script>
+    <script src="js/admin-overview.js?v=20261219-release"></script>
     <script src="js/admin-supabase-usage.js?v=20261216-tooltip-thirds"></script>
-    <script src="js/header-branding.js?v=20261219-background-calls"></script>
+    <script src="js/header-branding.js?v=20261219-release"></script>
     <script src="js/admin-submissions.js?v=20261217-empty-center"></script>
-    <script src="js/admin-novels.js?v=20261216-binding"></script>
+    <script src="js/admin-novels.js?v=20261219-release"></script>
     <script src="js/admin-library-statistics.js?v=20261211-library-gestures"></script>
     <script src="js/admin-author-trash.js?v=20261212-days"></script>
     <script src="js/admin-trash.js?v=20261216-warning-trash"></script>
@@ -1018,14 +1096,14 @@
     <script src="js/admin-tag-constellation.js?v=20261211-tag-label-fit"></script>
     <script src="js/admin-picks.js?v=20261216-binding"></script>
     <script src="js/admin-settings.js?v=20261216-login"></script>
-    <script src="js/admin.js?v=20261215-novel-publication"></script>
+    <script src="js/admin.js?v=20261219-release"></script>
     <script src="js/admin-users.js?v=20261215-novel-publication"></script>
 
     <script src="js/layout.js?v=20261209-ui-spacing"></script>
     <script src="js/gestures.js?v=20261107d"></script>
 
     <!-- Запуск приложения -->
-    <script src="script.js?v=20261219-background-calls"></script>
+    <script src="script.js?v=20261219-release"></script>
 
 </body>
 </html>

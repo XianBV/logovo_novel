@@ -161,6 +161,9 @@
 .cm-bar [data-act=prev] svg { transform: rotate(90deg); }
 .cm-bar [data-act=next] svg { transform: rotate(-90deg); }
 .cm-detail h2 { font: 600 clamp(1.18rem,2.2cqw,1.46rem)/1.35 var(--font-display); margin: .9rem 0 1.3rem; }
+.cm-detail .cm-read { color:inherit; text-decoration:none; border-radius:.2rem; }
+.cm-detail .cm-read:is(:hover,:focus-visible) { color:var(--accent-primary); }
+.cm-detail .cm-read:focus-visible { outline-offset:3px; }
 .cm-detail dl { display: grid; grid-template-columns: auto 1fr; gap: .75rem .9rem; font-size: .89rem; }
 .cm-detail dd { text-align: right; }
 .cm-art-label { align-self: center; }

@@ -514,18 +514,21 @@ function formatDate(dateString) {
     });
 }
 
-function getAvatarFallbackStorageKey(user = STATE.currentUser) {
-    return user?.user_id == null ? '' : `profile_${user.user_id}_avatar_fallback`;
+function hasAvatarPhoto(url) {
+    return !!url && !['avatar:initials', 'null', 'undefined'].includes(url);
 }
 
 function getAvatarFallbackMode(user = STATE.currentUser) {
-    const key = getAvatarFallbackStorageKey(user);
-    if (!key) return 'silhouette';
-    try {
-        return localStorage.getItem(key) === 'silhouette' ? 'silhouette' : 'initials';
-    } catch {
-        return 'initials';
-    }
+    return user?.avatar_url === 'avatar:initials' ? 'initials' : 'silhouette';
+}
+
+function avatarInitials(username) {
+    const words = String(username || '').match(/[\p{L}\p{N}]+/gu) || [];
+    return words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+}
+
+function renderUserAvatarSymbol(username, avatarUrl) {
+    return (avatarUrl === 'avatar:initials' && avatarInitials(username)) || renderUiIcon('avatar-silhouette');
 }
 
 function renderAvatarFallbackStamp({
@@ -533,8 +536,7 @@ function renderAvatarFallbackStamp({
     mode = getAvatarFallbackMode(),
     hidden = false
 } = {}) {
-    const words = String(username).match(/[\p{L}\p{N}]+/gu) || [];
-    const initials = words.slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase();
+    const initials = avatarInitials(username);
     const showSilhouette = mode === 'silhouette' || !initials;
     const content = showSilhouette
         ? '<svg class="ui-icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg?v=20261206avatar-stamp#icon-avatar-silhouette"></use></svg>'
@@ -542,26 +544,103 @@ function renderAvatarFallbackStamp({
     return `<span class="header-avatar-fallback" data-avatar-fallback="${showSilhouette ? 'silhouette' : 'initials'}" aria-hidden="true"${hidden ? ' hidden' : ''}>${content}</span>`;
 }
 
-function renderHeaderAvatarFallback(button) {
-    button.innerHTML = renderAvatarFallbackStamp();
+const PROFILE_HEADER_KEY = 'lovo-profile-header-v1';
+const LEGACY_PROFILE_KEYS = ['currentUser', 'userRole', 'userFeatures'];
+const PROFILE_HEADER_ROLES = new Set(['reader', 'creator', 'moderator', 'admin', 'owner']);
+
+function cleanProfileHeaderPreview(value) {
+    if (!value || typeof value.username !== 'string' || !value.username.trim()) return null;
+    let avatar = null;
+    if (value.avatar_url === 'avatar:initials') avatar = value.avatar_url;
+    else if (typeof value.avatar_url === 'string' && value.avatar_url.length <= 2048) {
+        try { const url = new URL(value.avatar_url); if (url.protocol === 'https:' && !url.username && !url.password) avatar = url.href; } catch {}
+    }
+    return {
+        username: value.username.slice(0, 120), avatar_url: avatar,
+        role: PROFILE_HEADER_ROLES.has(value.role) ? value.role : 'reader',
+        canShowAdmin: value.canShowAdmin === true, canShowCreate: value.canShowCreate === true
+    };
 }
 
-function updateHeaderProfileAvatar(button = document.getElementById('profile-btn')) {
+function profileHeaderFromUser(user) {
+    if (user?.user_id == null) return null;
+    const canShow = (key, fallback) => user.role === 'owner' || String(user.user_id) === '0' ||
+        Boolean(user.permission_overrides?.[key] ?? user.permission_defaults?.[key] ?? fallback);
+    return cleanProfileHeaderPreview({ ...user,
+        canShowAdmin: canShow('access_admin', user.role === 'admin'),
+        canShowCreate: canShow('create_novel', ['creator', 'admin'].includes(user.role))
+    });
+}
+
+function clearProfileHeaderPreview() {
+    try { [PROFILE_HEADER_KEY, ...LEGACY_PROFILE_KEYS].forEach(key => localStorage.removeItem(key)); } catch {}
+}
+
+function saveProfileHeaderPreview(user) {
+    const preview = profileHeaderFromUser(user);
+    try {
+        LEGACY_PROFILE_KEYS.forEach(key => localStorage.removeItem(key));
+        if (preview && localStorage.getItem('session_token')) localStorage.setItem(PROFILE_HEADER_KEY, JSON.stringify(preview));
+        else localStorage.removeItem(PROFILE_HEADER_KEY);
+    } catch {}
+    return preview;
+}
+
+function readProfileHeaderPreview() {
+    try {
+        if (!localStorage.getItem('session_token')) { clearProfileHeaderPreview(); return null; }
+        const parse = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+        const preview = cleanProfileHeaderPreview(parse(PROFILE_HEADER_KEY));
+        if (!preview) return saveProfileHeaderPreview(parse('currentUser'));
+        LEGACY_PROFILE_KEYS.forEach(key => localStorage.removeItem(key));
+        localStorage.setItem(PROFILE_HEADER_KEY, JSON.stringify(preview));
+        return preview;
+    } catch { return null; }
+}
+
+// A local snapshot is presentation only: never populate STATE.currentUser from it.
+function renderProfileHeaderPreview(preview) {
+    if (!preview) return;
+    const root = document.documentElement;
+    root.classList.add('user-logged-in');
+    root.classList.toggle('is-admin', preview.canShowAdmin);
+    root.classList.toggle('can-create', preview.canShowCreate);
+    root.setAttribute('data-user-role', preview.role);
+    const login = document.getElementById('login-btn');
+    const info = document.getElementById('user-info');
+    const admin = document.getElementById('admin-btn');
+    const bell = document.getElementById('notification-center');
+    if (login) login.style.display = 'none';
+    if (info) { info.style.display = 'flex'; info.inert = true; }
+    if (admin) { admin.style.display = preview.canShowAdmin ? 'inline-flex' : 'none'; admin.inert = true; }
+    if (bell) { bell.style.display = 'flex'; bell.inert = true; }
+    const userName = document.getElementById('user-name');
+    const userAvatar = document.getElementById('user-avatar');
+    if (userName) userName.textContent = preview.username;
+    if (userAvatar) userAvatar.textContent = preview.username[0].toUpperCase();
+    updateHeaderProfileAvatar(undefined, preview);
+}
+
+function renderHeaderAvatarFallback(button, user = STATE.currentUser) {
+    button.innerHTML = renderAvatarFallbackStamp({ username: user?.username, mode: getAvatarFallbackMode(user) });
+}
+
+function updateHeaderProfileAvatar(button = document.getElementById('profile-btn'), user = STATE.currentUser) {
     if (!button) return;
-    const avatarUrl = STATE.currentUser?.avatar_url;
-    if (avatarUrl && avatarUrl !== 'null' && avatarUrl !== 'undefined') {
+    const avatarUrl = user?.avatar_url;
+    if (hasAvatarPhoto(avatarUrl)) {
         const currentImage = button.querySelector('img.header-avatar-image');
         if (currentImage && currentImage.getAttribute('src') === avatarUrl) return;
         const image = document.createElement('img');
         image.alt = '';
         image.className = 'header-avatar-image';
         image.addEventListener('error', () => {
-            if (image.parentNode === button) renderHeaderAvatarFallback(button);
+            if (image.parentNode === button) renderHeaderAvatarFallback(button, user);
         }, { once: true });
         button.replaceChildren(image);
         image.src = avatarUrl;
     } else {
-        renderHeaderAvatarFallback(button);
+        renderHeaderAvatarFallback(button, user);
     }
 }
 function updateUserDisplay() {
@@ -574,6 +653,11 @@ function updateUserDisplay() {
         console.error("UI elements not found!");
         return;
     }
+
+    userInfoBlock.inert = false;
+    if (adminBtn) adminBtn.inert = false;
+    const bell = document.getElementById('notification-center');
+    if (bell) bell.inert = false;
 
     if (STATE.currentUser) {
         // Показываем профиль

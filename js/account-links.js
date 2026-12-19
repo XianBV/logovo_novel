@@ -5,7 +5,7 @@ let accountLinkView = 0;
 let accountLinkCooldownTimer = null;
 
 function renderAccountConnectionsMarkup() {
-    return '<section id="account-connections" class="account-connections" aria-label="Способы входа"><h3>Способы входа</h3><p role="status">Загрузка способов входа…</p></section>';
+    return '<section id="account-connections" class="account-connections" aria-labelledby="ps-methods-title"><div class="ps-wait" role="status" aria-label="Загружаем способы входа"><i></i><i></i><i></i></div></section>';
 }
 
 async function loadAccountConnections() {
@@ -19,25 +19,51 @@ async function loadAccountConnections() {
         let pending = null;
         try { pending = JSON.parse(sessionStorage.getItem(`account-link-pending:${userId}`)); } catch {}
         accountEmailLinkPending = pending?.until > Date.now() && typeof pending.id === 'string' ? pending : null;
-        container.innerHTML = `<h3>Способы входа</h3><p>Один профиль, одни полки — удобный способ входа выбираете вы.</p>
-            <article class="account-connection-card"><h4>Почта и пароль</h4>
-            ${response.email ? `<p>${escapeHtml(response.email)}</p><p class="text-muted">Почта уже указана в аккаунте.</p>` : `<p class="text-muted">Почта пока не подключена. После подтверждения вы сможете входить также по почте и паролю.</p>
-                ${response.linking_enabled ? `<form id="account-email-link-form" onsubmit="submitAccountEmailLink(); return false;">
+        const canAddEmail = !response.email && response.linking_enabled;
+        const connected = '<span class="ps-connected">' + renderUiIcon('check-circle') + 'Подключено</span>';
+        const telegram = response.telegram_id ? 'ID ' + escapeHtml(String(response.telegram_id)) : '';
+        container.innerHTML = `
+            <article class="account-connection-card">
+                <div class="ps-method">
+                    <div><h3>Почта и пароль</h3>${response.email ? '<p>' + escapeHtml(response.email) + '</p>' : ''}</div>
+                    ${response.email ? connected : canAddEmail
+                        ? '<button type="button" data-email-expand aria-controls="ps-email-forms" aria-expanded="false">Подключить почту</button>'
+                        : '<small>Подключение недоступно</small>'}
+                </div>
+                ${canAddEmail ? `<div id="ps-email-forms" hidden><form id="account-email-link-form" onsubmit="submitAccountEmailLink(); return false;">
                     <label for="account-link-email">Почта</label><input id="account-link-email" class="form-input" type="email" maxlength="254" autocomplete="email" required>
                     <label for="account-link-password">Пароль для входа на сайт</label><input id="account-link-password" class="form-input" type="password" minlength="8" maxlength="128" pattern="[!-~]{8,128}" autocomplete="new-password" required>
                     <label for="account-link-password-repeat">Повторите пароль</label><input id="account-link-password-repeat" class="form-input" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
-                    <small>8–128 символов: латинские буквы, цифры и стандартные знаки, без пробелов. Регистр важен.</small>
+                    <small>От 8 до 128 символов. Латинские буквы, цифры и знаки без пробелов.</small>
                     <button id="account-link-send" class="btn btn-secondary" type="submit">Отправить код подтверждения</button></form>
                     <form id="account-email-link-confirm" onsubmit="confirmAccountEmailLink(); return false;" hidden>
                     <p id="account-link-code-description"></p><label for="account-link-code">Код из письма</label><input id="account-link-code" class="form-input" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required>
-                    <button class="btn btn-primary" type="submit">Подтвердить почту</button></form>` : '<p>Подключение почты ещё настраивается.</p>'}`}</article>
-            <article class="account-connection-card"><h4>Telegram</h4><p>${response.telegram_connected ? 'Подключён к этому аккаунту.' : 'Можно подключить Telegram и входить без почты и пароля.'}</p>
-                ${!response.telegram_connected && response.linking_enabled ? '<button id="account-telegram-link" class="btn btn-secondary" type="button" onclick="beginAccountTelegramLink()">Подключить Telegram</button>' : ''}</article>
+                    <button class="btn btn-primary" type="submit">Подтвердить почту</button></form></div>` : ''}
+            </article>
+            <article class="account-connection-card">
+                <div class="ps-method">
+                    <div><h3>Telegram</h3>${response.telegram_connected && telegram ? '<p>' + telegram + '</p>' : ''}</div>
+                    ${response.telegram_connected ? connected : response.linking_enabled
+                        ? '<button id="account-telegram-link" type="button" onclick="beginAccountTelegramLink()">Подключить Telegram</button>'
+                        : '<small>Подключение недоступно</small>'}
+                </div>
+            </article>
             <p id="account-link-status" role="status" aria-live="polite"></p>`;
-        if (!response.email) restoreAccountEmailLinkForm();
+        if (canAddEmail) {
+            const button = container.querySelector('[data-email-expand]');
+            const forms = container.querySelector('#ps-email-forms');
+            const expand = open => {
+                button.setAttribute('aria-expanded', String(open));
+                button.textContent = open ? 'Свернуть' : 'Подключить почту';
+                forms.hidden = !open;
+            };
+            expand(!!accountEmailLinkPending);
+            button.onclick = () => expand(forms.hidden);
+            restoreAccountEmailLinkForm();
+        }
     } catch (error) {
         if (view === accountLinkView && document.getElementById('account-connections') === container) {
-            container.innerHTML = '<h3>Способы входа</h3><p role="status"></p><button class="btn btn-secondary" type="button" onclick="loadAccountConnections()">Повторить</button>';
+            container.innerHTML = '<p role="status"></p><button class="btn btn-secondary" type="button" onclick="loadAccountConnections()">Повторить</button>';
             container.querySelector('[role="status"]').textContent = error.message;
         }
     }
@@ -108,10 +134,9 @@ async function submitAccountEmailLink() {
 }
 
 function storeLinkedAccountUser(user) {
+    if (STATE.currentUser?.user_id === user.user_id) user.preferences ??= STATE.currentUser.preferences;
     STATE.currentUser = user;
-    localStorage.setItem('currentUser', JSON.stringify(user));
-    localStorage.setItem('userRole', user.role);
-    localStorage.setItem('userFeatures', JSON.stringify(user.features || []));
+    saveProfileHeaderPreview(user);
     const emailLabel = document.getElementById('profile-account-email-value');
     if (emailLabel) emailLabel.textContent = user.email || 'Не указан';
     clearCache(); updateUserDisplay();

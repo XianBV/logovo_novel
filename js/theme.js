@@ -12,7 +12,9 @@ function renderThemeIcon(name) {
 
 function toggleThemeMode() {
     const newMode = currentThemeMode === 'light' ? 'dark' : 'light';
+    localStorage.setItem('novel-library-auto','false');
     applyTheme(currentThemePalette, newMode);
+    globalThis.personalDisplay?.remember('site_mode', newMode);
 }
 
 /**
@@ -24,12 +26,6 @@ function applyTheme(palette, mode) {
     const html = document.documentElement;
     html.setAttribute('data-theme', palette);
     html.setAttribute('data-mode', mode);
-
-    // Обновляем иконку на кнопке
-    const icon = document.querySelector('.theme-icon');
-    if (icon) {
-        icon.innerHTML = renderThemeIcon('sun-moon');
-    }
 
     // ✨ НОВОЕ: Обновляем кнопку в панели настроек чтения (если она открыта) ✨
     const readerThemeBtn = document.getElementById('reader-theme-toggle-btn');
@@ -49,6 +45,8 @@ function applyTheme(palette, mode) {
     // Обновляем глобальные переменные
     currentThemePalette = palette;
     currentThemeMode = mode;
+    const toggle = document.getElementById('auto-theme-toggle');
+    if (toggle) toggle.checked = autoThemeEnabled();
 }
 
 /**
@@ -58,12 +56,15 @@ function applyTheme(palette, mode) {
 function setThemePalette(newPalette) {
     localStorage.setItem('novel-library-palette', newPalette);
     applyTheme(newPalette, currentThemeMode);
+    globalThis.personalDisplay?.remember('site_palette', newPalette);
 }
 
-function applyAutoTheme() {
+function autoThemeEnabled() {
+    return localStorage.getItem('novel-library-auto') === 'true';
+}
+function automaticThemeMode() {
     const hour = new Date().getHours();
-    // С 7 утра до 7 вечера - светлая, иначе - тёмная
-    applyTheme(currentThemePalette, hour > 7 && hour < 19 ? 'light' : 'dark');
+    return hour >= 7 && hour < 19 ? 'light' : 'dark';
 }
 
 // ✨ Добавляем новые обработчики событий
@@ -85,6 +86,20 @@ function setupThemeSwitcher() {
 
     // ОБЫЧНЫЙ КЛИК: переключение light/dark
     themeToggleBtn.addEventListener('click', toggleThemeMode);
+    const auto = document.getElementById('auto-theme-toggle');
+    auto?.addEventListener('change', () => {
+        localStorage.setItem('novel-library-auto',String(auto.checked));
+        applyTheme(currentThemePalette, auto.checked ? automaticThemeMode() : currentThemeMode);
+        if (auto.checked) globalThis.personalDisplay?.remember('site_auto', true);
+        else globalThis.personalDisplay?.remember('site_mode', currentThemeMode);
+    });
+    function refreshMode() {
+        if (autoThemeEnabled() && currentThemeMode !== automaticThemeMode()) {
+            applyTheme(currentThemePalette, automaticThemeMode());
+        }
+    }
+    refreshMode();
+    window.setInterval(refreshMode, 60000);
 
     // ПРАВЫЙ КЛИК (для ПК): открывает меню палитр
     themeToggleBtn.addEventListener('contextmenu', (e) => {

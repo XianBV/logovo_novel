@@ -168,9 +168,9 @@ function setupChapterManager(root, novel, access) {
     search.value = saved?.query || '';
     initTooltips();
 
-    function remember() {
+    function remember(fromReader = false) {
         history.replaceState({...history.state, chapterDesk: {
-            id: chapters[current]?.chapter_id, query: search.value, list, folded: [...folded], top: books.scrollTop
+            id: chapters[current]?.chapter_id, query: search.value, list, folded: [...folded], top: books.scrollTop, fromReader
         }}, '');
     }
 
@@ -256,13 +256,18 @@ function setupChapterManager(root, novel, access) {
             detail.innerHTML = `<div class="cm-bar"><strong>Глава ${h(ch.chapter_number)}</strong>
                 <div>${ctrl('prev','chevron-down','Предыдущая глава',current===0)}
                 ${ctrl('next','chevron-down','Следующая глава',current===chapters.length-1)}</div></div>
-                <h2>${h(title(ch))}</h2>
+                <h2><a class="cm-read" href="?page=chapter-read&amp;novel=${encodeURIComponent(reference)}&amp;chapter=${encodeURIComponent(ch.chapter_number)}&amp;preview=1"
+                    aria-label="Открыть в читалке — ${h(title(ch))}">${h(title(ch))}</a></h2>
                 ${isChapterPublicationHeld(ch) ? `<div class="cm-scheduled">${icon('clock')}<span>Черновик · без даты выхода</span></div>` : future ? `<div class="cm-scheduled">${icon('clock')}<span>Запланирована<br><time datetime="${h(ch.publish_at)}">${stamp(ch.publish_at,true)}</time></span></div>` : ''}
                 <dl>${novel.has_volumes ? `<dt>Том</dt><dd>${h(ch.volume_name || 'Без тома')}</dd>` : ''}
                 <dt>Слов</dt><dd>${formatNumber(ch.word_count || 0)}</dd>
                 <dt>Обновлено</dt><dd>${stamp(ch.updated_at || ch.created_at)}</dd></dl>
                 ${access.edit || access.remove ? `<footer>${access.edit ? action('edit','edit','Редактировать',primary) : ''}
                 ${access.remove ? ctrl('trash','trash','Переместить в корзину') : ''}</footer>` : ''}`;
+            detail.querySelector('.cm-read').onclick = event => {
+                remember(true);
+                handleLinkClick(event);
+            };
         }
     }
 
@@ -386,6 +391,10 @@ function setupChapterManager(root, novel, access) {
     renderBooks();
     if (saved) books.scrollTop = saved.top;
     else reveal();
+    if (saved?.fromReader) {
+        detail.querySelector('.cm-read')?.focus({preventScroll:true});
+        remember();
+    }
 
     // Если страница остаётся открытой в момент выхода, часы должны исчезнуть.
     let timer;

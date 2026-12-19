@@ -25,6 +25,7 @@ function brandFittingWords(states, mode, chosen, drafts, now = Date.now()) {
 function setBrandWord(element, url) {
     if (url) element.style.setProperty('--brand-override', url);
     else element.style.removeProperty('--brand-override');
+    element.toggleAttribute?.('data-brand-custom', Boolean(url));
 }
 function drawScheduledHeaderBrand() {
     clearTimeout(brandRefreshTimer);
@@ -33,18 +34,31 @@ function drawScheduledHeaderBrand() {
     const now = Date.now();
     const { entries, images } = brandSchedule;
     const current = entries.findLast(entry => entry[0] <= now) || entries[0];
-    for (const word of document.querySelectorAll('#main-header [data-brand-word], #main-header [data-admin-brand-label]')) {
+    const pending = [...document.querySelectorAll('#main-header [data-brand-word], #main-header [data-admin-brand-label]')].map(word => {
         const slot = word.hasAttribute('data-admin-brand-label') ? 3 : word.dataset.brandWord === 'lair' ? 1 : 2;
         const index = current[slot];
-        const svg = Number.isSafeInteger(index) && typeof images[index] === "string" ? images[index] : null;
+        const svg = Number.isSafeInteger(index) && typeof images[index] === 'string' ? images[index] : null;
         const url = svg ? brandSvgUrl(svg) : null;
-        if (!url) setBrandWord(word, null);
-        else if (word.style.getPropertyValue('--brand-override') !== url) {
-            const check = new Image();
-            check.onload = () => { if (seq === brandRequestSequence) setBrandWord(word, url); };
-            check.onerror = () => { if (seq === brandRequestSequence) setBrandWord(word, null); };
-            check.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-        }
+        return { word, svg, url, unchanged: (word.style.getPropertyValue('--brand-override') || null) === url, valid: true };
+    });
+    const loading = pending.filter(change => !change.unchanged && change.svg);
+    let remaining = loading.length;
+    const commit = () => {
+        if (seq !== brandRequestSequence) return;
+        // Keep the previous complete frame until the next one is ready.
+        if (loading.some(change => !change.valid)) return;
+        for (const change of pending) if (!change.unchanged) setBrandWord(change.word, change.url);
+    };
+    if (!remaining) commit();
+    else for (const change of loading) {
+        const check = new Image();
+        const complete = valid => {
+            change.valid = valid;
+            if (--remaining === 0) commit();
+        };
+        check.onload = () => complete(true);
+        check.onerror = () => complete(false);
+        check.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(change.svg);
     }
     const next = entries.find(entry => entry[0] > now);
     if (next) brandRefreshTimer = setTimeout(drawScheduledHeaderBrand, Math.min(2147483647, Math.max(25, next[0] - now + 5)));

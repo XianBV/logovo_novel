@@ -61,7 +61,7 @@ function getProfileStorageKey(name) {
 }
 
 function renderProfileAvatarMarkup(url, alt = 'Аватар') {
-    if (!url || url === 'null' || url === 'undefined') return renderAvatarFallbackStamp();
+    if (!hasAvatarPhoto(url)) return renderAvatarFallbackStamp({ mode: getAvatarFallbackMode({ avatar_url: url }) });
     return `<img src="${escapeHtml(url).replaceAll('"', '&quot;')}" alt="${escapeHtml(alt).replaceAll('"', '&quot;')}" class="profile-avatar-image" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">${renderAvatarFallbackStamp({ hidden: true })}`;
 }
 
@@ -231,7 +231,7 @@ async function setProfileHeroExpanded(expanded) {
         const frame = hero.querySelector('.profile-avatar-frame');
         if (!frame) { updateState(); return; }
         const info = hero.querySelectorAll('.profile-info')[0];
-        const infoParts = [...hero.querySelectorAll('.profile-identity-line, .profile-role-badge, .profile-bio')];
+        const infoParts = [...hero.querySelectorAll('.profile-identity-line, .profile-role-badge, .profile-bio, .diary-entry')];
         const texts = [...hero.querySelectorAll('.profile-info, .profile-meta, .profile-presence'), ...infoParts];
         const visible = elements => elements.filter(element => getComputedStyle(element).visibility !== 'hidden' && element.getBoundingClientRect().height > 0);
         const startHero = hero.getBoundingClientRect();
@@ -441,15 +441,8 @@ function setupProfileHeroAutoCollapse() {
     };
 }
 
-function renderPublicProfileNavigation() {
-    return `
-        <div class="public-profile-nav">
-            ${getBreadcrumbs('creator')}
-            <button type="button" class="profile-icon-action" onclick="goBackInHistory()" aria-label="Назад" title="Назад">
-                ${renderUiIcon('arrow-left')}
-            </button>
-        </div>
-    `;
+function renderPublicProfileNavigation(name, loading = false) {
+    return `<div class="public-profile-nav">${getBreadcrumbs('creator', { name, loading })}</div>`;
 }
 
 function showCreatorProfileStartup(container) {
@@ -457,7 +450,7 @@ function showCreatorProfileStartup(container) {
     container.innerHTML = `
         <div class="page-content public-profile-page public-profile-startup">
             <span class="visually-hidden" role="status">Загрузка профиля</span>
-            ${renderPublicProfileNavigation()}
+            ${renderPublicProfileNavigation(null, true)}
             <div class="public-profile-identity" aria-hidden="true">
                 <div class="skeleton public-profile-avatar"></div>
                 <div class="public-profile-description">
@@ -488,8 +481,8 @@ async function renderCreatorPage(creatorId) {
         const visibleNovels = novels.filter(novel => !novel.deleted_at && !novel.is_deleted);
         const username = String(user.username || '').trim() || 'Пользователь';
         const name = escapeHtml(username);
-        const initials = escapeHtml(Array.from(username)[0].toUpperCase());
-        const avatarUrl = user.avatar_url && !['null', 'undefined'].includes(user.avatar_url)
+        const symbol = renderUserAvatarSymbol(username, user.avatar_url);
+        const avatarUrl = hasAvatarPhoto(user.avatar_url)
             ? escapeHtml(user.avatar_url).replaceAll('"', '&quot;') : '';
         const bio = user.bio?.trim();
         const presence = user.is_online ? 'В сети' : ({
@@ -502,11 +495,11 @@ async function renderCreatorPage(creatorId) {
 
         container.innerHTML = `
             <div class="page-content public-profile-page">
-                ${renderPublicProfileNavigation()}
-                <section class="public-profile-identity" aria-labelledby="public-profile-title">
+                ${renderPublicProfileNavigation(username)}
+                <section class="public-profile-identity" data-profile-art="${profileArtKey(user.profile_background)}" aria-labelledby="public-profile-title">
                     <div class="public-profile-avatar" aria-hidden="true">
                         ${avatarUrl ? `<img src="${avatarUrl}" alt="" onerror="this.hidden=true; this.nextElementSibling.hidden=false;">` : ''}
-                        <span${avatarUrl ? ' hidden' : ''}>${initials}</span>
+                        <span${avatarUrl ? ' hidden' : ''}>${symbol}</span>
                     </div>
                     <div class="public-profile-description">
                         <h1 id="public-profile-title">${name}</h1>
@@ -533,7 +526,7 @@ function updateAllAvatars(avatarUrl) {
     const defaultAvatarUrl = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" fill="%23ccc"/><text x="50%" y="50%" dominant-baseline="central" text-anchor="middle" font-size="40" fill="%23fff">?</text></svg>';
     
     // Проверяем, что ссылка действительно есть и она не равна строкам "null" или "undefined"
-    const finalUrl = (avatarUrl && avatarUrl !== 'null' && avatarUrl !== 'undefined') 
+    const finalUrl = hasAvatarPhoto(avatarUrl)
         ? avatarUrl 
         : defaultAvatarUrl;
 
@@ -658,7 +651,7 @@ async function renderProfilePage(tab) {
                      </button>
                  </div>
             </div>
-            <section class="profile-header profile-hero" id="profile-hero" aria-labelledby="profile-title">
+            <section class="profile-header profile-hero" id="profile-hero" data-profile-art="${profileArtKey(STATE.currentUser.preferences?.profile_background)}" aria-labelledby="profile-title">
                 <div class="profile-hero-decoration" aria-hidden="true">${renderUiIcon('book-open')}</div>
                 <div class="profile-avatar-panel">
                     <span class="profile-field-label">Аватар</span>
@@ -683,9 +676,15 @@ async function renderProfilePage(tab) {
                         <span class="profile-field-label">Роль</span>
                         <span>${escapeHtml(getDisplayRoleName(STATE.currentUser.role))}</span>
                     </p>
-                    <p class="profile-bio" id="profile-bio">
-                        <span class="profile-bio-text"></span>
-                    </p>
+                    <div class="profile-reading-space">
+                        <p class="profile-bio" id="profile-bio">
+                            <span class="profile-bio-text"></span>
+                        </p>
+                        <a class="diary-entry" href="?page=collection" onclick="handleLinkClick(event)">
+                            <span aria-hidden="true" class="diary-fan"><i data-profile-art="river"></i><i data-profile-art="peaks"></i><i data-profile-art="lake"></i></span>
+                            Коллекция ${renderUiIcon('arrow-left')}
+                        </a>
+                    </div>
                 </div>
                 <div class="profile-meta">
                     <span class="profile-user-id profile-user-id-expanded">ID ${STATE.currentUser.user_id}</span>
@@ -700,6 +699,15 @@ async function renderProfilePage(tab) {
     `;
 
     updateProfileHeroDetails(STATE.currentUser);
+    if (history.state?.returnFromCollection) {
+        const hero = container.querySelector('#profile-hero');
+        hero.classList.add('is-expanded');
+        const toggle = hero.querySelector('#profile-hero-toggle');
+        toggle.setAttribute('aria-expanded','true');
+        toggle.setAttribute('aria-label','Свернуть профиль');
+        hero.querySelector('.diary-entry')?.focus({preventScroll:true});
+        history.replaceState({...history.state,returnFromCollection:false}, '');
+    }
     setupProfileHeroAutoCollapse();
     setupAdminOverviewHints(container.querySelector('.profile-page'), 'profile-control-hint', {
         hoverDelay: 1000, focusDelay: 1000, closeOnLeave: true
@@ -720,7 +728,6 @@ async function renderProfilePage(tab) {
             created_at: response.user.created_at || null,
             is_online: Boolean(response.user.is_online)
         });
-        localStorage.setItem('currentUser', JSON.stringify(STATE.currentUser));
         updateProfileHeroDetails(STATE.currentUser);
     }).catch(error => console.warn('Не удалось обновить сведения профиля:', error));
 
@@ -729,345 +736,54 @@ async function renderProfilePage(tab) {
 
 function renderAvatarFallbackSetting() {
     const currentMode = getAvatarFallbackMode();
-    const formats = [['initials', 'Инициалы'], ['silhouette', 'Силуэт']];
-    return `<fieldset class="profile-avatar-fallback-setting" aria-describedby="avatar-fallback-help">
+    const formats = [['silhouette', 'Силуэт'], ['initials', 'Инициалы']];
+    return `<fieldset class="profile-avatar-fallback-setting" aria-describedby="avatar-fallback-help"${hasAvatarPhoto(STATE.currentUser?.avatar_url) ? ' hidden' : ''}>
         <legend>Если нет фото</legend>
         <div class="profile-avatar-fallback-options">
             ${formats.map(([mode, label]) => `<label class="profile-avatar-fallback-option">
-                <input type="radio" name="avatar-fallback" value="${mode}" ${mode === currentMode ? 'checked' : ''}
-                    onchange="setProfileAvatarFallbackMode(this.value)">
-                ${renderAvatarFallbackStamp({ mode })}
+                <input type="radio" name="avatar-fallback" value="${mode}" ${mode === currentMode ? 'checked' : ''}>
                 <span>${label}</span>
             </label>`).join('')}
         </div>
-        <p class="form-help" id="avatar-fallback-help">Фото останется на месте. Выбор запоминается в этом браузере.</p>
+        <p class="form-help" id="avatar-fallback-help">Этот аватар виден другим пользователям. Выбор сохраняется в аккаунте.</p>
         <p class="visually-hidden" id="avatar-fallback-status" role="status"></p>
     </fieldset>`;
 }
 
-function setProfileAvatarFallbackMode(mode) {
-    const key = getAvatarFallbackStorageKey();
-    if (!key || !['initials', 'silhouette'].includes(mode)) return;
+async function setProfileAvatarFallbackMode(mode) {
+    const user = STATE.currentUser;
+    if (!user || hasAvatarPhoto(user.avatar_url) || !['initials', 'silhouette'].includes(mode)) return;
+    const field = document.querySelector('.profile-avatar-fallback-setting');
+    if (field?.disabled || mode === getAvatarFallbackMode()) return;
     const status = document.getElementById('avatar-fallback-status');
+    if (field) field.disabled = true;
     try {
-        localStorage.setItem(key, mode);
-    } catch {
+        const result = await apiPostRequest('setAvatarFallback', { mode });
+        if (!result.success) throw new Error(result.error || 'Не удалось сохранить аватар');
+        if (STATE.currentUser?.user_id !== user.user_id || hasAvatarPhoto(STATE.currentUser.avatar_url)) return;
+        STATE.currentUser.avatar_url = result.avatar_url;
+        saveProfileHeaderPreview(STATE.currentUser);
+        clearCache();
+    } catch (error) {
+        if (user !== STATE.currentUser) return;
         const previous = document.querySelector(`input[name="avatar-fallback"][value="${getAvatarFallbackMode()}"]`);
         if (previous) previous.checked = true;
         if (status) status.textContent = 'Не удалось сохранить настройку';
-        showToast('Не удалось сохранить настройку', 'error');
+        showToast(error.message, 'error');
         return;
+    } finally {
+        if (field) field.disabled = false;
     }
     const headerButton = document.getElementById('profile-btn');
     if (headerButton?.querySelector('[data-avatar-fallback]')) renderHeaderAvatarFallback(headerButton);
     const placeholder = document.querySelector('#profile-avatar-preview > [data-avatar-fallback]');
     if (placeholder) placeholder.outerHTML = renderAvatarFallbackStamp({ mode, hidden: placeholder.hidden });
     if (status) status.textContent = mode === 'silhouette' ? 'Выбран силуэт' : 'Выбраны инициалы';
+    return true;
 }
 
-async function renderProfileSettingsPage() {
-    if (profileHeroInteractionCleanup) profileHeroInteractionCleanup();
-    const container = document.getElementById('page-content-container');
-    if (!container || !STATE.currentUser) {
-        navigateTo('catalog'); // Перенаправляем, если нет пользователя
-        return;
-    }
-
-    const requestedTab = new URLSearchParams(window.location.search).get('tab');
-    const initialTab = ['notifications', 'account', 'appearance', 'catalog'].includes(requestedTab) ? requestedTab : 'edit-profile';
-
-    // Хлебные крошки для настроек
-    const breadcrumbs = getBreadcrumbs('profile-settings'); // Нужно будет добавить case в getBreadcrumbs
-
-    container.innerHTML = `
-        <div class="page-content settings-page profile-settings-page">
-            ${breadcrumbs}
-            <div class="profile-settings-heading"><h1>Настройки профиля</h1></div>
-
-            <div class="tabs settings-tabs">
-                <button class="tab-btn ${initialTab === 'edit-profile' ? 'active' : ''}" onclick="switchSettingsTab(this, 'edit-profile')">Редактирование</button>
-                <button class="tab-btn ${initialTab === 'appearance' ? 'active' : ''}" onclick="switchSettingsTab(this, 'appearance')">Вид профиля</button>
-                <button class="tab-btn ${initialTab === 'catalog' ? 'active' : ''}" onclick="switchSettingsTab(this, 'catalog')">Каталог</button>
-                <button class="tab-btn ${initialTab === 'account' ? 'active' : ''}" onclick="switchSettingsTab(this, 'account')">Аккаунт</button>
-                <button class="tab-btn ${initialTab === 'notifications' ? 'active' : ''}" onclick="switchSettingsTab(this, 'notifications')">Уведомления</button>
-                </div>
-
-            <div class="settings-content-container">
-                <div id="settings-tab-edit-profile" class="tab-content ${initialTab === 'edit-profile' ? 'active' : ''}">
-                    <h3>Аватар</h3>
-                    <div class="avatar-upload-section">
-                        <div class="profile-avatar-container">
-                             <div class="profile-avatar-display" id="profile-avatar-preview">
-                                 </div>
-                             <button type="button" onclick="document.getElementById('avatar-upload-input').click()" class="btn btn-secondary btn-sm change-avatar-btn" title="Изменить аватар" aria-label="Выбрать аватар">
-                                 ${renderUiIcon('edit')}
-                             </button>
-                             <input type="file" id="avatar-upload-input" accept="image/jpeg,image/png,image/gif,image/webp" style="display: none;">
-                             <button id="delete-avatar-btn" class="btn btn-danger btn-sm delete-avatar-btn" title="Удалить аватар" aria-label="Удалить аватар">
-                                 ${renderUiIcon('trash')}
-                             </button>
-                        </div>
-                        <div class="avatar-upload-controls">
-                             <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('avatar-upload-input').click()">Выбрать изображение</button>
-                             <small class="form-help">JPG, PNG, GIF или WebP · до 5 МБ</small>
-                             <button id="upload-avatar-btn" class="btn btn-primary btn-sm upload-avatar-btn" style="display: none;">
-                                 Сохранить аватар
-                             </button>
-                             <small id="avatar-upload-hint" class="form-help"></small>
-                        </div>
-                      </div>
-                      ${renderAvatarFallbackSetting()}
-                      <hr class="section-divider">
-                      <div class="profile-bio-settings">
-                          <div>
-                              <h3><label for="profile-bio-input">Описание профиля</label></h3>
-                          </div>
-                          <textarea id="profile-bio-input" class="form-input" maxlength="500" rows="4" placeholder="Описание (необязательно)">${escapeHtml(STATE.currentUser.bio || '')}</textarea>
-                          <div class="profile-bio-settings-footer">
-                              <small id="profile-bio-counter-label"><span id="profile-bio-counter">${String(STATE.currentUser.bio || '').length}</span> / 500</small>
-                              <button id="save-profile-bio-btn" class="btn btn-primary btn-sm" type="button" onclick="saveProfileBio()">Сохранить описание</button>
-                          </div>
-                      </div>
-                </div>
-
-                <div id="settings-tab-appearance" class="tab-content ${initialTab === 'appearance' ? 'active' : ''}">
-                    <fieldset class="profile-shelf-placement-setting">
-                        <legend>Расположение кнопок полок</legend>
-                        <div class="profile-placement-options">
-                            <label class="profile-placement-option">
-                                <input type="radio" name="shelf-placement" value="side" ${getProfileShelfPlacement() === 'side' ? 'checked' : ''} onclick="setProfileShelfPlacement(this.value)">
-                                <span class="profile-placement-preview preview-side" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
-                                <span>Слева</span>
-                            </label>
-                            <label class="profile-placement-option">
-                                <input type="radio" name="shelf-placement" value="top" ${getProfileShelfPlacement() === 'top' ? 'checked' : ''} onclick="setProfileShelfPlacement(this.value)">
-                                <span class="profile-placement-preview preview-top" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
-                                <span>Сверху</span>
-                            </label>
-                        </div>
-                        <p class="form-help">Выбранный режим действует на всех размерах экрана. Сохраняется для этого аккаунта в этом браузере.</p>
-                        <p class="form-help" id="profile-placement-status" role="status"></p>
-                    </fieldset>
-                </div>
-                <div id="settings-tab-catalog" class="tab-content ${initialTab === 'catalog' ? 'active' : ''}">
-                    <div class="form-group">
-                        <label for="catalog-loading-mode">Как показывать каталог</label>
-                        <select id="catalog-loading-mode" class="form-select" onchange="setCatalogLoadingMode(this.value)">
-                            <option value="infinite" ${getCatalogLoadingMode() === 'infinite' ? 'selected' : ''}>Бесконечная прокрутка</option>
-                            <option value="pages" ${getCatalogLoadingMode() === 'pages' ? 'selected' : ''}>По страницам · 50 новелл</option>
-                        </select>
-                        <small class="form-help">Бесконечная прокрутка включена по умолчанию. Выбор сохраняется в этом браузере.</small>
-                    </div>
-                </div>
-                <div id="settings-tab-account" class="tab-content ${initialTab === 'account' ? 'active' : ''}">
-                     <h3>Ваш аккаунт</h3>
-                     <dl class="profile-account-details"><div><dt>Имя</dt><dd>${escapeHtml(STATE.currentUser.username)}</dd></div><div><dt>Email</dt><dd id="profile-account-email-value">${escapeHtml(STATE.currentUser.email || 'Не указан')}</dd></div><div><dt>ID</dt><dd>${escapeHtml(String(STATE.currentUser.user_id))}</dd></div><div><dt>Роль</dt><dd>${escapeHtml(getDisplayRoleName(STATE.currentUser.role))}</dd></div></dl>
-                      ${renderAccountConnectionsMarkup()}
-                      <button class="btn btn-danger" onclick="handleLogout()">Выйти из аккаунта</button>
-                      </div>
-                <div id="settings-tab-notifications" class="tab-content ${initialTab === 'notifications' ? 'active' : ''}">
-                    ${renderNotificationSettingsMarkup()}
-                </div>
-            </div>
-        </div>
-    `;
-
-    // Заполняем блок аватара текущим значением
-    const previewContainer = document.getElementById('profile-avatar-preview');
-    const deleteBtn = document.getElementById('delete-avatar-btn');
-    if (previewContainer && deleteBtn) {
-        let avatarUrl = STATE.currentUser.avatar_url || null;
-        if (avatarUrl && avatarUrl.includes('drive.google.com/thumbnail')) {
-            avatarUrl += '&t=' + new Date().getTime(); // Добавляем cache-buster
-        }
-        const avatarContent = renderProfileAvatarMarkup(avatarUrl);
-        previewContainer.innerHTML = avatarContent;
-        deleteBtn.style.display = STATE.currentUser.avatar_url ? 'inline-flex' : 'none'; // Показываем/скрываем кнопку удаления
-    }
-
-    // Запускаем настройку загрузки аватара
-    setupAvatarUpload();
-    const bioInput = document.getElementById('profile-bio-input');
-    bioInput?.addEventListener('input', () => {
-        const counter = document.getElementById('profile-bio-counter');
-        if (counter) counter.textContent = String(bioInput.value.length);
-    });
-    loadAccountConnections();
-    if (initialTab === 'notifications') loadNotificationShelfSettings();
-}
-
-async function saveProfileBio() {
-    const input = document.getElementById('profile-bio-input');
-    const button = document.getElementById('save-profile-bio-btn');
-    if (!input || !button) return;
-    const originalLabel = button.textContent;
-    button.disabled = true;
-    button.textContent = 'Сохраняю…';
-    try {
-        const response = await apiPostRequest('updateProfileBio', { bio: input.value });
-        if (!response.success) throw new Error(response.error || 'Не удалось сохранить описание');
-        STATE.currentUser.bio = response.bio || '';
-        input.value = STATE.currentUser.bio;
-        const counter = document.getElementById('profile-bio-counter');
-        if (counter) counter.textContent = String(input.value.length);
-        localStorage.setItem('currentUser', JSON.stringify(STATE.currentUser));
-        showToast('Описание профиля сохранено', 'success');
-    } catch (error) {
-        showToast(`Не удалось сохранить описание: ${error.message}`, 'error');
-    } finally {
-        button.disabled = false;
-        button.textContent = originalLabel;
-    }
-}
-
-function switchSettingsTab(button, tabName) {
-    // Убираем active со всех кнопок
-    document.querySelectorAll('.settings-tabs .tab-btn').forEach(btn => btn.classList.remove('active'));
-    // Добавляем active нажатой кнопке
-    button.classList.add('active');
-
-    // Прячем все контенты вкладок
-    document.querySelectorAll('.settings-content-container .tab-content').forEach(content => {
-        content.classList.remove('active'); // Используем класс active
-    });
-    // Показываем нужный контент
-    const activeContent = document.getElementById(`settings-tab-${tabName}`);
-    if (activeContent) {
-        activeContent.classList.add('active'); // Показываем через класс
-    }
-    if (tabName === 'notifications') loadNotificationShelfSettings();
-}
-
-function setupAvatarUpload() {
-    const fileInput = document.getElementById('avatar-upload-input');
-    const previewContainer = document.getElementById('profile-avatar-preview');
-    const uploadBtn = document.getElementById('upload-avatar-btn');
-    const deleteBtn = document.getElementById('delete-avatar-btn');
-    const uploadHint = document.getElementById('avatar-upload-hint');
-
-    if (!fileInput || !previewContainer || !uploadBtn || !deleteBtn) {
-        console.warn("Элементы управления аватаром не найдены.");
-        return;
-    }
-
-    let currentBase64 = null; // Храним Base64 для отправки
-    let selectionVersion = 0;
-
-    // Обработка выбора файла
-    fileInput.addEventListener('change', async (event) => {
-        const version = ++selectionVersion;
-        const file = event.target.files[0];
-        currentBase64 = null;
-        uploadBtn.style.display = 'none';
-        if (uploadHint) uploadHint.textContent = '';
-        previewContainer.innerHTML = renderProfileAvatarMarkup(STATE.currentUser?.avatar_url);
-        if (!file) {
-            currentBase64 = null;
-            uploadBtn.style.display = 'none'; // Прячем кнопку сохранения
-            // Восстанавливаем текущий аватар или заглушку
-            const currentAvatarUrl = STATE.currentUser?.avatar_url;
-            previewContainer.innerHTML = renderProfileAvatarMarkup(currentAvatarUrl);
-            return;
-        }
-
-        // Валидация
-        if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
-            showToast('Выберите изображение JPG, PNG, GIF или WebP.', 'error');
-            fileInput.value = ''; // Сбрасываем выбор файла
-            return;
-        }
-        if (file.size > 5 * 1024 * 1024) { // Лимит 5MB для аватара
-            showToast('Файл слишком большой (макс 5MB).', 'error');
-            fileInput.value = '';
-            return;
-        }
-
-        // Конвертация и предпросмотр
-        try {
-            // Используем fileToBase64 со сжатием (например, до 400px, качество 0.8)
-            const converted = await fileToBase64(file, 400, 0.8);
-            if (version !== selectionVersion || !previewContainer.isConnected) return;
-            currentBase64 = converted;
-            previewContainer.innerHTML = `<img src="${currentBase64}" alt="Предпросмотр" class="profile-avatar-image">`;
-            uploadBtn.style.display = 'inline-block'; // Показываем кнопку сохранения
-            if (uploadHint) uploadHint.textContent = `Выбран файл: ${file.name}`;
-        } catch (error) {
-            if (version !== selectionVersion || !previewContainer.isConnected) return;
-            showToast('Ошибка обработки изображения: ' + error.message, 'error');
-            fileInput.value = '';
-            currentBase64 = null;
-            uploadBtn.style.display = 'none';
-            if (uploadHint) uploadHint.textContent = '';
-        }
-    });
-
-    // Обработка клика "Сохранить аватар"
-    uploadBtn.addEventListener('click', async () => {
-        if (!currentBase64) {
-            showToast('Сначала выберите файл', 'warning');
-            return;
-        }
-
-        showLoading(true, { title: 'Загрузка аватара...' });
-        uploadBtn.disabled = true;
-
-        try {
-            const response = await apiPostRequest('uploadAvatar', { avatar_base64: currentBase64 });
-            if (response.success && response.avatar_url) {
-                // Обновляем состояние и localStorage
-                STATE.currentUser.avatar_url = response.avatar_url;
-                localStorage.setItem('currentUser', JSON.stringify(STATE.currentUser));
-                // Обновляем отображение (можно просто перезагрузить данные пользователя в шапке)
-                updateUserDisplay(); // Обновит шапку
-                // Обновляем превью на странице профиля на реальный URL
-                previewContainer.innerHTML = renderProfileAvatarMarkup(response.avatar_url);
-                currentBase64 = null; // Сбрасываем Base64
-                uploadBtn.style.display = 'none'; // Прячем кнопку сохранения
-                deleteBtn.style.display = 'inline-block'; // Показываем кнопку удаления
-                fileInput.value = ''; // Сбрасываем input file
-                if (uploadHint) uploadHint.textContent = ''; // ✨ Очищаем подсказку
-            } else {
-                throw new Error(response.error || 'Не удалось загрузить аватар');
-            }
-        } catch (error) {
-            showToast('Ошибка загрузки: ' + error.message, 'error');
-        } finally {
-            showLoading(false);
-            uploadBtn.disabled = false;
-        }
-    });
-
-    // Обработка клика "Удалить аватар"
-    deleteBtn.addEventListener('click', () => {
-        showConfirmModal('Удалить аватар?', 'Вы уверены, что хотите удалить текущий аватар?', async () => {
-            showLoading(true, { title: 'Удаление аватара...' });
-            deleteBtn.disabled = true;
-            try {
-                const response = await apiPostRequest('deleteAvatar', {});
-                if (response.success) {
-                    // Обновляем состояние и localStorage
-                    STATE.currentUser.avatar_url = null;
-                    localStorage.setItem('currentUser', JSON.stringify(STATE.currentUser));
-                    // Обновляем отображение
-                    updateUserDisplay(); // Обновит шапку
-                    previewContainer.innerHTML = renderAvatarFallbackStamp();
-                    deleteBtn.style.display = 'none'; // Прячем кнопку удаления
-                    fileInput.value = ''; // Сбрасываем input file
-                    currentBase64 = null; // Сбрасываем Base64
-                    uploadBtn.style.display = 'none'; // Прячем кнопку сохранения
-                    if (uploadHint) uploadHint.textContent = ''; // ✨ Очищаем подсказку
-
-                } else {
-                    throw new Error(response.error || 'Не удалось удалить аватар');
-                }
-            } catch (error) {
-                showToast('Ошибка удаления: ' + error.message, 'error');
-            } finally {
-                showLoading(false);
-                deleteBtn.disabled = false;
-            }
-        });
-    });
+function profileArtKey(value) {
+    return ['lake', 'peaks', 'river'].includes(value) ? value : 'plain';
 }
 
 function renderShelfNovelCard(novel) {
@@ -1274,6 +990,7 @@ function changeProfileShelfSort(field) {
     activeProfileShelfSort = sortType;
     const { order } = readProfileShelfSort(sortType);
     try { localStorage.setItem(getProfileStorageKey('shelf_sort'), sortType); } catch { /* Local ordering still works. */ }
+    globalThis.personalDisplay?.remember('shelf_sort', sortType);
     const control = document.getElementById('profile-shelf-sort-control');
     if (control) {
         const config = PROFILE_SHELF_SORT_FIELDS[field];
@@ -1307,6 +1024,7 @@ function changeProfileShelfView(viewType) {
     if (!PROFILE_SHELF_VIEWS.has(viewType)) return;
     activeProfileShelfView = viewType;
     localStorage.setItem(getProfileStorageKey('shelf_view'), viewType);
+    globalThis.personalDisplay?.remember('shelf_view', viewType);
 
     const shelves = document.querySelector('.shelves-content');
     if (shelves) {
@@ -1338,8 +1056,9 @@ function getProfileShelfPlacement() {
 }
 
 function setProfileShelfPlacement(placement) {
-    if (!['side', 'top'].includes(placement)) return;
+    if (!['auto', 'side', 'top'].includes(placement)) return;
     localStorage.setItem(getProfileStorageKey('shelf_nav_placement'), placement);
+    globalThis.personalDisplay?.remember('shelf_placement', placement);
     applyProfileShelfPlacement();
     const status = document.getElementById('profile-placement-status');
     if (status) status.textContent = 'Сохранено';
@@ -1431,7 +1150,8 @@ async function persistProfileShelfWidth(width) {
     profileShelfWidthRevision++;
     localStorage.setItem(getProfileStorageKey('shelf_nav_width'), String(normalized));
     try {
-        await apiPostRequest('updateProfilePreferences', { shelf_nav_width: normalized });
+        if (globalThis.personalDisplay) await personalDisplay.save({ shelf_nav_width: normalized });
+        else await apiPostRequest('updateProfilePreferences', { shelf_nav_width: normalized });
     } catch (error) {
         console.warn('Ширина полок сохранена только на этом устройстве:', error);
     }
@@ -1477,6 +1197,7 @@ function setupProfileShelfResizer() {
 
 async function getInitialProfileShelfWidth() {
     const locallySaved = clampProfileShelfWidth(localStorage.getItem(getProfileStorageKey('shelf_nav_width')));
+    if (STATE.currentUser?.preferences) return locallySaved;
     const revision = profileShelfWidthRevision;
     const storageKey = getProfileStorageKey('shelf_nav_width');
     try {

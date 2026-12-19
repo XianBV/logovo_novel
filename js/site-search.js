@@ -172,7 +172,7 @@ function renderSiteSearchHits(data, raw, query, partial = false) {
     document.getElementById('site-search-status').textContent = partial ? 'Не все разделы ответили. Enter — повторить.' : '';
     const resultLink = (href, icon, title, caption, cover = '', avatar = false, book = null) =>
         '<a class="catalog-suggestion" href="' + href + '"><span class="catalog-suggestion-cover' + (cover || book ? ' has-image' : '') + (avatar ? ' site-search-avatar' : '') + '" aria-hidden="true">'
-        + (book ? renderNovelCover(book) : renderUiIcon(icon)
+        + (book ? renderNovelCover(book) : avatar && !hasAvatarPhoto(cover) ? renderUserAvatarSymbol(title, cover) : renderUiIcon(icon)
         + (cover ? '<img src="' + catalogAttribute(cover) + '" alt="" loading="lazy" onerror="this.remove()">' : ''))
         + '</span><span class="catalog-suggestion-text"><strong>' + highlightMatch(title, query) + '</strong>'
         + (caption ? '<small><bdi>' + highlightMatch(caption, query) + '</bdi></small>' : '') + '</span></a>';

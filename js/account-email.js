@@ -163,7 +163,8 @@ async function handleAccountEmailSubmit() {
             if (mode === 'confirm' || mode === 'verify') { try { sessionStorage.removeItem('account-pending-confirmation'); } catch {} }
             accountEmailToken = null;
             if (mode === 'reset') {
-                ['session_token', 'currentUser', 'userRole', 'userFeatures'].forEach(key => localStorage.removeItem(key));
+                localStorage.removeItem('session_token');
+                clearProfileHeaderPreview();
                 STATE.currentUser = null;
                 clearCache();
                 updateUserDisplay();
