@@ -680,7 +680,7 @@ async function renderProfilePage(tab) {
                         <p class="profile-bio" id="profile-bio">
                             <span class="profile-bio-text"></span>
                         </p>
-                        <a class="diary-entry" href="?page=collection" onclick="handleLinkClick(event)">
+                        <a class="diary-entry" id="profile-collection" href="?page=collection" onclick="handleLinkClick(event)">
                             <span aria-hidden="true" class="diary-fan"><i data-profile-art="river"></i><i data-profile-art="peaks"></i><i data-profile-art="lake"></i></span>
                             Коллекция ${renderUiIcon('arrow-left')}
                         </a>
@@ -690,7 +690,7 @@ async function renderProfilePage(tab) {
                     <span class="profile-user-id profile-user-id-expanded">ID ${STATE.currentUser.user_id}</span>
                     <p class="profile-membership" id="profile-membership" hidden></p>
                 </div>
-                <button class="profile-hero-toggle" id="profile-hero-toggle" type="button" onclick="toggleProfileHero()" aria-expanded="false" aria-controls="profile-bio" aria-label="Развернуть профиль">
+                <button class="profile-hero-toggle" id="profile-hero-toggle" type="button" onclick="toggleProfileHero()" aria-expanded="false" aria-controls="profile-bio profile-collection" aria-label="Развернуть профиль">
                     ${renderUiIcon('chevron-down')}
                 </button>
             </section>

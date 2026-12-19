@@ -66,7 +66,8 @@ async function renderReadingCollection(container,params={}) {
     const demo = IS_LOCAL_SITE && params.demo === '1';
     const page = container.querySelector('.diary-page');
     const body = page.querySelector('.diary-body');
-    const current = () => page.isConnected && owner===STATE.currentUser?.user_id;
+    const current = () => page.isConnected && owner===STATE.currentUser?.user_id &&
+        new URLSearchParams(location.search).get('page')==='collection';
     const draftKey = row => [owner,demo,row.novel_id].join('/');
     if (demo) page.querySelector('.diary-heading').insertAdjacentHTML('beforeend',
         '<a class="diary-example" href="?page=collection" onclick="handleLinkClick(event)">Пример · Вернуться к своим записям</a>');
@@ -95,12 +96,13 @@ async function renderReadingCollection(container,params={}) {
     const saved = history.state?.diary;
     const list = section => entries.filter(row=>diarySection(row)===section);
     const firstSection = () => Object.keys(diarySections).find(section=>list(section).length);
-    let section = list(saved?.section).length ? saved.section : firstSection();
+    let section = Object.hasOwn(diarySections,saved?.section) ? saved.section : firstSection();
     let selected = list(section).find(row=>row.novel_id===saved?.id) || list(section)[0];
     let editing = false, busy = false;
     const remember = () => {
-        if (current() && history.state?.page==='collection') {
-            history.replaceState({...history.state,diary:{section,id:selected?.novel_id}},'');
+        if (current()) {
+            // A direct visit (including a reload) may not have a router state yet.
+            history.replaceState({...history.state,page:'collection',params,diary:{section,id:selected?.novel_id}},'');
         }
     };
     const href = row => '?page=novel-details&amp;id=' + encodeURIComponent(novelDetailsReference(row));
@@ -150,10 +152,10 @@ async function renderReadingCollection(container,params={}) {
             <article class="diary-feature"></article>
             ${!rows.length?'<div class="diary-empty" role="status">В этом разделе пока нет новелл</div>':''}
             <div class="diary-grid">${rows.length>1?rows.map((row,i)=>
-                `<button type="button" data-pick="${i}" aria-pressed="${row===selected}" aria-label="Показать запись «${catalogAttribute(row.title)}»">
-                    ${cover(row)}<span class="diary-label">${escapeHtml(row.title)}</span>
+                `<div class="diary-item"><button type="button" data-pick="${i}" aria-pressed="${row===selected}" aria-label="Показать запись «${catalogAttribute(row.title)}»">
+                    ${cover(row)}</button><a class="diary-label" href="${href(row)}" onclick="handleLinkClick(event)">${escapeHtml(row.title)}</a>
                     <small>${diaryDate(row.finished || row.last || row.started,row.finished?row.finish_date:null,false)}</small>
-                </button>`).join(''):''}</div>`;
+                </div>`).join(''):''}</div>`;
         renderFeature();
         remember();
     }
